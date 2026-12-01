@@ -1,0 +1,43 @@
+CENTRALUNLOCKER 10.1.23 — CONEXAO WHATSAPP / ERRO 405
+
+Base: Pixgonovo-LIMPO.zip enviado pelo usuario, versao 10.1.22.
+
+Os logs mostram duas tentativas rejeitadas com 405 antes de gerar QR, usando
+2.3000.1043857760 do cache. Essa versao fixa e a versao antiga do pacote nao sao
+mais reutilizadas. A versao atual e consultada no sw.js publico do WhatsApp,
+com timeout. Na verificacao desta entrega foi obtida 2.3000.1056616254.
+
+CORRECAO
+- Resolver central de versao compartilhado pelas conexoes.
+- Ignora caches com as revisoes antigas conhecidas.
+- Consulta HTTPS com timeout e aceita o helper apenas quando isLatest=true.
+- Cache recente por ate 6 horas e consulta concorrente compartilhada.
+- Versao recusada por 405 e persistida como rejeitada, inclusive apos reinicio.
+- Sessao multipla faz uma unica tentativa adicional apos 405 com revalidacao.
+- Se a nova tentativa for recusada, pausa a reconexao automatica dessa sessao.
+  Um clique manual em Conectar libera outra tentativa controlada.
+- Nenhum comando da correcao apaga credenciais, banco ou arquivos de estoque.
+- Sem mudanca na biblioteca Baileys, precos, saldo, Hero SMS, menus ou compras.
+
+INSTALACAO E TESTE
+1. Atualize os arquivos da aplicacao com este ZIP e faca o deploy.
+2. Preserve o disco /data, banco e pastas de sessoes atuais.
+3. Abra Painel > WhatsApp > Teste > Gerar QR Code (ou Reconectar sessao).
+4. Confira no Render a linha WA_VERSION / VERSION_SELECTED ou VERSION_CACHE
+   com revisao diferente de 2.3000.1043857760.
+5. Escaneie o QR quando aparecer e confira status CONECTADO.
+
+Nao e necessario excluir /data/wa-web-version-cache.json: a correcao invalida
+as revisoes antigas automaticamente. O botao Desconectar existente no painel
+continua tendo seu comportamento anterior de apagar a sessao quando confirmado;
+nao precisa usa-lo para instalar esta correcao.
+
+VALIDACAO
+328 testes aprovados: 7 novos do resolver/revalidacao e 321 de regressao.
+Painel iniciado e verificado com banco temporario. Consulta real somente ao
+arquivo publico de versao do WhatsApp. Sem login, QR, compra ou mensagem real.
+Conexao de ponta a ponta no Render/celular ainda precisa ser validada pelo dono.
+
+Se o WhatsApp tambem recusar uma versao atual, envie os novos logs WA_VERSION e
+V151 CLOSE. 405 aponta rejeicao no inicio do protocolo, mas o teste local nao
+comprova que todo problema futuro de registro sera causado somente pela versao.

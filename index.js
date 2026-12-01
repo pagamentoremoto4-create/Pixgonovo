@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.22';
+const APP_RELEASE='10.1.23';
 const {createWhatsAppMenu,replyId:whatsAppMenuReplyId}=require('./whatsapp-menu-premium');
 const {createWhatsAppUiTest,testReplyId:whatsAppUiTestReplyId}=require('./whatsapp-ui-test');
 const {createCustomerBilling}=require('./customer-billing');
@@ -11159,119 +11159,13 @@ function comTimeoutWhatsApp(promise, ms, etapa) {
   ]).finally(() => clearTimeout(timer));
 }
 
-async function obterVersaoWebWhatsApp(baileys, descricao = 'WhatsApp') {
-  // V153: resolução robusta da versão WA Web para evitar 405/client_too_old e 429.
-  // Ordem: cache persistente válido -> fetchLatestWaWebVersion com headers anti-bot ->
-  // sw.js oficial com os mesmos headers -> Defaults oficial do Baileys no GitHub ->
-  // versão pinada de emergência. Nunca usamos a revisão antiga 1035194821.
-  const versaoAntigaConhecida = [2, 3000, 1035194821];
-  const versaoEmergencia = [2, 3000, 1043857760]; // Defaults oficial do Baileys em 20/08/2026
-  const cachePath = path.join(DATA_DIR || '/data', 'wa-web-version-cache.json');
-  const CACHE_MAX_MS = 24 * 60 * 60 * 1000;
-  const versaoValida = v => Array.isArray(v) && v.length === 3 && v.every(n => Number.isFinite(Number(n)));
-  const normalizar = v => versaoValida(v) ? v.map(Number) : null;
-  const mesmaVersao = (a, b) => {
-    a = normalizar(a); b = normalizar(b);
-    return !!a && !!b && a.every((n, i) => n === b[i]);
-  };
-  const aceitavel = v => {
-    v = normalizar(v);
-    return !!v && !mesmaVersao(v, versaoAntigaConhecida) && v[0] === 2 && v[1] === 3000 && v[2] > versaoAntigaConhecida[2];
-  };
-  const salvarCache = (version, source) => {
-    try {
-      fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-      fs.writeFileSync(cachePath, JSON.stringify({ version: normalizar(version), source, savedAt: Date.now() }, null, 2));
-    } catch (e) {
-      console.log(`⚠️ V153 ${descricao}: não foi possível salvar cache de versão: ${e.message}`);
-    }
-  };
-  const lerCache = () => {
-    try {
-      if (!fs.existsSync(cachePath)) return null;
-      const c = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
-      if (!aceitavel(c?.version)) return null;
-      return c;
-    } catch { return null; }
-  };
-
-  // 1) Cache recente evita consultar web.whatsapp.com a cada tentativa/deploy.
-  const cache = lerCache();
-  if (cache && (Date.now() - Number(cache.savedAt || 0) < CACHE_MAX_MS)) {
-    console.log(`✅ V153 ${descricao}: usando versão WA Web ${cache.version.join('.')} do cache (${cache.source || 'persistente'}).`);
-    return normalizar(cache.version);
-  }
-
-  const headersWA = {
-    'sec-fetch-site': 'none',
-    'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-  };
-
-  // 2) Helper oficial atual com os headers recomendados pelo próprio Baileys.
-  try {
-    if (typeof baileys.fetchLatestWaWebVersion === 'function') {
-      const resultado = await comTimeoutWhatsApp(
-        baileys.fetchLatestWaWebVersion({ headers: headersWA }),
-        12000,
-        `fetchLatestWaWebVersion ${descricao}`
-      );
-      const versao = normalizar(resultado?.version);
-      if (aceitavel(versao)) {
-        salvarCache(versao, 'fetchLatestWaWebVersion');
-        console.log(`✅ V153 ${descricao}: versão WA Web ${versao.join('.')} via fetchLatestWaWebVersion.`);
-        return versao;
-      }
-      if (versao) console.log(`⚠️ V153 ${descricao}: helper retornou versão inadequada ${versao.join('.')}; tentando fallback.`);
-    }
-  } catch (e) {
-    console.log(`⚠️ V153 ${descricao}: fetchLatestWaWebVersion falhou: ${e.message}`);
-  }
-
-  // 3) sw.js oficial, uma única chamada, com headers mínimos anti-bot.
-  try {
-    const resposta = await comTimeoutWhatsApp(fetch('https://web.whatsapp.com/sw.js', {
-      method: 'GET', headers: headersWA
-    }), 12000, `baixar sw.js ${descricao}`);
-    if (!resposta.ok) throw new Error(`HTTP ${resposta.status} ${resposta.statusText}`);
-    const texto = await comTimeoutWhatsApp(resposta.text(), 8000, `ler sw.js ${descricao}`);
-    const match = texto.match(/\\?"client_revision\\?"\s*:\s*(\d+)/) || texto.match(/client_revision[^0-9]*(\d+)/);
-    const versao = match?.[1] ? [2, 3000, Number(match[1])] : null;
-    if (!aceitavel(versao)) throw new Error('client_revision ausente ou inadequado');
-    salvarCache(versao, 'sw.js oficial');
-    console.log(`✅ V153 ${descricao}: versão WA Web ${versao.join('.')} via sw.js oficial.`);
-    return versao;
-  } catch (e) {
-    console.log(`⚠️ V153 ${descricao}: sw.js indisponível: ${e.message}`);
-  }
-
-  // 4) Fallback confiável: Defaults oficial do Baileys no GitHub, atualizado pelos mantenedores.
-  try {
-    const url = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts';
-    const resposta = await comTimeoutWhatsApp(fetch(url, {
-      method: 'GET', headers: { 'user-agent': headersWA['user-agent'], 'accept': 'text/plain' }
-    }), 12000, `baixar Defaults Baileys ${descricao}`);
-    if (!resposta.ok) throw new Error(`HTTP ${resposta.status} ${resposta.statusText}`);
-    const texto = await comTimeoutWhatsApp(resposta.text(), 8000, `ler Defaults Baileys ${descricao}`);
-    const m = texto.match(/const\s+version\s*=\s*\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\]/);
-    const versao = m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-    if (!aceitavel(versao)) throw new Error('versão válida não encontrada no Defaults');
-    salvarCache(versao, 'Baileys Defaults GitHub');
-    console.log(`✅ V153 ${descricao}: versão WA Web ${versao.join('.')} via Defaults oficial do Baileys.`);
-    return versao;
-  } catch (e) {
-    console.log(`⚠️ V153 ${descricao}: fallback GitHub falhou: ${e.message}`);
-  }
-
-  // 5) Se havia cache válido, mesmo antigo, é preferível a voltar para 1035194821.
-  if (cache && aceitavel(cache.version)) {
-    console.log(`⚠️ V153 ${descricao}: usando cache antigo ${cache.version.join('.')} porque as fontes online falharam.`);
-    return normalizar(cache.version);
-  }
-
-  // 6) Último recurso pinado e conhecido como superior à revisão que causa 405.
-  salvarCache(versaoEmergencia, 'emergência pinada');
-  console.log(`⚠️ V153 ${descricao}: usando versão de emergência ${versaoEmergencia.join('.')} para permitir o pareamento.`);
-  return versaoEmergencia;
+const {createWhatsAppVersionResolver}=require('./whatsapp-web-version');
+const whatsappVersionResolver=createWhatsAppVersionResolver({dataDir:DATA_DIR,withTimeout:comTimeoutWhatsApp,
+  fetchText:async url=>(await axios.get(url,{timeout:12000,responseType:'text',headers:{'sec-fetch-site':'none','user-agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'}})).data,
+  log:(event,data={})=>console.log('WA_VERSION',JSON.stringify({event,...data}))
+});
+async function obterVersaoWebWhatsApp(baileys,descricao='WhatsApp'){
+  return whatsappVersionResolver.resolve(baileys,descricao);
 }
 
 function sessaoWhatsAppRegistrada(sessionDir) {
@@ -11549,7 +11443,7 @@ async function confirmarCredenciaisRegistradasWhatsApp(state, saveCreds, session
 }
 
 function sessaoWhatsAppPodeTentarAutomatico(sessao) {
-  if (!sessao) return false;
+  if (!sessao || sessao.bloqueioVersao) return false;
   // V151: reconexão automática só existe para sessão realmente registrada.
   // creds.json parcial/número salvo NÃO autorizam um novo socket de registro.
   // Isso evita dois sockets concorrentes enquanto o QR ainda está aguardando leitura.
@@ -11655,7 +11549,7 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
           // em memória e perdida após restart/deploy.
           try { await v237SalvarCredenciaisWA(sessao.sessionDir, saveCreds, sessao.nome); } catch (e) { console.log(`⚠️ V94 SAVE CREDS #${sessao.id}:`, e.message); }
           marcarSessaoWhatsAppConectada(sessao.sessionDir);
-          sessao.qrReinicios = 0; sessao.reconexaoTentativas = 0; sessao.ultimaConexaoEm = Date.now(); sessao.conectado = true; sessao.qr = null; sessao.status = 'CONECTADO'; sessao.erro = '';
+          sessao.bloqueioVersao = false; sessao.qrReinicios = 0; sessao.reconexaoTentativas = 0; sessao.ultimaConexaoEm = Date.now(); sessao.conectado = true; sessao.qr = null; sessao.status = 'CONECTADO'; sessao.erro = '';
           await atualizarNumeroSessaoMulti(sessao, jidToNumber(socketAtual?.user?.id || ''));
           // Compatibilidade com as rotinas antigas de envio do Bot de Serviços.
           if (sessao.funcaoBot && (!whatsappSocket || !conectado)) {
@@ -11677,6 +11571,16 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
           let registradaAgora = false;
           try { registradaAgora = !!(state?.creds?.registered || sessaoWhatsAppTemCredenciaisRestauraveis(sessao.sessionDir)); } catch (_) { registradaAgora = !!state?.creds?.registered; }
           console.log(`🔎 V151 CLOSE ${sessao.nome}: socket=#${socketGeneration} code=${code ?? 'sem-codigo'} registered=${registradaAgora} mode=${sessao.connectionMode} msg=${motivo}`);
+
+          if(Number(code)===405){
+            whatsappVersionResolver.reject(versaoWeb);
+            sessao.erro='WhatsApp recusou a versão de conexão (405). As credenciais foram preservadas.';
+            if(!opcoes.versaoRevalidada){
+              sessao.status='ATUALIZANDO_VERSAO';emitirStatusSessaoMulti(sessao);
+              sessao.timer=setTimeout(()=>{sessao.timer=null;if(sessao.socket||sessao.iniciando||sessao.conectado)return;iniciarSessaoWhatsAppMulti(sessao.id,{modo:registradaAgora?'restaurar':'qr',versaoRevalidada:true}).catch(e=>console.log('WA_VERSION_RETRY_FAILED',e.message));},1800);
+            }else{sessao.bloqueioVersao=true;sessao.status='ERRO';emitirStatusSessaoMulti(sessao);}
+            return;
+          }
 
           if (restartRequired) {
             // V154: o 515 imediatamente após o pareamento é o sinal do WhatsApp
@@ -11793,6 +11697,7 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
     });
   } catch (e) {
     v237LiberarPastaWA(sessao.sessionDir, v237Dono);
+    if(e.code==='WA_VERSION_UNAVAILABLE')sessao.bloqueioVersao=true;
     sessao.status = 'ERRO'; sessao.erro = e.message || String(e); sessao.conectado = false; sessao.socket = null;
     emitirStatusSessaoMulti(sessao); console.log(`❌ V151 INICIAR SESSÃO #${sessao.id}:`, e.stack || e.message);
     if (sessaoWhatsAppTemCredenciaisRestauraveis(sessao.sessionDir)) {
@@ -11986,6 +11891,7 @@ async function iniciarWhatsAppExtra(key, opcoes = {}) {
         sessao.socket = null;
         v237LiberarPastaWA(sessao.sessionDir, v237Dono);
         const code = lastDisconnect?.error?.output?.statusCode || lastDisconnect?.error?.statusCode;
+        if(Number(code)===405)whatsappVersionResolver.reject(versaoWeb);
         const loggedOut = code === baileys.DisconnectReason?.loggedOut;
         const restartRequired = code === baileys.DisconnectReason?.restartRequired || code === 515;
         const motivo = lastDisconnect?.error?.message || `código ${code || 'desconhecido'}`;
@@ -12317,6 +12223,7 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
           whatsappSocket = null;
           const statusCode = lastDisconnect?.error?.output?.statusCode || lastDisconnect?.error?.statusCode;
           const motivo = lastDisconnect?.error?.message || `código ${statusCode || 'desconhecido'}`;
+          if(Number(code)===405)whatsappVersionResolver.reject(versaoWeb);
           const loggedOut = statusCode === baileys.DisconnectReason?.loggedOut;
           const restartRequired = statusCode === baileys.DisconnectReason?.restartRequired || statusCode === 515;
           const podeReiniciarQr = whatsappConnectionMode === 'qr' && !loggedOut && whatsappQrReinicios < WHATSAPP_QR_MAX_REINICIOS;
@@ -14162,7 +14069,7 @@ app.get('/admin/consultas-assinatura', async (req,res)=>{
   <div class="grid"><div class="card"><h3>Assinantes ativos</h3><p><b>${totalAtivos}</b></p></div><div class="card"><h3>Receita de assinaturas no mês</h3><p><b>${safeHtml(brl(receitaMes?.total||0))}</b></p></div><div class="card"><h3>Consultas Yan no mês</h3><p><b>${Number(consultasMes?.total||0)}</b></p></div></div>
   <div class="card"><h2>🏆 Ranking de utilização</h2><table><tr><th>#</th><th>Cliente</th><th>Consultas</th><th>Último uso</th></tr>${rankingRows}</table></div>
   <div class="card"><h2>💰 Histórico de pagamentos das assinaturas</h2><table><tr><th>Cliente</th><th>Plano</th><th>Valor</th><th>Gateway</th><th>Status</th><th>Data</th></tr>${pagamentosAssRows}</table></div>
-  <link rel="stylesheet" href="/css/dhru-command-picker.css?v=10.1.22"><div class="card"><h2>🔄 Comandos Dhru do grupo</h2><p class="muted">Busque por nome, ID local ou UUID da API. Confira os campos exigidos e o custo no fornecedor antes de selecionar. Os comandos da Yan continuam separados e não podem ser sobrescritos.</p><h3>➕ Cadastrar comando</h3><form method="post" action="/admin/consultas-assinatura/dhru-comando/novo" class="dhru-service-form"><label>Comando<input name="comando" placeholder="/apple" required></label><label>Nome do comando<input name="nome_exibicao" placeholder="Nome do comando"></label><label>Exemplo<input name="exemplo" placeholder="Exemplo: /apple 350000000000000"></label>${dhruCommandPicker.render(null,safeHtml)}<button class="btn green">➕ Cadastrar comando</button></form><div style="overflow-x:auto"><table style="margin-top:14px"><tr><th>Comando</th><th>Nome</th><th>Serviço / configuração</th></tr>${dhruRows}</table></div><script src="/js/dhru-command-picker.js?v=10.1.22" defer></script></div>
+  <link rel="stylesheet" href="/css/dhru-command-picker.css?v=10.1.23"><div class="card"><h2>🔄 Comandos Dhru do grupo</h2><p class="muted">Busque por nome, ID local ou UUID da API. Confira os campos exigidos e o custo no fornecedor antes de selecionar. Os comandos da Yan continuam separados e não podem ser sobrescritos.</p><h3>➕ Cadastrar comando</h3><form method="post" action="/admin/consultas-assinatura/dhru-comando/novo" class="dhru-service-form"><label>Comando<input name="comando" placeholder="/apple" required></label><label>Nome do comando<input name="nome_exibicao" placeholder="Nome do comando"></label><label>Exemplo<input name="exemplo" placeholder="Exemplo: /apple 350000000000000"></label>${dhruCommandPicker.render(null,safeHtml)}<button class="btn green">➕ Cadastrar comando</button></form><div style="overflow-x:auto"><table style="margin-top:14px"><tr><th>Comando</th><th>Nome</th><th>Serviço / configuração</th></tr>${dhruRows}</table></div><script src="/js/dhru-command-picker.js?v=10.1.23" defer></script></div>
   <div class="card"><h2>🧪 Testes</h2><div class="actions"><form method="post" action="/admin/consultas-assinatura/testar-telegram"><button class="btn">Testar conta Telegram</button></form><form method="post" action="/admin/consultas-assinatura/testar-whatsapp"><button class="btn">Testar WhatsApp</button></form><form method="post" action="/admin/consultas-assinatura/liberar-grupo"><button class="btn red">Liberar grupo manualmente</button></form></div></div>
   <div class="card"><h2>📋 Últimas consultas</h2><table><tr><th>ID</th><th>Cliente</th><th>Consulta</th><th>Status</th><th>Data</th></tr>${rows}</table></div>`));
 });
@@ -16876,6 +16783,7 @@ app.post('/admin/whatsapp/:id/conectar', async (req, res) => {
   const row = await get('SELECT * FROM whatsapp_sessoes WHERE id=?', [id]);
   if (!row) return res.redirect('/admin/whatsapp');
   const sessao = criarRuntimeSessaoWhatsApp(row);
+  sessao.bloqueioVersao=false;
   if (sessao.timer) { clearTimeout(sessao.timer); sessao.timer = null; }
   if (sessao.socket?.end) { try { sessao.socket.end(new Error('reinício manual')); } catch (_) {} }
   sessao.socket = null; sessao.conectado = false; sessao.qr = null; sessao.erro = ''; sessao.status = 'INICIANDO';
