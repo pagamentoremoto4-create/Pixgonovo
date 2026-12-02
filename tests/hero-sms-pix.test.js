@@ -16,7 +16,7 @@ async function fixture(t,{gateway='depixpay',document='12345678901'}={}){
  const all=(sql,args=[])=>new Promise((resolve,reject)=>db.all(sql,args,(e,r)=>e?reject(e):resolve(r)));
  const messages=[],charges=[],purchases=[],sessions=new Map(),images=[];
  let starts=0;
- const ctx=vm.createContext({heroPurchaseRejection:require('../hero-sms-purchase-rejection'),whatsappMenu:{copyPix:async()=>false,enabled:async()=>false},run,get,all,...protocol,...errors,heroProtocol,console,Number,String,Set,Date,JSON,Buffer,
+ const ctx=vm.createContext({heroValidService:require('../hero-sms-commerce').validService,customerBilling:{heroMode:async()=>'PRE_PAGO'},heroCommerce:{allowed:async()=>true,live:async()=>({cost:1,quote:{price:25,createdAt:Date.now()}})},heroPurchaseRejection:require('../hero-sms-purchase-rejection'),whatsappMenu:{copyPix:async()=>false,enabled:async()=>false},run,get,all,...protocol,...errors,heroProtocol,console,Number,String,Set,Date,JSON,Buffer,
   addColumnIfMissing:async()=>{},heroSmsVitrine:async()=>[{country:'73',service:'wa',cost:1,stock:100,nome:'WhatsApp'}],heroLifecycle:()=>({snapshot:async()=>{}}),heroValidCountry:require('../hero-sms-countries').heroValidCountry,heroPrecoCliente:async()=>25,
   gatewayPagamentoCliente:async()=>assert.fail('Hero must use the panel default, not the customer gateway'),gatewaysPagamentoAtivos:async()=>({lista:[gateway],padrao:gateway}),documentoPixCliente:async()=>String((await get('SELECT pix_documento FROM revendas WHERE id=1'))?.pix_documento||''),
   salvarSessaoPedido:async(jid,s)=>sessions.set(jid,s),apagarSessaoPedido:async jid=>sessions.delete(jid),
@@ -39,7 +39,7 @@ async function fixture(t,{gateway='depixpay',document='12345678901'}={}){
  ctx.heroSendPixImage=async(jid,image)=>images.push({jid,image});
  vm.runInContext(section('const heroCheckoutInFlight = new Set();','// Cancellation is only refunded'),ctx);
  vm.runInContext(section('async function heroPixConfirmed(','// Reconciles operations made directly'),ctx);
- const buy=()=>ctx.heroCheckout('wa:5511',{id:1,nome:'Cliente'},{country:'73',service:'wa'},'pix');
+ const buy=()=>ctx.heroCheckout('wa:5511',{id:1,nome:'Cliente'},{country:'73',service:'wa',quote:{price:25,createdAt:Date.now()}},'pix');
  return {ctx,run,get,all,messages,charges,purchases,sessions,images,buy,starts:()=>starts};
 }
 test('DePix requests document before creating a charge or an order',async t=>{

@@ -16,10 +16,10 @@ test('ad parser persists Hero SMS as its own target without an eSIM/service ID o
 });
 test('new and edited ads expose exactly one Hero country-selector option and retain saved selection',async()=>{
  const ctx=fixture(),fresh=await ctx.opcoesDestinoCompraCentral(),saved=await ctx.opcoesDestinoCompraCentral({compra_tipo:'HERO_SMS'});
- assert.equal((fresh.match(/value="herosms"/g)||[]).length,1);assert.match(fresh,/WhatsApp SMS — Escolher país/);assert.match(saved,/value="herosms" selected/);assert.doesNotMatch(fresh,/WhatsApp SMS — Brasil/);
+ assert.equal((fresh.match(/value="herosms"/g)||[]).length,1);assert.match(fresh,/Números SMS — Escolher aplicativo e país/);assert.match(saved,/value="herosms" selected/);assert.doesNotMatch(fresh,/WhatsApp SMS — Brasil/);
 });
 test('Telegram Buy button targets the existing enabled-country selector without charging',async()=>{
- const ctx=fixture(),options=await ctx.opcoesCompraTelegram({compra_tipo:'HERO_SMS'});const button=options.reply_markup.inline_keyboard[0][0];assert.equal(button.callback_data,'hero_sms_cat_whatsapp');assert.match(button.text,/COMPRAR/);
+ const ctx=fixture(),options=await ctx.opcoesCompraTelegram({compra_tipo:'HERO_SMS'});const button=options.reply_markup.inline_keyboard[0][0];assert.equal(button.callback_data,'hero_sms_apps');assert.match(button.text,/COMPRAR/);
 });
 test('WhatsApp ad link opens the private services bot with the country-selection phrase and no fixed price',async()=>{
  const ctx=fixture(),text=await ctx.textoCampanhaPorCanal({compra_tipo:'HERO_SMS',mensagem:'Números para WhatsApp'},'whatsapp');const match=text.match(/https:\/\/wa\.me\/\d+\?text=\S+/);assert.ok(match);const url=new URL(match[0]);assert.equal(url.pathname,'/5511999999999');assert.equal(url.searchParams.get('text'),'Comprar SMS');assert.doesNotMatch(text,/R\$/);

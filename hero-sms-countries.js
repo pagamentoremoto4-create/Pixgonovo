@@ -1,7 +1,8 @@
 'use strict';
 const sqlite3=require('sqlite3');
 function heroValidCountry(value){return /^\d{1,3}$/.test(String(value))&&Number(value)>=0&&Number(value)<=999;}
-function heroCountryLabel(id,name){return String(id)==='73'?'Brasil':String(name||'').trim()||'País #'+String(id);}
+const countryMetadata=require('./hero-country-metadata.json');
+function heroCountryLabel(id,name){const m=countryMetadata[String(id)];if(!m)return '🌎 '+(String(name||'').trim()||'País #'+String(id));const flag=[...m.iso].map(c=>String.fromCodePoint(127397+c.charCodeAt(0))).join('');return flag+' '+m.name+' (+'+m.dial+')';}
 function parseSmsOffers(response){
  if(!response||typeof response!=='object'||!response.data||typeof response.data!=='object'||Array.isArray(response.data))throw new Error('Resposta de ofertas Hero SMS inválida; catálogo preservado.');
  if(response.meta?.hasMore===true)throw new Error('Resposta parcial de ofertas; catálogo preservado.');

@@ -1,0 +1,101 @@
+CENTRALUNLOCKER 10.1.24 — eSIM E NUMEROS PARA RECEBER SMS
+
+BASE E INSTALACAO
+Base: script Pixgonovo-LIMPO enviado pelo usuario, com a correcao WhatsApp 405
+10.1.23 preservada. Esta entrega altera o bot/painel principal.
+Atualize os arquivos e faca o deploy mantendo o disco persistente /data,
+o banco, sessoes WhatsApp, imagens e estoque. Nao substitua o banco por um novo.
+O ZIP nao inclui dados de clientes, chaves nem node_modules.
+Nao houve deploy ou compra real nesta revisao.
+
+1. eSIM — DOIS MODOS POR PLANO
+Painel > eSIM > cadastrar/editar plano:
+- Somente estoque: so aparece para venda com QR disponivel.
+- Estoque + entrega manual: usa o estoque do plano/DDD escolhido primeiro.
+  Sem estoque, permite uma unidade manual por pedido. Informe o prazo em
+  minutos e os DDDs que aceita entregar manualmente. Campo vazio oferece
+  somente a modalidade DDD aleatorio sem estoque.
+Os planos antigos continuam no modo Somente estoque. Precos e modalidades
+pre/pós-pagos de eSIM existentes sao preservados.
+
+O cliente ve modalidade, prazo e preco ANTES de pagar. Pagamento confirmado
+cria um unico pedido manual e avisa o administrador. Repeticoes reutilizam
+esse pedido. Saldo pre-pago debita uma vez; Pix nao debita a carteira de novo;
+pós-pago manual debita somente quando o QR e efetivamente enviado.
+
+ENTREGA MANUAL
+Pelo painel, abra o pedido > Enviar QR Code. Pelo Telegram administrador,
+use Entregar no aviso do pedido e envie a foto/documento original com o QR.
+O QR deve ser um eSIM legivel (LPA), nao um QR Pix. A entrega vai para o
+WhatsApp ou Telegram em que o cliente fez a compra, com dados de instalacao.
+Sem QR valido ou com falha de envio, o pedido continua pendente. Quando o QR
+valido ja foi vinculado, a tentativa seguinte usa o MESMO arquivo, sem novo
+debito. Para um arquivo ilegivel, e permitido enviar uma nova imagem valida.
+Uma entrega interrompida pelo reinicio exige reenvio manual apos conferir o
+cliente; nao ha reenvio automatico. O prazo e compromisso de entrega manual,
+nao promessa de envio automatico ao vencer.
+
+Pedido manual pago ainda nao entregue pode ser cancelado pelo fluxo do
+painel; o credito retorna a carteira uma unica vez. Pós-pago ainda nao
+cobrado nao recebe credito extra. Envio em andamento/concluido bloqueia
+cancelamento nesse fluxo para evitar entregar e estornar simultaneamente.
+Compras de varias unidades com estoque continuam no fluxo anterior.
+
+2. HERO SMS — APLICATIVOS, PAISES E PRECO DINAMICO
+Abra /admin/herosms/aplicativos pelo link na pagina Hero SMS.
+ANTES de vender, configure o custo EFETIVO de US$1 em reais e as taxas.
+Nao foi inventada uma cotacao automatica. Sem valor valido, novas ofertas
+nao sao liberadas. O custo das ofertas REST usadas nesta implementacao e USD.
+
+Formula: preco = arredondar PARA CIMA em centavos
+(custo_USD * cambio_efetivo + 25 + taxa_fixa) / (1 - taxa_percentual/100).
+Exemplo: custo US$1, cambio R$5, taxa fixa zero e percentual zero => R$30.
+A margem minima de R$25 depende de informar todos os custos reais, inclusive
+cambio/recarga e a maior taxa dos gateways aplicaveis. Nao e lucro garantido
+se as taxas/cotacao configuradas estiverem abaixo do custo real.
+
+NOVAS compras SMS usam esta regra para TODOS os clientes. Precos fixos e
+individuais antigos de Hero nao sao usados; seus registros e pedidos antigos
+nao sao reprecificados. A escolha pre/pós-pago permanece independente do
+preco; Pix e antecipado. Reembolsos usam o valor original daquele pedido.
+
+SINCRONIZACAO E VITRINE
+1) Sincronize aplicativos, paises e estoque no painel novo.
+2) Ative os aplicativos que deseja vender; sincronize novamente para buscar
+   as ofertas desses aplicativos.
+3) Abra Paises em cada aplicativo e habilite os paises desejados.
+   Novos aplicativos/paises importados comecam desativados. A visibilidade
+   antiga do WhatsApp e seus paises e preservada na primeira migracao.
+4) Os habilitados sao atualizados automaticamente a cada 5 minutos, e a
+   oferta e consultada ao abrir a confirmacao e novamente antes de cobrar.
+Habilitacao para clientes e controlada neste painel; a API nao fornece uma
+lista de favoritos escolhidos no site Hero para copiar automaticamente.
+
+Destaques disponiveis: WhatsApp, Telegram, Instagram + Threads, TikTok,
+Google/YouTube/Gmail e Facebook. O administrador escolhe quais habilitar.
+Outros aplicativos habilitados sao encontrados pela busca. Full rent fica
+excluido. Historico de pedidos e comum aos aplicativos.
+
+Fluxo: aplicativo > pais (bandeira, nome em portugues e prefixo) > oferta
+valida por 2 minutos > saldo ou Pix > numero > SMS numerados no mesmo card.
+Exemplo de pais: bandeira do Brasil + Brasil (+55). O DDD brasileiro segue
+aleatorio. A busca por DDD desejado NAO foi implementada nesta entrega.
+
+Preco alterado/confirmacao vencida: cliente precisa reabrir o pais e aceitar
+a nova oferta, sem debito ou novo Pix silencioso. A compra leva maxPrice
+com o teto do custo consultado. Se o fornecedor mudar a oferta apos o Pix,
+nenhum valor extra e cobrado automaticamente: a compra segue o tratamento
+de recusa/reconciliacao existente. Recusa comprovada NO_NUMBERS recebe o
+tratamento de credito unico; respostas incertas exigem conferencia.
+
+Troca/cancelamento antes de SMS, finalizacao apos SMS e vencimento,
+reconciliacao e devolucoes anteriores sao preservados. Nenhum saldo antigo
+ou pedido historico foi migrado para o novo preco. Avisos de venda de eSIM
+manual aguardam a entrega; nao anunciam uma venda apenas por ficar pendente.
+
+VALIDACAO
+Testes automatizados de Hero, Pix, cancelamentos, carteira, comunidades,
+menus, WhatsApp, links, eSIM e novos modulos. Verificacao HTTP local do painel
+com banco temporario, configuracao de precos/aplicativos/modos eSIM e CSRF
+nas novas rotas Hero. Nenhuma compra/pagamento/entrega real foi executada.
+A confirmacao final em Android/iPhone depende de teste real apos o deploy.
