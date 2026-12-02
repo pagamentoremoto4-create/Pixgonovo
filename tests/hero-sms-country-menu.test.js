@@ -16,9 +16,9 @@ async function fixture(t){
  await run("INSERT INTO hero_sms_catalog VALUES('73','wa','WhatsApp',1,42,1),('0','wa','WhatsApp',1,12,1),('187','wa','WhatsApp',1,9,1),('73','ig','Instagram',1,15,1),('73','tg','Telegram',1,8,1)");
  await run('CREATE TABLE revendas(id INTEGER PRIMARY KEY,saldo REAL)');await run('INSERT INTO revendas VALUES(1,100)');
  const commerce=createHeroCommerce({run,get,all,filename:file,config:async(k,d)=>k==='hero_commerce_usd_brl'?'6':d,api:async()=>assert.fail('Opening countries must not purchase or query an activation')});
- await commerce.init();await run("UPDATE hero_sms_services SET enabled=1 WHERE code='ig'");await run("INSERT INTO hero_sms_service_countries VALUES('ig','73',1),('tg','73',1)");
+ await commerce.init();await run("UPDATE hero_sms_services SET enabled=0 WHERE code='tg'");await run("UPDATE hero_sms_service_countries SET enabled=0 WHERE service='wa' AND country='187'");
  let session={},text='',keyboard=[];
- const ctx=vm.createContext({run,get,all,heroCommerce:commerce,heroCatalogInit:async()=>{},heroCountriesInit:async()=>{},heroCountryLabel,brl:n=>'R$ '+Number(n).toFixed(2),carregarSessaoPedido:async()=>session,salvarSessaoPedido:async(_,s)=>session=s,enviarTexto:async(_,s)=>text=s,tgBtn:(text,callback_data)=>({text,callback_data}),atualizarCardTelegram:async(_,__,s,k)=>{text=s;keyboard=k;}});
+ const ctx=vm.createContext({heroCountryPicker:require('../hero-country-picker'),run,get,all,heroCommerce:commerce,heroCatalogInit:async()=>{},heroCountriesInit:async()=>{},heroCountryLabel,brl:n=>'R$ '+Number(n).toFixed(2),carregarSessaoPedido:async()=>session,salvarSessaoPedido:async(_,s)=>session=s,enviarTexto:async(_,s)=>text=s,tgBtn:(text,callback_data)=>({text,callback_data}),atualizarCardTelegram:async(_,__,s,k)=>{text=s;keyboard=k;}});
  vm.runInContext(section('async function heroServiceCode(', '// Ofertas SMS usam')+section('async function heroSmsWaPaises(', 'async function heroSmsWaOferta(')+section('async function heroTelegramPaises(', '// Hero SMS: checkout with'),ctx);
  return {ctx,get,run,current:()=>({session,text,keyboard})};
 }

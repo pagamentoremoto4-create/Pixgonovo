@@ -1,0 +1,58 @@
+CENTRALUNLOCKER 10.1.27 — APLICATIVOS E PAISES SMS AUTOMATICOS
+
+O QUE MUDOU
+- Todos os aplicativos de recepcao SMS e seus paises entram habilitados.
+- Na primeira migracao, os aplicativos/paises existentes tambem sao liberados.
+- Full rent permanece excluido. Nao sao ativadas vendas de aluguel por este fluxo.
+- Depois da primeira migracao, se voce desativar um aplicativo ou pais no painel,
+  sua escolha sera preservada nas sincronizacoes seguintes. Novos entram ativos.
+- A vitrine permite compra somente quando existe oferta ativa com estoque.
+
+TELA DO CLIENTE
+Menu: WhatsApp, Telegram, Instagram + Threads, TikTok, Google/YouTube/Gmail,
+Facebook, Outros aplicativos, Meus numeros e codigos, Voltar.
+Ao escolher aplicativo: ate dez paises recomendados na primeira pagina,
+com bandeira, nome em portugues, prefixo, preco e estoque. Brasil primeiro
+quando disponivel. Demais paises seguem ordenacao valida fornecida pela Hero,
+ou lista alternativa quando esses metadados nao vierem.
+Recomendacao/entregabilidade NAO sao anuncio de ranking global de vendas.
+O cliente tambem pode navegar pelas demais paginas.
+
+BUSCA DE PAIS
+WhatsApp: na lista de paises, envie buscar Portugal ou buscar +351.
+Tambem continua disponivel buscar pais, para digitar a pesquisa depois.
+Telegram: botao Buscar outro pais; digite nome ou prefixo. Digitar 0 retorna
+aos recomendados. Busca e paginacao permanecem no aplicativo selecionado.
+Busca aceita nomes sem acentos e prefixos compartilhados (ex.: +1).
+Os paises conhecidos usam os metadados de bandeira/prefixo do pacote.
+
+SINCRONIZACAO
+Apos iniciar o servidor, uma sincronizacao do catalogo e agendada para cerca
+de cinco segundos depois, se houver chave Hero. Depois, ocorre a cada cinco
+minutos. O bot consulta listas de nomes e um snapshot global de ofertas SMS,
+sem realizar uma requisicao por aplicativo. A gravacao usa lotes em transacao.
+Respostas incompletas ou invalidas nao apagam o estoque anterior.
+Os botoes de sincronizacao antigos tambem usam o novo fluxo.
+Sem chave valida ou sem resposta da Hero, a importacao nao pode ser garantida;
+use Hero SMS > Aplicativos > Sincronizar para verificar a resposta no painel.
+
+COMO INSTALAR E TESTAR
+1. Atualize os arquivos com este ZIP e faca o deploy no servidor.
+2. Preserve banco, sessoes WhatsApp, arquivos e disco persistente /data.
+3. Abra Hero SMS > Aplicativos e confirme cotacao/taxas existentes.
+   A recarga informada de R$120/US$20 corresponde a 6,00 reais por dolar.
+4. Aguarde a sincronizacao inicial ou clique em Sincronizar no painel.
+5. No bot, escolha aplicativo, confira os recomendados e busque outro pais.
+
+PRESERVADO
+Preco dinamico: custo convertido + taxas + R$25 de margem. Confirmacao e
+revalidacao de preco antes de cobrar. Pedidos antigos, valores historicos,
+saldos, Pix, eSIM e devolucoes nao sao reprecificados por esta migracao.
+O teste de DDD da v26 continua no painel e restrito ao WhatsApp configurado;
+esta mudanca NAO libera esse experimento para todos os clientes.
+
+VALIDACAO
+372 testes automatizados aprovados; verificacao HTTP local em banco vazio:
+inicializacao, migracao automatica, painel, precos, restricao do teste DDD,
+autenticacao, protecao das rotas e preservacao de saldo. Sem compras reais,
+mensagens reais ou deploy no servidor do usuario durante esta entrega.

@@ -1,3 +1,13 @@
+ATUALIZACAO 10.1.27 — TODOS OS APLICATIVOS E PAISES SMS
+Leia CATALOGO-AUTOMATICO-V27.txt. Full rent excluido; ate dez paises recomendados e busca.
+Preserve banco, /data e sessoes. Cotacao/taxas existentes sao mantidas.
+Teste DDD continua restrito ao numero configurado; nao fica publico.
+
+ATUALIZACAO 10.1.26 — TESTE DE DDD NO PAINEL E WHATSAPP EXCLUSIVO
+Leia TESTE-DDD-V26.txt antes de testar. Confirmar usa saldo REAL da Hero.
+WhatsApp autorizado inicial: 557597079909; editavel/desligavel no painel.
+Preserve banco, /data e sessoes; nenhum deploy real foi feito nesta entrega.
+
 ATUALIZACAO 10.1.25 — LISTA DE PAISES SMS
 Corrige a vitrine vazia no WhatsApp e Telegram. Leia CORRECAO-PAISES-V25.txt.
 Preserve banco, /data e sessoes; nao houve deploy no servidor nesta entrega.

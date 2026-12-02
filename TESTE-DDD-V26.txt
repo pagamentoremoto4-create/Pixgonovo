@@ -1,0 +1,71 @@
+CENTRALUNLOCKER 10.1.26 — TESTE EXPERIMENTAL DE BUSCA POR DDD
+
+ENTREGA
+Pacote completo, incluindo a correcao de paises da 10.1.25. Esta versao cria
+uma area de teste no painel e comandos exclusivos em um numero WhatsApp.
+A proposta de habilitar todos os aplicativos/paises com dez destaques segue
+salva separadamente; esta entrega implementa o experimento de DDD.
+Nao foram feitas compras reais, mensagens reais ou deploy no seu servidor.
+
+INSTALAR
+Atualize os arquivos da aplicacao e faca o deploy, mantendo banco, sessoes,
+QR Codes e disco persistente /data. Nao restaure um banco vazio.
+Hero SMS: WhatsApp e Brasil devem estar habilitados e com estoque; configure
+cambio efetivo (6,00 para R$120/US$20) e taxas conforme seu pagamento.
+
+PAINEL
+Hero SMS > Testar busca por DDD
+URL: /admin/herosms/teste-ddd
+Escolha o DDD e de uma a tres ativacoes iniciais. Consultar custo NAO compra.
+A tela mostra teto unitario e teto das COMPRAS INICIAIS em USD e equivalente
+BRL, sem cobrar margem nem debitar carteira de clientes. A cotacao vale dois
+minutos. Marcar autorizacao de saldo REAL e Iniciar teste REAL inicia a busca.
+
+WHATSAPP EXCLUSIVO
+Numero inicial autorizado: 557597079909 (dos logs enviados pelo usuario).
+No painel acima, esse numero e editavel e o acesso pode ser desligado.
+Os demais clientes nao acessam o teste; nenhum comando DDD altera o menu deles.
+Envie ao bot de servicos conectado:
+ /ddd 75          Consulta custo para ate tres ativacoes buscando DDD 75.
+ /ddd confirmar   Autoriza as compras e tentativas reais da cotacao.
+ /ddd status      Mostra numeros, IDs Hero, rodadas, SMS e estado da busca.
+ /ddd parar       Para tentativas e solicita cancelamento dos elegiveis.
+ /ddd finalizar 1 Finaliza a faixa 1 somente apos SMS, sem devolucao.
+ /ddd conferido   Registra que TODAS as ativacoes foram tratadas no site Hero
+                  e encerra o acompanhamento. Use apenas apos conferir.
+ /ddd sair        Descarta a cotacao; NAO para uma busca ja iniciada.
+O alias /testedd tambem funciona. A busca fica visivel tambem no painel.
+Mudancas relevantes geram aviso apenas para o numero autorizado.
+
+COMPORTAMENTO
+- Apenas WhatsApp Brasil; no maximo uma busca administrativa aberta por vez.
+- Ate tres compras iniciais, uma ativacao por faixa, com maxPrice e identificador
+  de teste. Cada faixa usa ate vinte exclusoes de prefixos country+DDD.
+- As exclusoes NAO se somam entre ativacoes. A API nao seleciona DDD ou estado.
+- Janela de dez minutos. Ate cinco rodadas por faixa: compra inicial e ate
+  quatro trocas, com intervalo minimo de dois minutos e aprovacao da Hero.
+- A rota de troca nao recebe novos filtros; o DDD de cada resultado e conferido.
+- Nao sao feitas novas compras para repor recusas ou respostas incertas.
+- O primeiro numero com DDD desejado e preservado; os demais sao cancelados
+  apenas se elegiveis e sem SMS. Se varios vierem com o DDD, preserva o primeiro.
+- No fim da busca, numeros ainda elegiveis seguem para cancelamento.
+- SMS impede troca/cancelamento e fica visivel; pode finalizar no painel ou
+  com /ddd finalizar N. A finalizacao nao gera devolucao.
+- Cancelamento sem resposta definitiva apenas e consultado; nao e reenviado
+  automaticamente. Confira e trate a ativacao no fornecedor quando necessario.
+- Timeout ou interrupcao durante compra/troca/finalizacao exige conferencia;
+  a operacao nao e repetida cegamente depois de reiniciar o servidor.
+- O limite mostrado e das compras iniciais. Condicoes e cobrancas de troca,
+  cancelamento e devolucao sao decididas pela Hero. Confira o saldo da Hero.
+- Sem qualquer debito/credito em carteira de clientes, Pix ou anuncio de venda.
+  Eventuais devolucoes deste teste pertencem a conta do fornecedor.
+
+SEM GARANTIA DE DDD
+O metodo e experimental e pode terminar sem o DDD desejado mesmo com estoque.
+Nao prometa escolha de DDD aos clientes com base neste teste.
+
+VALIDACAO LOCAL
+343 verificacoes dos fluxos anteriores e 19 verificacoes do teste DDD:
+limites de compra/troca, filtros, concorrencia, timeout, reinicio, SMS,
+cancelamento/finalizacao, confirmacao explicita, CSRF e restricao de numero.
+Painel HTTP verificado com banco temporario e nenhuma chamada de compra real.

@@ -1,6 +1,6 @@
 {
   "name": "centralunlocker-revendas",
-  "version": "10.1.25",
+  "version": "10.1.27",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
@@ -15,7 +15,8 @@
     "test:purchase-links": "node --test tests/purchase-short-links.test.js",
     "test:esim-delivery": "node --test tests/esim-pix-delivery.test.js",
     "test:whatsapp-version": "node --test tests/whatsapp-web-version.test.js",
-    "test:commerce": "node --test tests/commerce24.test.js"
+    "test:commerce": "node --test tests/commerce24.test.js",
+    "test:ddd": "node --test tests/hero-ddd-test.test.js"
   },
   "dependencies": {
     "axios": "^1.7.9",
