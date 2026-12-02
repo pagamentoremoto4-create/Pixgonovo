@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.23';
+const APP_RELEASE='10.1.24';
 const {createWhatsAppMenu,replyId:whatsAppMenuReplyId}=require('./whatsapp-menu-premium');
 const {createWhatsAppUiTest,testReplyId:whatsAppUiTestReplyId}=require('./whatsapp-ui-test');
 const {createCustomerBilling}=require('./customer-billing');
@@ -292,6 +292,7 @@ const adminSessao = new Map();
 async function salvarSessaoPedido(chave, sessao) {
   // Registra a última atualização dentro da própria sessão para permitir expiração segura.
   sessao = { ...(sessao || {}), atualizado_em_ms: Date.now() };
+  if(['esim_confirmar','esim_quantidade'].includes(sessao.etapa)&&!sessao.esimCheckoutToken)sessao.esimCheckoutToken=crypto.randomBytes(16).toString('hex');
   pedidoSessao.set(chave, sessao);
   try {
     await run(`INSERT OR REPLACE INTO pedido_sessoes (chave, etapa, dados_json, atualizado_em)
@@ -3424,42 +3425,20 @@ function heroSmsBuscaTermo(termo){
   const alias={whatsapp:['wa'],telegram:['tg'],instagram:['ig'],google:['go']};
   return [t,...(alias[t]||[])].filter(Boolean);
 }
+const {createHeroCommerce,FEATURED:HERO_FEATURED,validService:heroValidService}=require('./hero-sms-commerce');
+const heroCommerce=createHeroCommerce({run,get,all,filename:DB_PATH,config:getConfig,api:(...args)=>heroSmsV1(...args)});
+const {createEsimFulfillment,config:esimDeliveryConfig,notice:esimDeliveryNotice}=require('./esim-fulfillment');
+const esimFulfillment=createEsimFulfillment({run,get,all,column:addColumnIfMissing,filename:DB_PATH,
+  alert:pedido=>avisarEsimManualAdminTelegram(pedido),send:enviarTexto,image:enviarImagem,decode:lerQrCodeEsimArquivo});
+async function heroServiceCode(app){const a=String(app||'').toLowerCase();const aliases={whatsapp:'wa',telegram:'tg',instagram:'ig',google:'go',tiktok:'lf',facebook:'fb'};if(aliases[a])return aliases[a];await heroCountriesInit();await heroCommerce.init();const row=await get('SELECT code FROM hero_sms_services WHERE LOWER(name)=? OR code=?',[a,a]);return row?.code||null;}
 async function heroSmsVitrine(termo='',chave=null){
-  await heroCatalogInit();
-  await run(`CREATE TABLE IF NOT EXISTS hero_sms_country_names (id TEXT PRIMARY KEY, name TEXT NOT NULL)`);
-  const currency=String(await getConfig('hero_sms_cost_currency','BRL')).toUpperCase();
-  const rate=currency==='BRL'?1:Number(await getConfig('hero_sms_brl_per_unit','0'));
-  const margin=Number(await getConfig('hero_sms_margin_brl','25'));
-  if(!Number.isFinite(rate)||rate<=0||!Number.isFinite(margin)||margin<0){
-    throw new Error('Hero SMS: precificacao invalida. Confira moeda, cotacao e margem no painel antes de mostrar ofertas.');
-  }
-  const filtros=['h.active=1','h.stock>0','h.cost>=0','h.cost<1000000',"(LOWER(h.service)!='wa' OR COALESCE(cs.enabled,0)=1)"];
-  const args=[];
-  if(chave&&chave.country!==undefined&&chave.service!==undefined){
-    filtros.push('h.country=?','h.service=?');args.push(String(chave.country),String(chave.service));
-  }else if(String(termo||'').trim()){
-    const termos=heroSmsBuscaTermo(termo);
-    filtros.push('('+termos.map(()=>"(LOWER(COALESCE(h.service_name,'')) LIKE ? OR LOWER(h.service) = ?)").join(' OR ')+')');
-    for(const t of termos){args.push('%'+t+'%',t);}
-  }
-  const rows=await all(`SELECT h.country,h.service,COALESCE(NULLIF(h.service_name,''),h.service) AS nome,
-    COALESCE(NULLIF(c.name,''),h.country) AS pais,h.cost,h.stock
-    FROM hero_sms_catalog h LEFT JOIN hero_sms_country_names c ON c.id=h.country LEFT JOIN hero_sms_country_settings cs ON cs.country=h.country
-    WHERE ${filtros.join(' AND ')} ORDER BY nome COLLATE NOCASE,pais COLLATE NOCASE`,args);
-  return rows.map(r=>({...r,nome:heroSmsNome(r),pais:heroCountryLabel(r.country,r.pais),preco:25}))
-    .filter(r=>Number.isFinite(r.preco)&&r.preco>0&&r.preco<1000000);
+ await heroCatalogInit();await heroCountriesInit();await heroCommerce.init();
+ const apps=chave?[{code:chave.service}]:(await heroCommerce.apps(termo));
+ const rows=(await Promise.all(apps.map(a=>heroCommerce.list(a.code)))).flat();
+ return rows.filter(r=>!chave||String(r.country)===String(chave.country)).map(r=>({...r,nome:r.nome||r.service,pais:heroCountryLabel(r.country,r.pais)}));
 }
-// V6: preço fixo Brasil com exceção individual no painel de preços da revenda.
-async function heroPrecoCliente(clienteId){
-  await run(`CREATE TABLE IF NOT EXISTS hero_sms_precos_cliente (
-    revenda_id INTEGER PRIMARY KEY, preco REAL NOT NULL CHECK(preco>0)
-  )`);
-  if(clienteId){
-    const row=await get('SELECT preco FROM hero_sms_precos_cliente WHERE revenda_id=?',[Number(clienteId)]);
-    if(row && Number(row.preco)>0)return Number(row.preco);
-  }
-  return 25;
-}
+// Ofertas SMS usam custo atualizado + conversão e taxas + margem de R$ 25.
+async function heroPrecoCliente(clienteId,offer){if(!offer)throw Error('Selecione aplicativo e país para calcular o preço atualizado.');return offer.preco;}
 function heroSmsNome(r){
   const code=String(r.service||'').toLowerCase();
   const name=String(r.nome||'').trim();
@@ -3484,6 +3463,7 @@ async function heroSetCountryAvailability(country,enabled){
   if(!available)throw new Error('Sincronize as ofertas antes de ativar este país.');
   await run('INSERT INTO hero_sms_country_settings(country,enabled) VALUES(?,?) ON CONFLICT(country) DO UPDATE SET enabled=excluded.enabled,updated_at=CURRENT_TIMESTAMP',[id,enabled?1:0]);
   await run("UPDATE hero_sms_catalog SET active=? WHERE country=? AND LOWER(service)='wa'",[enabled?1:0,id]);
+  await heroCommerce.init();await run("INSERT INTO hero_sms_service_countries(service,country,enabled) VALUES('wa',?,?) ON CONFLICT(service,country) DO UPDATE SET enabled=excluded.enabled",[id,enabled?1:0]);
 }
 
 // Menu premium: opções curtas e pesquisa sob demanda, sem despejar todo o catálogo.
@@ -3494,12 +3474,10 @@ async function clientePorJidHero(jid){
   return get('SELECT id,saldo FROM revendas WHERE (jid=? OR whatsapp=?) AND status!=\"REMOVIDA\"',[jid,String(jid).replace(/^wa:/,'')]);
 }
 async function heroSmsWaMenu(from){
-  if(!await heroSmsVisivel('whatsapp')){
-    await enviarTexto(from,'⚠️ WhatsApp SMS indisponível no momento.');return;
-  }
-  const heroCustomer=await clientePorJidHero(from);
-  await salvarSessaoPedido(from,{etapa:'hero_central_menu'});
-  await enviarTexto(from,'🔓 *CENTRALUNLOCKER*\n\n💬 *CENTRAL WHATSAPP SMS*\n\n🌎 Países habilitados • números disponíveis\n💳 Seu saldo: '+brl(heroCustomer?.saldo||0)+'\n\n1️⃣ 🛒 Comprar número\n2️⃣ 📦 Meus números e códigos\n0️⃣ 🔙 Voltar ao menu principal');
+ await heroCountriesInit();const customer=await clientePorJidHero(from),enabled=await heroCommerce.apps('',true);
+ const featured=HERO_FEATURED.map(([code,name])=>({code,name})).filter(x=>enabled.some(a=>a.code===x.code));
+ await salvarSessaoPedido(from,{etapa:'hero_central_menu',heroMenuApps:featured});
+ await enviarTexto(from,'📲 *NÚMEROS PARA RECEBER SMS*\n💳 Seu saldo: '+brl(customer?.saldo||0)+'\n\n'+featured.map((a,i)=>(i+1)+'️⃣ '+a.name).join('\n')+'\n7️⃣ 🔎 Outros aplicativos\n8️⃣ 📦 Meus números e códigos\n0️⃣ Voltar ao menu principal');
 }
 async function heroWhatsEscolherPedido(jid,acao){
   await heroPedidosInit();
@@ -3515,46 +3493,30 @@ async function heroSmsWaApps(from,termo){
   const q=String(termo||'').trim().toLocaleLowerCase();
   const apps=heroSmsApps(await heroSmsVitrine(termo)).filter(a=>String(a).toLocaleLowerCase().includes(q)||heroSmsBuscaTermo(termo).some(t=>t===a.toLocaleLowerCase())).slice(0,20);
   await salvarSessaoPedido(from,{etapa:'hero_apps',heroApps:apps,heroApp:null,heroPaises:[],heroSort:null});
-  await enviarTexto(from,`🔓 *CENTRALUNLOCKER — WHATSAPP*\n\n🔎 Resultados para *${termo}*:\n\n${apps.map((a,i)=>`${i+1}. ${a}`).join('\n')||'Nenhum serviço com estoque encontrado.'}\n\n0️⃣ Voltar ao menu SMS`);
+  await enviarTexto(from,`🔓 *CENTRALUNLOCKER — NÚMEROS SMS*\n\n🔎 Resultados para *${termo}*:\n\n${apps.map((a,i)=>`${i+1}. ${a}`).join('\n')||'Nenhum serviço com estoque encontrado.'}\n\n0️⃣ Voltar ao menu SMS`);
 }
 async function heroSmsWaPaises(from,app,sort='preco_asc',pagina=0,cliente=null){
-  if(!await heroSmsVisivel('whatsapp')){await enviarTexto(from,'⚠️ Serviço desativado no painel.');return;}
-  if(!app){await heroSmsWaMenu(from);return;}
-  let rows=(await heroSmsVitrine('WhatsApp')).filter(r=>String(r.service).toLowerCase()==='wa');
-  if(sort==='preco_desc')rows.sort((a,b)=>b.preco-a.preco);
-  else if(sort==='estoque')rows.sort((a,b)=>b.stock-a.stock);
-  const paginas=Math.max(1,Math.ceil(rows.length/10));pagina=Math.max(0,Math.min(Math.trunc(Number(pagina)||0),paginas-1));
-  const exibidas=rows.slice(pagina*10,(pagina+1)*10);
-  await salvarSessaoPedido(from,{etapa:'hero_paises',heroApp:'WhatsApp',heroSort:sort,heroPagina:pagina,heroPaises:exibidas.map(x=>({country:x.country,service:x.service}))});
-  const clienteMenu=cliente?.id?cliente:await clientePorJidHero(from);
-  const price=await heroPrecoCliente(clienteMenu?.id);
-  const texto=exibidas.map((r,i)=>`${i+1}. 🌎 ${r.pais} • ${brl(price)} • Estoque: ${r.stock}`).join('\n')||'Nenhum país habilitado com estoque no momento.';
-  const navigation=paginas>1?'\nDigite *próxima* ou *anterior* para navegar.':'';
-  await enviarTexto(from,`🔓 *CENTRALUNLOCKER — WHATSAPP SMS*\n\nEscolha o país (página ${pagina+1}/${paginas}):\n\n${texto}${navigation}\n\n🔎 Digite *buscar país* para pesquisar.\n0️⃣ Voltar ao menu principal`);
+ const service=await heroServiceCode(app);if(!service)return heroSmsWaMenu(from);
+ let rows=(await heroSmsVitrine('',{service})).filter(x=>x.service===service);
+ rows.sort((a,b)=>sort==='estoque'?b.stock-a.stock:sort==='preco_desc'?b.preco-a.preco:a.preco-b.preco);
+ const pages=Math.max(1,Math.ceil(rows.length/10));pagina=Math.max(0,Math.min(Number(pagina)||0,pages-1));const shown=rows.slice(pagina*10,pagina*10+10);
+ await salvarSessaoPedido(from,{etapa:'hero_paises',heroApp:service,heroSort:sort,heroPagina:pagina,heroPaises:shown.map(x=>({country:x.country,service:x.service}))});
+ await enviarTexto(from,'📲 *'+(rows[0]?.nome||app)+' — ESCOLHA O PAÍS*\n\n'+shown.map((r,i)=>(i+1)+'. '+r.pais+' • '+brl(r.preco)+' • Estoque: '+r.stock).join('\n')+(shown.length?'':'Nenhum país habilitado com estoque.')+'\n\nPágina '+(pagina+1)+'/'+pages+'\nDigite próxima, anterior ou buscar país.\n0️⃣ Voltar aos aplicativos');
 }
 async function heroSmsWaOferta(from,key,cliente=null){
-  const row=key?(await heroSmsVitrine('',key)).find(x=>String(x.country)===String(key.country)&&String(x.service)===String(key.service)):null;
-  if(!row||String(row.service).toLowerCase()!=='wa'){await enviarTexto(from,'⚠️ País desativado ou sem estoque. Escolha novamente no menu.');return;}
-  await salvarSessaoPedido(from,{etapa:'hero_oferta',heroOferta:{country:row.country,service:row.service},heroApp:'WhatsApp'});
-  const customer=cliente?.id?cliente:await clientePorJidHero(from);
-  const price=await heroPrecoCliente(customer?.id);
-  const detail=String(row.country)==='73'?'\n🇧🇷 DDD aleatório (sem escolha de DDD).':'';
-  await enviarTexto(from,`🔓 *CENTRALUNLOCKER — WHATSAPP SMS*\n\n📱 Aplicativo: *WhatsApp*\n🌎 País: *${row.pais}*${detail}\n📦 Estoque: ${row.stock}\n💰 Valor: *${brl(price)}*\n💳 Seu saldo: ${brl((await get('SELECT saldo FROM revendas WHERE id=?',[customer?.id]))?.saldo||0)}\n\n1️⃣ ${await customerBilling.heroMode(customer?.id)==='POS_PAGO'?'Comprar pós-pago':'Pagar com saldo'}\n2️⃣ Pagar com Pix\n0️⃣ Voltar`);
+ try{const fresh=await heroCommerce.live(key),country=heroCountryLabel(key.country,(await get('SELECT name FROM hero_sms_country_names WHERE id=?',[key.country]))?.name);
+ const oferta={country:fresh.country,service:fresh.service,quote:fresh.quote};
+ await salvarSessaoPedido(from,{etapa:'hero_oferta',heroOferta:oferta,heroApp:fresh.service});
+ await enviarTexto(from,'🛒 *CONFIRMAR COMPRA*\n📲 '+fresh.nome+'\n🌎 '+country+(String(key.country)==='73'?'\n📍 DDD aleatório':'')+'\n💰 Valor: '+brl(fresh.quote.price)+'\nOferta válida por 2 minutos; preço conferido antes de cobrar.\n\n1️⃣ Pagar com saldo\n2️⃣ Pagar com Pix\n0️⃣ Voltar');
+ }catch(e){await enviarTexto(from,'⚠️ '+e.message);}
 }
-async function heroTelegramPaises(chatId,message,from,cliente,pagina=0,sort='asc'){
-  if(!await heroSmsVisivel('whatsapp'))return atualizarCardTelegram(chatId,message,'⚠️ Serviço desativado.',[[tgBtn('⬅️ Voltar','hero_sms_apps','danger')]]);
-  const rows=(await heroSmsVitrine('WhatsApp')).filter(r=>String(r.service).toLowerCase()==='wa');
-  if(sort==='stock')rows.sort((a,b)=>b.stock-a.stock);
-  const pages=Math.max(1,Math.ceil(rows.length/10));pagina=Math.max(0,Math.min(Math.trunc(Number(pagina)||0),pages-1));
-  const displayed=rows.slice(pagina*10,(pagina+1)*10),price=await heroPrecoCliente(cliente?.id);
-  await salvarSessaoPedido(from,{etapa:'hero_tg_countries',heroApp:'WhatsApp',heroPagina:pagina,heroSort:sort,heroKeys:displayed.map(r=>({country:r.country,service:r.service}))});
-  const kb=displayed.map((r,i)=>[tgBtn(`${r.pais} • ${brl(price)}`.slice(0,60),'hero_sms_offer_'+i,'primary','','🌎')]);
-  const navigation=[];
-  if(pagina>0)navigation.push(tgBtn('⬅️ Anterior','hero_sms_page_'+(pagina-1),'primary'));
-  if(pagina<pages-1)navigation.push(tgBtn('Próxima ➡️','hero_sms_page_'+(pagina+1),'primary'));
-  if(navigation.length)kb.push(navigation);
-  kb.push([tgBtn('⬅️ Voltar','hero_sms_apps','danger')]);
-  return atualizarCardTelegram(chatId,message,`🔓 CENTRALUNLOCKER — WHATSAPP SMS\n\n🌎 Escolha o país (${pagina+1}/${pages}).\n${rows.length?'Somente países habilitados com estoque.':'Nenhum país habilitado com estoque no momento.'}`,kb);
+async function heroTelegramApps(chatId,message,from,cliente){await heroCountriesInit();const apps=await heroCommerce.apps('',true);await salvarSessaoPedido(from,{etapa:'hero_tg_menu',heroApps:apps.map(a=>a.code)});const kb=apps.map(a=>[tgBtn(a.name,'hero_sms_select_'+a.code,'primary')]);kb.push([tgBtn('🔎 Outros aplicativos','hero_sms_search','primary')],[tgBtn('📦 Meus números e códigos','hero_sms_orders','primary')],[tgBtn('Voltar','menu_voltar','danger')]);return atualizarCardTelegram(chatId,message,'📲 NÚMEROS PARA RECEBER SMS\n💳 Seu saldo: '+brl((await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]))?.saldo||0),kb);}
+async function heroTelegramPaises(chatId,message,from,cliente,pagina=0,sort='asc',app=null){
+ const ss=await carregarSessaoPedido(from),service=await heroServiceCode(app||ss?.heroApp||'wa');
+ let rows=(await heroSmsVitrine('',{service})).filter(r=>r.service===service);rows.sort((a,b)=>sort==='stock'?b.stock-a.stock:sort==='desc'?b.preco-a.preco:a.preco-b.preco);
+ const pages=Math.max(1,Math.ceil(rows.length/10));pagina=Math.max(0,Math.min(Number(pagina)||0,pages-1));const shown=rows.slice(pagina*10,pagina*10+10);
+ await salvarSessaoPedido(from,{etapa:'hero_tg_countries',heroApp:service,heroPagina:pagina,heroSort:sort,heroKeys:shown.map(r=>({country:r.country,service:r.service}))});
+ const kb=shown.map((r,i)=>[tgBtn((r.pais+' • '+brl(r.preco)).slice(0,60),'hero_sms_offer_'+i,'primary')]);const nav=[];if(pagina>0)nav.push(tgBtn('Anterior','hero_sms_page_'+(pagina-1),'primary'));if(pagina<pages-1)nav.push(tgBtn('Próxima','hero_sms_page_'+(pagina+1),'primary'));if(nav.length)kb.push(nav);kb.push([tgBtn('Voltar','hero_sms_apps','danger')]);return atualizarCardTelegram(chatId,message,'📲 '+(rows[0]?.nome||service)+' — ESCOLHA O PAÍS\nPágina '+(pagina+1)+'/'+pages+(rows.length?'':'\nSem ofertas habilitadas com estoque.'),kb);
 }
 // Hero SMS: checkout with the existing eSIM wallet and Pix gateway.
 // Aguardando Pix nao impede uma nova tentativa; ativacao ja entregue tambem nao.
@@ -3608,9 +3570,11 @@ async function heroCheckout(jid,cliente,key,method){
   const offer=(await heroSmsVitrine('',key)).find(x=>String(x.country)===String(key.country)&&String(x.service)===String(key.service));
   if(!offer||!offer.stock)throw checkoutError('OUT_OF_STOCK','Essa oferta está sem estoque. Volte ao menu para escolher novamente.');
   if(!heroValidCountry(offer.country))throw checkoutError('COUNTRY_NOT_ALLOWED','País da oferta inválido.');
-  if(String(offer.service).toLowerCase()!=='wa'&&!/whats\s?app/i.test(String(offer.nome||'')))throw checkoutError('SERVICE_NOT_ALLOWED','Somente números WhatsApp estão disponíveis.');
+  if(!await heroCommerce.allowed(offer.service,offer.country))throw checkoutError('SERVICE_NOT_ALLOWED','Aplicativo ou país desativado.');
   if(!['saldo','pix'].includes(method))throw checkoutError('INVALID_METHOD','Forma de pagamento inválida.');
-  const amount=await heroPrecoCliente(cliente.id);
+  const fresh=await heroCommerce.live(key);
+  if(!key.quote||!Number.isFinite(Number(key.quote.createdAt))||Number(key.quote.createdAt)>Date.now()+5000||Date.now()-Number(key.quote.createdAt)>120000||Number(key.quote.price)!==Number(fresh.quote.price))throw checkoutError('QUOTE_CHANGED','A oferta foi atualizada. Novo valor: '+brl(fresh.quote.price)+'. Abra o país novamente para confirmar antes de pagar.');
+  const amount=Number(key.quote.price);offer.cost=Number(fresh.cost);
   const billingMethod=method==='saldo'&&await customerBilling.heroMode(cliente.id)==='POS_PAGO'?'postpaid':method;
   let gateway=null,documento='';
   if(method==='pix'){
@@ -3632,6 +3596,7 @@ async function heroCheckout(jid,cliente,key,method){
   if(active)throw checkoutError('ORDER_RECONCILIATION','Pedido #'+active.id+' com pagamento ou compra em verificação. Confira seus pedidos antes de comprar novamente.');
   const r=await run("INSERT INTO hero_sms_orders(customer_id,customer_jid,service,country,price_brl,cost_at_quote,payment_method) VALUES(?,?,?,?,?,?,?)",[cliente.id,jid,offer.service,String(offer.country),amount,Number(offer.cost),billingMethod]);
   const id=r.lastID;
+  await run('INSERT INTO hero_sms_quote_snapshots(order_id,quote_json) VALUES(?,?)',[id,JSON.stringify({...fresh.quote,service:offer.service,country:offer.country})]);
   if(billingMethod==='postpaid'){await authorizePostpaidHero(DB_PATH,id);await heroBuyPaid(id);return id;}
   if(method==='saldo'){
     const debit=await debitHeroOrder(DB_PATH,id);
@@ -3698,8 +3663,8 @@ async function heroBuyPaid(id){
   const claim=await run("UPDATE hero_sms_orders SET status='purchasing' WHERE id=? AND status='paid'",[id]);if(!claim?.changes)return;
   const o=await get('SELECT * FROM hero_sms_orders WHERE id=?',[id]);
   try{
-    if(!heroValidCountry(o.country)||String(o.service).toLowerCase()!=='wa')throw new Error('Pedido com país ou serviço inválido.');
-    const response=await heroSmsV1('POST','/activations',{service:o.service,country:Number(o.country),amount:1,verificationType:'sms',resellerUserId:o.payment_method==='external'?'shared_'+o.id:'client_'+o.customer_id,...(Number(o.cost_at_quote)>0?{maxPrice:Number(o.cost_at_quote)}:{})});
+    if(!heroValidCountry(o.country)||!heroValidService(o.service)||o.cost_at_quote==null||!Number.isFinite(Number(o.cost_at_quote))||Number(o.cost_at_quote)<0)throw new Error('Pedido com país ou serviço inválido.');
+    const response=await heroSmsV1('POST','/activations',{service:o.service,country:Number(o.country),amount:1,verificationType:'sms',resellerUserId:o.payment_method==='external'?'shared_'+o.id:'client_'+o.customer_id,maxPrice:Number(o.cost_at_quote)});
     const {activationId:activation,phoneNumber:phone}=heroProtocol.parsePurchasedActivation(response);
     await run('UPDATE hero_sms_orders SET activation_id=? WHERE id=? AND activation_id IS NULL',[activation,id]);
     if(!phone)throw new Error('Hero SMS retornou a ativação '+activation+' sem número confirmado; conferir no fornecedor.');
@@ -4689,7 +4654,7 @@ function simboloOperadoraEsim(nome) {
 function textoConfirmacaoEsimWhatsApp(plano, ddd, saldo, unidades,modalidade='PRE_PAGO') {
   const preco=Number(plano.preco_revenda||0);
   const comSaldo=modalidade==='POS_PAGO'||Number(saldo||0)>=preco;
-  return `🛒 *CONFIRMAR eSIM*\n📱 ${simboloOperadoraEsim(plano.nome_plano)} ${plano.nome_plano} • ${ddd?`DDD ${ddd}`:'DDD ALEATÓRIO'}\n📦 Disponíveis: ${Number(unidades||0)} unidade(s)\n💰 ${brl(preco)}\n💳 Saldo: ${brl(saldo||0)}\n\n*PAGAMENTO*\n${comSaldo?(modalidade==='POS_PAGO'?'1️⃣ Comprar pós-pago\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar':'1️⃣ Usar saldo\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar'):'1️⃣ Pagar PIX\n2️⃣ Trocar DDD\n0️⃣ Voltar'}`;
+  return `🛒 *CONFIRMAR eSIM*\n📱 ${simboloOperadoraEsim(plano.nome_plano)} ${plano.nome_plano} • ${ddd?`DDD ${ddd}`:'DDD ALEATÓRIO'}\n📦 Disponíveis: ${Number(unidades||0)} unidade(s)\n${esimDeliveryNotice(plano)}\n💰 ${brl(preco)}\n💳 Saldo: ${brl(saldo||0)}\n\n*PAGAMENTO*\n${comSaldo?(modalidade==='POS_PAGO'?'1️⃣ Comprar pós-pago\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar':'1️⃣ Usar saldo\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar'):'1️⃣ Pagar PIX\n2️⃣ Trocar DDD\n0️⃣ Voltar'}`;
 }
 async function confirmarEsimTexto(from, plano, ddd, revenda) {
   const r=await get('SELECT saldo FROM revendas WHERE id=?',[revenda.id]);
@@ -4703,8 +4668,8 @@ async function pagarEsimDiretoPix(from, revenda, plano, ddd) {
   if(!atual) return enviarTexto(from,'❌ Plano indisponível.');
   const valor=await precoEsimDaRevenda(revenda.id,atual.id);
   const qtd=await contarEsimPorDdd(plano,ddd);
-  if(!qtd) return enviarTexto(from,'❌ Este DDD ficou sem estoque. Volte e escolha outro.');
-  return iniciarFluxoPagamento(from,{etapa:'esim_pagamento_pix',tipo_pix:'SERVICO',tipo_compra:'ESIM',valor_pix:valor,totalPedido:valor,plano:{id:atual.id,nome_plano:plano.nome_plano,preco_revenda:valor},ddd,quantidade:1,saldo_usado:0},revenda,async m=>enviarTexto(from,m));
+  if(!qtd&&!await esimPodeManual(atual,ddd))return enviarTexto(from,'❌ Este DDD ficou sem estoque. Volte e escolha outro.');
+  return iniciarFluxoPagamento(from,{etapa:'esim_pagamento_pix',tipo_pix:'SERVICO',tipo_compra:'ESIM',valor_pix:valor,totalPedido:valor,plano:{...atual,nome_plano:plano.nome_plano,preco_revenda:valor},ddd,quantidade:1,saldo_usado:0},revenda,async m=>enviarTexto(from,m));
 }
 // V223: os dados de ativação são recuperados apenas dos eSIMs vendidos ao próprio cliente.
 function menuEntregaEsimWhatsApp() {
@@ -4971,7 +4936,7 @@ function tipoCompraCampanha(campanha){
 }
 async function opcoesCompraTelegram(campanha) {
   const tipo=tipoCompraCampanha(campanha), ref=Number(campanha?.compra_ref||0);
-  if(tipo==='HERO_SMS')return {reply_markup:{inline_keyboard:[[{text:'🛒 COMPRAR NÚMERO',callback_data:'hero_sms_cat_whatsapp'}]]}};
+  if(tipo==='HERO_SMS')return {reply_markup:{inline_keyboard:[[{text:'🛒 COMPRAR NÚMERO',callback_data:'hero_sms_apps'}]]}};
   if(tipo==='CONSULTAVIP'){
     const username=String(await getConfig('consultavip_bot_username','')||'').replace(/^@/,'').trim();
     return username?{reply_markup:{inline_keyboard:[[{text:'⭐ ASSINAR CONSULTAVIP',url:`https://t.me/${username}?start=planos`}]]}}:{};
@@ -5253,7 +5218,7 @@ async function avisarEsimManualAdminTelegram(pedido) {
 📦 Plano: ${pedido.entrada_valor || pedido.servico_nome || '-'}
 💰 Valor: ${brl(pedido.valor)}
 🆔 Pedido: #${pedido.id}
-📌 Status: Aguardando entrega manual
+📌 Status: Aguardando entrega manual\n📍 DDD e quantidade: ${pedido.entrada_valor}
 
 ➡️ Você pode entregar o QR Code direto por aqui ou abrir o painel admin.`;
   try {
@@ -5493,7 +5458,7 @@ async function menuLayoutTelegramAdmin(chatId){
 async function menuIconesAnimadosTelegram(chatId){
   await carregarVisualTelegram();
   const itens=[
-    ['whatsapp_sms','WHATSAPP SMS','TG_ICON_WHATSAPP_SMS','📱'],
+    ['whatsapp_sms','NÚMEROS SMS','TG_ICON_WHATSAPP_SMS','📱'],
     ['esim','COMPRA eSIM','TG_ICON_ESIM','📱'],['servicos','SERVIÇOS','TG_ICON_SERVICOS','🛠️'],['premium','ASSINATURA PREMIUM','TG_ICON_PREMIUM','👑'],
     ['carteira','Conta / Saldo','TG_ICON_CARTEIRA','💰'],['pedidos','Meus pedidos','TG_ICON_PEDIDOS','📦'],['pagar','ADICIONAR SALDO','TG_ICON_PAGAR','💵'],
     ['pix','CADASTRAR PIX','TG_ICON_PIX','💠'],['suporte','SUPORTE','TG_ICON_SUPORTE','🎧'],['whatsapp','VINCULAR WHATSAPP','TG_ICON_WHATSAPP','🔗'],
@@ -5570,7 +5535,7 @@ async function tecladoTelegramMenu(cliente) {
     linhas.push([tgBtn(String(c.nome||'CATEGORIA').toUpperCase(), c.callback_data||`homecat_${c.id}`, c.estilo||'primary', c.icon_key||'', c.fallback_emoji||'📂')]);
   }
   // V271: acesso direto ao catálogo Hero SMS no menu principal Telegram.
-  linhas.unshift([tgBtn('WhatsApp', 'hero_sms_apps', 'primary', 'TG_ICON_WHATSAPP_SMS', '📱')]);
+  linhas.unshift([tgBtn('Números SMS', 'hero_sms_apps', 'primary', 'TG_ICON_WHATSAPP_SMS', '📱')]);
   linhas.push([tgBtn('Conta / Saldo', 'menu_conta', 'success', 'TG_ICON_CARTEIRA', '💰'), tgBtn('Meus pedidos', 'menu_historico', 'success', 'TG_ICON_PEDIDOS', '📦')]);
   linhas.push([tgBtn('ADICIONAR SALDO', 'menu_pagar', 'success', 'TG_ICON_PAGAR', '💵')]);
   linhas.push([tgBtn('CADASTRAR PIX', 'menu_cadastrar_pix', 'primary', 'TG_ICON_PIX', '💠'), tgBtn('SUPORTE', 'menu_suporte', 'danger', 'TG_ICON_SUPORTE', '👨‍💻')]);
@@ -5735,7 +5700,7 @@ async function enviarEsimBotoesTelegram(chatId, message=null) {
   const cliente = await get('SELECT * FROM revendas WHERE telegram_id=?', [String(chatId)]);
   const planos = await planosEsimDisponiveis(cliente?.id || null);
   if (!planos.length) return atualizarCardTelegram(chatId,message,'📱 *COMPRAR eSIM*\n\nNenhum plano disponível no momento.',[[tgBtn('Voltar','menu_voltar','danger','TG_ICON_VOLTAR','⬅️')]]);
-  const texto = '📱 *COMPRAR eSIM*\n\n📦 *PLANOS DISPONÍVEIS*\n\n' + planos.map((p,i)=>`${i+1}️⃣ ${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} — ${brl(p.preco_revenda)}\n📦 ${p.qtd} unidade${p.qtd===1?'':'s'}`).join('\n\n');
+  const texto = '📱 *COMPRAR eSIM*\n\n📦 *PLANOS DISPONÍVEIS*\n\n' + planos.map((p,i)=>`${i+1}️⃣ ${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} — ${brl(p.preco_revenda)}\n📦 ${p.qtd} unidade${p.qtd===1?'':'s'}\n${esimDeliveryNotice(p)}`).join('\n\n');
   const kb = planos.map(p=>[tgBtn(`${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} • ${p.qtd} un.`,`esim_${p.id}`,'primary')]);
   kb.push([tgBtn('Voltar','menu_voltar','danger','TG_ICON_VOLTAR','⬅️')]);
   return atualizarCardTelegram(chatId,message,texto,kb);
@@ -5786,7 +5751,7 @@ async function heroSmsTelegramResultados(chatId,mensagem,from,termo){
   const kb=apps.map((app,i)=>[tgBtn(app.slice(0,55),`hero_sms_app_${i}`,'primary','','📲')]);
   if(!apps.length)kb.push([tgBtn('🔎 Nova busca','hero_sms_search','primary')]);
   kb.push([tgBtn('⬅️ Voltar','hero_sms_apps','danger')]);
-  return atualizarCardTelegram(chatId,mensagem,`🔓 *CENTRALUNLOCKER — WHATSAPP*\n\n🔎 Resultados para: ${termo}\n\n${apps.length?'Selecione o aplicativo:':'Nenhum aplicativo com estoque encontrado.'}`,kb);
+  return atualizarCardTelegram(chatId,mensagem,`🔓 *CENTRALUNLOCKER — NÚMEROS SMS*\n\n🔎 Resultados para: ${termo}\n\n${apps.length?'Selecione o aplicativo:':'Nenhum aplicativo com estoque encontrado.'}`,kb);
 }
 
 async function processarMensagemTelegram(msg) {
@@ -6171,8 +6136,8 @@ Digite *menu* para voltar.`);
     const temSaldo=await modalidadeEsimRevenda(r)==='POS_PAGO'||Number(r?.saldo||0)>=valor;
     if(opcao==='0'||opcao==='cancelar'){await apagarSessaoPedido(from);await enviarTexto(from,'✅ Compra de eSIM cancelada.');return;}
     if(opcao===(temSaldo?'3':'2')){await salvarSessaoPedido(from,{etapa:'esim_ddd',plano:sess.plano});await enviarEscolhaDddEsim(from,sess.plano,r?.saldo||0);return;}
-    if(opcao==='1'&&temSaldo&&quantidade>1){await apagarSessaoPedido(from);return entregarEsimsQuantidade(cliente.id,from,{plano:{...sess.plano,preco_revenda:unitario},ddd:sess.ddd,quantidade,totalPedido:valor,origem:'SALDO'});}
-    if(opcao==='1'&&temSaldo){await apagarSessaoPedido(from);return entregarEsimRevenda(from,r||cliente,sess.plano,'UNIVERSAL',sess.ddd);}
+    if(opcao==='1'&&temSaldo&&quantidade>1){return entregarEsimsQuantidade(cliente.id,from,{plano:{...sess.plano,preco_revenda:unitario},ddd:sess.ddd,quantidade,totalPedido:valor,origem:'SALDO'});}
+    if(opcao==='1'&&temSaldo){return entregarEsimRevenda(from,r||cliente,sess.plano,'UNIVERSAL',sess.ddd);}
     if(opcao===(temSaldo?'2':'1')&&quantidade>1)return iniciarFluxoPagamento(from,{tipo_pix:'SERVICO',tipo_compra:'ESIM',valor_pix:valor,totalPedido:valor,plano:{...sess.plano,preco_revenda:unitario},ddd:sess.ddd,quantidade,saldo_usado:0},cliente,m=>enviarTexto(from,m));
     if(opcao===(temSaldo?'2':'1'))return pagarEsimDiretoPix(from,r||cliente,sess.plano,sess.ddd);
     await confirmarEsimTexto(from,sess.plano,sess.ddd,r||cliente);return;
@@ -6358,7 +6323,7 @@ function extrairMensagemWhatsApp(body) {
 const MENU_WHATSAPP_PADRAO = Object.freeze([
   {id:'consultas',nome:'REALIZAR CONSULTA',emoji:'🔍',ordem:10,ativo:1},
   {id:'servicos',nome:'SERVIÇOS & DESBLOQUEIOS',emoji:'🛠️',ordem:20,ativo:1},
-  {id:'hero_whatsapp',nome:'WHATSAPP SMS',emoji:'💬',ordem:25,ativo:1},
+  {id:'hero_whatsapp',nome:'NÚMEROS SMS',emoji:'💬',ordem:25,ativo:1},
   {id:'esim',nome:'COMPRAR ESIM',emoji:'📱',ordem:30,ativo:1},
   {id:'premium',nome:'ASSINATURAS PREMIUM',emoji:'⭐',ordem:40,ativo:1},
   {id:'conta',nome:'MINHA CONTA',emoji:'👤',ordem:50,ativo:1},
@@ -7125,7 +7090,7 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null })
   // Stable product IDs; opening a link never purchases or charges.
   const compraCurta=parsePurchasePhrase(textoOriginal);
   if(compraCurta){
-    if(compraCurta.type==='hero'){await apagarSessaoPedido(from);await heroSmsWaPaises(from,'WhatsApp','preco_asc',0,cliente);return;}
+    if(compraCurta.type==='hero'){await apagarSessaoPedido(from);await heroSmsWaMenu(from);return;}
     if(compraCurta.type==='esim'){
       const alvo=await get('SELECT id,nome_plano FROM esim_planos WHERE id=?',[compraCurta.id]);
       const plano=alvo?availableEsimPlan(await planosEsimDisponiveis(cliente.id),alvo):null;
@@ -7814,9 +7779,10 @@ ${descricao}`);}catch(_){}
   }
   if(sess?.etapa==='hero_central_menu'){
     if(opcao==='0'){await salvarSessaoPedido(from,{etapa:'hub_menu'});await enviarMenuWhatsApp(from,cliente,false,true);return;}
-    if(opcao==='1'){await heroSmsWaPaises(from,'WhatsApp','preco_asc',0,cliente);return;}
-    if(opcao==='2'){await heroWhatsListarPedidos(from);return;}
-    await enviarTexto(from,'Escolha 1 para comprar número, 2 para ver seus pedidos ou 0 para voltar.');return;
+    if(opcao==='7'){await salvarSessaoPedido(from,{etapa:'hero_busca'});await enviarTexto(from,'🔎 Digite o aplicativo desejado.\n0️⃣ Voltar');return;}
+    if(opcao==='8'){await heroWhatsListarPedidos(from);return;}
+    const app=(sess.heroMenuApps||[])[Number(opcao)-1];if(app){await heroSmsWaPaises(from,app.code,'preco_asc',0,cliente);return;}
+    await heroSmsWaMenu(from);return;
   }
   if(sess?.etapa==='hero_acao_lista'){
     if(opcao==='0'){await heroSmsWaMenu(from);return;}
@@ -7878,7 +7844,7 @@ ${descricao}`);}catch(_){}
       await heroSmsPage(from,id,Math.min(last,Math.max(0,page+(opcao==='3'?-1:1))));
       await heroWhatsMenuPedido(from,id);return;
     }
-    if(opcao==='1'&&o.status==='finished'){await heroSmsWaPaises(from,'WhatsApp','preco_asc',0,cliente);return;}
+    if(opcao==='1'&&o.status==='finished'){await heroSmsWaPaises(from,o.service||'wa','preco_asc',0,cliente);return;}
     if(opcao==='1'&&['number_received','sms_received'].includes(o.status)&&(o.sms_received||o.sms_code)){
       await salvarSessaoPedido(from,{etapa:'hero_finalizar_confirmar',heroPedidoId:id});
       await enviarTexto(from,'✅ Finalizar ativação #'+id+'?\nO uso do número será encerrado sem devolução. Os SMS permanecerão no histórico.\n\n1️⃣ Confirmar finalização\n0️⃣ Voltar');return;
@@ -7949,12 +7915,12 @@ ${descricao}`);}catch(_){}
     await enviarTexto(from,'Escolha um país da lista ou digite 0 para voltar.');return;
   }
   if(sess?.etapa==='hero_pais_busca'){
-    if(opcao==='0'||lower==='voltar'){await heroSmsWaPaises(from,'WhatsApp',sess.heroSort||'preco_asc',sess.heroPagina||0,cliente);return;}
-    const rows=(await heroSmsVitrine('WhatsApp')).filter(r=>String(r.service).toLowerCase()==='wa'&&String(r.pais).toLocaleLowerCase('pt-BR').includes(lower));
+    if(opcao==='0'||lower==='voltar'){await heroSmsWaPaises(from,sess.heroApp||'wa',sess.heroSort||'preco_asc',sess.heroPagina||0,cliente);return;}
+    const rows=(await heroSmsVitrine()).filter(r=>r.service===(sess.heroApp||'wa')&&String(r.pais).toLocaleLowerCase('pt-BR').includes(lower));
     const found=rows.sort((a,b)=>a.preco-b.preco).slice(0,10);
-    const searchPrice=await heroPrecoCliente(cliente.id);
-    await salvarSessaoPedido(from,{etapa:'hero_paises',heroApp:'WhatsApp',heroSort:'preco_asc',heroPagina:0,heroPaises:found.map(r=>({country:r.country,service:r.service}))});
-    await enviarTexto(from,`🌎 *Resultados para ${String(opcao).slice(0,40)}*\n\n${found.map((r,i)=>`${i+1}. ${r.pais} • ${brl(searchPrice)} • Estoque: ${r.stock}`).join('\n')||'Nenhum país encontrado.'}\n\n0️⃣ Voltar`);return;
+
+    await salvarSessaoPedido(from,{etapa:'hero_paises',heroApp:sess.heroApp||'wa',heroSort:'preco_asc',heroPagina:0,heroPaises:found.map(r=>({country:r.country,service:r.service}))});
+    await enviarTexto(from,`🌎 *Resultados para ${String(opcao).slice(0,40)}*\n\n${found.map((r,i)=>`${i+1}. ${r.pais} • ${brl(r.preco)} • Estoque: ${r.stock}`).join('\n')||'Nenhum país encontrado.'}\n\n0️⃣ Voltar`);return;
   }
   if(sess?.etapa==='hero_oferta'){
     if(opcao==='0'||lower==='voltar'){
@@ -8156,8 +8122,8 @@ Você pode colar vários IMEIs juntos, mesmo com outros textos. O bot localizar�
     const temSaldo=await modalidadeEsimRevenda(r)==='POS_PAGO'||Number(r?.saldo||0)>=valor;
     if(opcao==='0'||opcao==='cancelar'){await apagarSessaoPedido(from);await enviarTexto(from,'✅ Compra de eSIM cancelada.');return;}
     if(opcao===(temSaldo?'3':'2')){await salvarSessaoPedido(from,{etapa:'esim_ddd',plano:sess.plano});await enviarEscolhaDddEsim(from,sess.plano,r?.saldo||0);return;}
-    if(opcao==='1'&&temSaldo&&quantidade>1){await apagarSessaoPedido(from);return entregarEsimsQuantidade(cliente.id,from,{plano:{...sess.plano,preco_revenda:unitario},ddd:sess.ddd,quantidade,totalPedido:valor,origem:'SALDO'});}
-    if(opcao==='1'&&temSaldo){await apagarSessaoPedido(from);return entregarEsimRevenda(from,r||cliente,sess.plano,'UNIVERSAL',sess.ddd);}
+    if(opcao==='1'&&temSaldo&&quantidade>1){return entregarEsimsQuantidade(cliente.id,from,{plano:{...sess.plano,preco_revenda:unitario},ddd:sess.ddd,quantidade,totalPedido:valor,origem:'SALDO'});}
+    if(opcao==='1'&&temSaldo){return entregarEsimRevenda(from,r||cliente,sess.plano,'UNIVERSAL',sess.ddd);}
     if(opcao===(temSaldo?'2':'1')&&quantidade>1)return iniciarFluxoPagamento(from,{tipo_pix:'SERVICO',tipo_compra:'ESIM',valor_pix:valor,totalPedido:valor,plano:{...sess.plano,preco_revenda:unitario},ddd:sess.ddd,quantidade,saldo_usado:0},cliente,m=>enviarTexto(from,m));
     if(opcao===(temSaldo?'2':'1'))return pagarEsimDiretoPix(from,r||cliente,sess.plano,sess.ddd);
     await confirmarEsimTexto(from,sess.plano,sess.ddd,r||cliente);return;
@@ -8608,6 +8574,7 @@ async function responderBotaoAdminTelegram(chatId, data) {
 
 async function iniciarTelegram() {
   await initDB();
+  await heroCountriesInit();await heroCommerce.init();await esimFulfillment.init();
   await communityHub.init();
   await addColumnIfMissing('campanhas_anuncios','community_tg_ads','INTEGER NOT NULL DEFAULT 0');
   await addColumnIfMissing('campanhas_anuncios','community_wa_ads','INTEGER NOT NULL DEFAULT 0');
@@ -8824,15 +8791,8 @@ Digite /menu para solicitar serviços pelo Telegram.`);
           return atualizarCardTelegram(chatId,q.message,'📂 *CATEGORIA*\n\nNenhum produto foi vinculado a esta categoria ainda.',[[tgBtn('Voltar','menu_voltar','danger','TG_ICON_VOLTAR','⬅️')]]);
         }
         if (data === 'menu_assinatura_premium') { pedidoSessao.set(from,{etapa:'premium_ggsoma'}); return menuAssinaturaPremiumTelegram(chatId,cliente,q.message); }
-        if(data==='hero_sms_apps'){
-          await salvarSessaoPedido(from,{etapa:'hero_tg_menu',heroApps:[],heroApp:null,heroKeys:[]});
-          const balance=(await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]))?.saldo||0;
-          return atualizarCardTelegram(chatId,q.message,'🔓 CENTRALUNLOCKER\n💬 CENTRAL WHATSAPP SMS\n\n💳 Seu saldo: '+brl(balance),[
-            [tgBtn('🛒 Comprar número','hero_sms_cat_whatsapp','primary')],
-            [tgBtn('📦 Meus números e códigos','hero_sms_orders','primary')],
-            [tgBtn('⬅️ Voltar','menu_voltar','danger')]
-          ]);
-        }
+        if(data==='hero_sms_apps')return heroTelegramApps(chatId,q.message,from,cliente);
+        if(/^hero_sms_select_[a-z0-9]+$/.test(data))return heroTelegramPaises(chatId,q.message,from,cliente,0,'asc',data.slice(16));
         if(/^hero_sms_codes_\d+_\d+$/.test(data)){
           const parts=data.split('_');await heroSmsPage(from,Number(parts[3]),Number(parts[4]));
           return heroShowTelegramOrderCard(from,Number(parts[3]),q.message,{keepSmsPage:true});
@@ -8848,7 +8808,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
           if(!o||!['number_received','sms_received'].includes(o.status)||(!o.sms_received&&!o.sms_code))return atualizarCardTelegram(chatId,q.message,'Finalização indisponível.',[[tgBtn('Meus pedidos','hero_sms_orders','primary')]]);
           return atualizarCardTelegram(chatId,null,'✅ Finalizar ativação #'+id+'?\nO uso do número será encerrado sem devolução. Os SMS permanecerão no histórico.',[[tgBtn('Confirmar finalização','hero_sms_finish_confirm_'+id,'primary')],[tgBtn('Voltar','hero_sms_status_'+id,'primary')]]);
         }
-        if(data==='hero_sms_cat_whatsapp' || /^hero_sms_app_\d+$/.test(data))return heroTelegramPaises(chatId,q.message,from,cliente);
+        if(data==='hero_sms_cat_whatsapp')return heroTelegramPaises(chatId,q.message,from,cliente,0,'asc','wa');
         if(/^hero_sms_page_\d+$/.test(data)){
           const ss=await carregarSessaoPedido(from);
           return heroTelegramPaises(chatId,q.message,from,cliente,Number(data.split('_').pop()),ss?.heroSort||'asc');
@@ -8896,7 +8856,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
           const pages=Math.max(1,Math.ceil(total/10)),page=Math.max(0,Math.min(Number(data.match(/_page_(\d+)$/)?.[1]||0),pages-1));
           const orders=await all('SELECT id,status,phone,sms_code FROM hero_sms_orders WHERE customer_jid=? ORDER BY id DESC LIMIT 10 OFFSET ?',[from,page*10]);
           const navigation=[];if(page>0)navigation.push(tgBtn('Anterior','hero_sms_orders_page_'+(page-1),'primary'));if(page<pages-1)navigation.push(tgBtn('Próxima','hero_sms_orders_page_'+(page+1),'primary'));
-          return atualizarCardTelegram(chatId,listMessage,'📋 Pedidos de números WhatsApp ('+(page+1)+'/'+pages+')\n\n'+(orders.map(o=>'#'+o.id+' • '+o.status+(o.phone?' • +'+o.phone:'')+(o.sms_code?' • SMS: '+o.sms_code:'')).join('\n')||'Nenhum pedido.'),[...orders.map(o=>[tgBtn('📦 Pedido #'+o.id,'hero_sms_status_'+o.id,'primary')]),...(navigation.length?[navigation]:[]),[tgBtn('⬅️ Voltar','hero_sms_apps','danger')]]);
+          return atualizarCardTelegram(chatId,listMessage,'📋 Pedidos de números SMS ('+(page+1)+'/'+pages+')\n\n'+(orders.map(o=>'#'+o.id+' • '+o.status+(o.phone?' • +'+o.phone:'')+(o.sms_code?' • SMS: '+o.sms_code:'')).join('\n')||'Nenhum pedido.'),[...orders.map(o=>[tgBtn('📦 Pedido #'+o.id,'hero_sms_status_'+o.id,'primary')]),...(navigation.length?[navigation]:[]),[tgBtn('⬅️ Voltar','hero_sms_apps','danger')]]);
         }
         if(data==='hero_sms_search'){
           await salvarSessaoPedido(from,{etapa:'hero_tg_search',heroApps:[],heroApp:null,heroKeys:[]});
@@ -8909,23 +8869,22 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         }
         if(/^hero_sms_app_\d+$/.test(data)){
           const ss=await carregarSessaoPedido(from);const app=(ss?.heroApps||[])[Number(data.split('_').pop())];
-          if(app!=='WhatsApp'||!heroSmsApps(await heroSmsVitrine(app)).includes(app))return atualizarCardTelegram(chatId,q.message,'Aplicativo indisponível.',[[tgBtn('Voltar','hero_sms_apps','danger','','⬅️')]]);
+          if(!app||!heroSmsApps(await heroSmsVitrine(app)).includes(app))return atualizarCardTelegram(chatId,q.message,'Aplicativo indisponível.',[[tgBtn('Voltar','hero_sms_apps','danger','','⬅️')]]);
           await salvarSessaoPedido(from,{etapa:'hero_tg_sort',heroApp:app});
-          return atualizarCardTelegram(chatId,q.message,`💬 WHATSAPP SMS\n📲 ${app}\n\nOrdenar países por:`,[[tgBtn('💰 Mais barato','hero_sms_sort_asc','primary')],[tgBtn('💎 Mais caro','hero_sms_sort_desc','primary')],[tgBtn('📦 Quantidade','hero_sms_sort_stock','primary')],[tgBtn('Voltar','hero_sms_apps','danger')]]);
+          return atualizarCardTelegram(chatId,q.message,`📲 NÚMEROS SMS\n📲 ${app}\n\nOrdenar países por:`,[[tgBtn('💰 Mais barato','hero_sms_sort_asc','primary')],[tgBtn('💎 Mais caro','hero_sms_sort_desc','primary')],[tgBtn('📦 Quantidade','hero_sms_sort_stock','primary')],[tgBtn('Voltar','hero_sms_apps','danger')]]);
         }
         if(/^hero_sms_sort_(asc|desc|stock)$/.test(data))return heroTelegramPaises(chatId,q.message,from,cliente,0,data.split('_').pop());
         if(/^hero_sms_offer_\d+$/.test(data)){
-          const ss=await carregarSessaoPedido(from);const key=(ss?.heroKeys||[])[Number(data.split('_').pop())];
-          const row=key?(await heroSmsVitrine('',key)).find(x=>String(x.country)===String(key.country)&&String(x.service)===String(key.service)):null;
-          if(!row || String(row.service).toLowerCase()!=='wa'||ss?.heroApp!=='WhatsApp')return atualizarCardTelegram(chatId,q.message,'Oferta indisponível.',[[tgBtn('Voltar','hero_sms_apps','danger')]]);
-          await salvarSessaoPedido(from,{etapa:'hero_tg_offer',heroApp:'WhatsApp',heroOferta:{country:row.country,service:row.service}});
-          return atualizarCardTelegram(chatId,q.message,`🔓 CENTRALUNLOCKER\n\n📱 ${row.nome}\n🌎 ${row.pais}\n📦 Estoque: ${row.stock}\n💰 ${brl(await heroPrecoCliente(cliente.id))}\n💳 Seu saldo: ${brl((await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]))?.saldo||0)}\n\nEscolha o pagamento:`,[[tgBtn(await customerBilling.heroMode(cliente.id)==='POS_PAGO'?'💳 Comprar pós-pago':'💳 Saldo','hero_sms_pay_saldo','primary'),tgBtn('💠 Pix','hero_sms_pay_pix','primary')],[tgBtn('Voltar','hero_sms_apps','danger')]]);
+          const ss=await carregarSessaoPedido(from),key=(ss?.heroKeys||[])[Number(data.split('_').pop())];
+          try{const row=await heroCommerce.live(key);await salvarSessaoPedido(from,{etapa:'hero_tg_offer',heroApp:row.service,heroOferta:{service:row.service,country:row.country,quote:row.quote}});
+          return atualizarCardTelegram(chatId,q.message,'🛒 CONFIRMAR COMPRA\n📲 '+row.nome+'\n🌎 '+heroCountryLabel(row.country,(await get('SELECT name FROM hero_sms_country_names WHERE id=?',[row.country]))?.name)+'\n💰 '+brl(row.quote.price)+'\nOferta válida por 2 minutos.',[[tgBtn('Saldo','hero_sms_pay_saldo','primary'),tgBtn('Pix','hero_sms_pay_pix','primary')],[tgBtn('Voltar','hero_sms_apps','danger')]]);
+          }catch(e){return atualizarCardTelegram(chatId,q.message,e.message,[[tgBtn('Voltar','hero_sms_apps','danger')]]);}
         }
         if(data==='hero_sms_pay_saldo'||data==='hero_sms_pay_pix'){
           const ss=await carregarSessaoPedido(from);
           if(ss?.etapa!=='hero_tg_offer'||!ss.heroOferta)return atualizarCardTelegram(chatId,q.message,'Oferta expirada.',[[tgBtn('Voltar','hero_sms_apps','danger')]]);
           try{const id=await heroCheckout(from,cliente,ss.heroOferta,data.endsWith('saldo')?'saldo':'pix');if(!id)return;await apagarSessaoPedido(from);
-            return atualizarCardTelegram(chatId,q.message,'✅ Pedido de número WhatsApp #'+id+' registrado. Confira as mensagens neste chat.',[[tgBtn('📋 Meus pedidos','hero_sms_orders','primary')]]);
+            return atualizarCardTelegram(chatId,q.message,'✅ Pedido de número SMS #'+id+' registrado. Confira as mensagens neste chat.',[[tgBtn('📋 Meus pedidos','hero_sms_orders','primary')]]);
           }catch(e){return atualizarCardTelegram(chatId,q.message,heroReportCheckoutError(e),[[tgBtn('Voltar','hero_sms_apps','danger')]]);}
         }
         if (data === 'menu_servicos') {
@@ -9152,7 +9111,6 @@ Exemplo:
               ] }
             });
           }
-          await apagarSessaoPedido(from);
           const revAtual = await get('SELECT * FROM revendas WHERE id=?', [cliente.id]);
           return entregarEsimRevenda(from, revAtual || cliente, plano, dispositivo, sessCompra?.ddd || '');
         }
@@ -9163,7 +9121,7 @@ Exemplo:
           if(!plano)return tgBot.sendMessage(chatId,'❌ Plano indisponível.');
           const ddd=normalizarDddEsim(dddMatch[2]||'');
           const disponivel=await contarEsimPorDdd(plano,ddd);
-          if(!disponivel)return tgBot.sendMessage(chatId,'❌ Este DDD acabou de ficar sem estoque. Escolha outro.');
+          if(!disponivel&&!await esimPodeManual(plano,ddd))return tgBot.sendMessage(chatId,'❌ Este DDD acabou de ficar sem estoque. Escolha outro.');
           await salvarSessaoPedido(from,{etapa:'esim_quantidade',plano,ddd,quantidade:1});
            const revAtual=await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]);
            return atualizarCardTelegram(chatId,q.message,textoConfirmacaoEsimWhatsApp(plano,ddd,revAtual?.saldo||0,disponivel,await modalidadeEsimRevenda(cliente)),tecladoQuantidadeEsim(plano.id,1,await modalidadeEsimRevenda(cliente)==='POS_PAGO'||Number(revAtual?.saldo||0)>=Number(plano.preco_revenda||0),await modalidadeEsimRevenda(cliente)==='POS_PAGO'));
@@ -9175,9 +9133,9 @@ Exemplo:
           if(!sess || !Object.prototype.hasOwnProperty.call(sess,'ddd') || !plano)return tgBot.sendMessage(chatId,'⌛ Esta compra expirou. Escolha o eSIM novamente.');
           plano.preco_revenda=await precoEsimDaRevenda(cliente.id,plano.id);
           const disponivel=await contarEsimPorDdd(plano,sess.ddd);
-          if(!disponivel)return tgBot.sendMessage(chatId,'❌ Este DDD acabou de ficar sem estoque.');
+          if(!disponivel&&!await esimPodeManual(plano,sess.ddd))return tgBot.sendMessage(chatId,'❌ Este DDD acabou de ficar sem estoque.');
           let quantidade=Math.max(1,Number(sess.quantidade||1));
-          quantidade=qtyMatch[1]==='plus'?Math.min(disponivel,quantidade+1):Math.max(1,quantidade-1);
+          quantidade=!disponivel?1:qtyMatch[1]==='plus'?Math.min(disponivel,quantidade+1):Math.max(1,quantidade-1);
           await salvarSessaoPedido(from,{...sess,etapa:'esim_quantidade',plano,quantidade});
           return atualizarCardTelegram(chatId,q.message,textoQuantidadeEsim(plano,sess.ddd,quantidade,disponivel,cliente),tecladoQuantidadeEsim(plano.id,quantidade,true,await modalidadeEsimRevenda(cliente)==='POS_PAGO'));
         }
@@ -9190,13 +9148,12 @@ Exemplo:
           const quantidade=Math.max(1,Number(sess.quantidade||1));
           const total=Number(plano.preco_revenda||0)*quantidade;
           const disponivel=await contarEsimPorDdd(plano,sess.ddd);
-          if(disponivel<quantidade)return tgBot.sendMessage(chatId,`❌ Estoque insuficiente. Restam ${disponivel} eSIM(s) na modalidade ${sess.ddd||'DDD ALEATÓRIO'}.`);
+          if(disponivel<quantidade&&!(quantidade===1&&await esimPodeManual(plano,sess.ddd)))return tgBot.sendMessage(chatId,`❌ Estoque insuficiente. Restam ${disponivel} eSIM(s) na modalidade ${sess.ddd||'DDD ALEATÓRIO'}.`);
           if(payEsimMatch[1]==='saldo'){
             const revAtual=await get('SELECT * FROM revendas WHERE id=?',[cliente.id]);
             if(await modalidadeEsimRevenda(cliente)==='PRE_PAGO'&&Number(revAtual?.saldo||0)<total){
               return tgBot.sendMessage(chatId,`❌ Saldo insuficiente.\n\n💰 Total: ${brl(total)}\n💳 Seu saldo: ${brl(revAtual?.saldo||0)}\n\nUse *Pagar com PIX* para concluir a compra.`,{parse_mode:'Markdown'});
             }
-            await apagarSessaoPedido(from);
             return entregarEsimsQuantidade(cliente.id,from,{plano,ddd:sess.ddd,quantidade,totalPedido:total,origem:'SALDO'});
           }
           return iniciarFluxoPagamento(from,{etapa:'esim_pagamento_pix',tipo_pix:'SERVICO',tipo_compra:'ESIM',valor_pix:total,totalPedido:total,plano,ddd:sess.ddd,quantidade,saldo_usado:0},cliente,async(m)=>tgBot.sendMessage(chatId,m));
@@ -9399,7 +9356,7 @@ async function tratarWhatsAppLegadoDesativado(msg, from, textoOriginal, texto, a
     const temSaldo=await modalidadeEsimRevenda(r)==='POS_PAGO'||Number(r?.saldo||0)>=valor;
     if(texto==='0'||texto==='cancelar'){await apagarSessaoPedido(from);await enviarTexto(from,'✅ Compra de eSIM cancelada.');return;}
     if(texto===(temSaldo?'3':'2')){await salvarSessaoPedido(from,{etapa:'esim_ddd',plano:sess.plano});await enviarEscolhaDddEsim(from,sess.plano,r?.saldo||0);return;}
-    if(texto==='1'&&temSaldo){await apagarSessaoPedido(from);return entregarEsimRevenda(from,r||revenda,sess.plano,'UNIVERSAL',sess.ddd);}
+    if(texto==='1'&&temSaldo){return entregarEsimRevenda(from,r||revenda,sess.plano,'UNIVERSAL',sess.ddd);}
     if(texto===(temSaldo?'2':'1'))return pagarEsimDiretoPix(from,r||revenda,sess.plano,sess.ddd);
     await confirmarEsimTexto(from,sess.plano,sess.ddd,r||revenda);return;
   }
@@ -9553,10 +9510,20 @@ async function estoqueEsimAleatorio(plano) {
   const r=await get(`SELECT COUNT(*) qtd FROM esim_estoque WHERE status='DISPONIVEL' AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) AND (ddd IS NULL OR TRIM(ddd)='')`,[nome]);
   return Number(r?.qtd||0);
 }
-async function opcoesDddEsim(plano) {
-  const ddds=await dddsEsimDisponiveis(plano);
-  const aleatorio=await estoqueEsimAleatorio(plano);
-  return [...ddds.map(x=>({...x,aleatorio:false})),...(aleatorio?[{ddd:'',qtd:aleatorio,aleatorio:true}]:[])];
+async function opcoesDddEsim(plano){
+ const atual=await esimFulfillment.plan(plano?.id),c=esimDeliveryConfig(atual||plano);
+ const ddds=await dddsEsimDisponiveis(plano),aleatorio=await estoqueEsimAleatorio(plano);
+ const rows=[...ddds.map(x=>({...x,aleatorio:false})),...(aleatorio?[{ddd:'',qtd:aleatorio,aleatorio:true}]:[])];
+ if(c.mode==='HYBRID')for(const ddd of ['',...c.ddds])if(!rows.some(x=>String(x.ddd||'')===ddd))rows.push({ddd,qtd:0,aleatorio:!ddd,manual:true,minutes:c.minutes});
+ return rows;
+}
+async function esimPodeManual(plano,ddd){const atual=await esimFulfillment.plan(plano?.id);const c=esimDeliveryConfig(atual);return !!atual?.ativo&&c.mode==='HYBRID'&&(!ddd||c.ddds.includes(String(ddd)));}
+async function esimPedidoManual(cliente,from,plano,ddd,ctx={}){
+ const p=await esimFulfillment.plan(plano.id),ss=await carregarSessaoPedido(from);
+ const key=ctx.paymentId?'pix:'+ctx.gateway+':'+ctx.paymentId:(ctx.key||ss?.esimCheckoutToken);
+ const order=await esimFulfillment.manual(cliente.id,from,p,ddd,{key,total:ctx.total||await precoEsimDaRevenda(cliente.id,p.id),quantity:ctx.quantity||1,paymentId:ctx.paymentId,gateway:ctx.gateway,postpaid:!ctx.paymentId&&await modalidadeEsimRevenda(cliente)==='POS_PAGO'});
+ if(!ctx.paymentId)await salvarSessaoPedido(from,{etapa:'esim_manual_wait',manualOrder:order.id});
+ return order;
 }
 function filtroDddEsim(ddd) { return ddd ? 'ddd=?' : "(ddd IS NULL OR TRIM(ddd)='')"; }
 async function contarEsimPorDdd(plano,ddd) {
@@ -9567,7 +9534,7 @@ async function mostrarModalidadesEsimTelegram(chatId,msg,from,plano){
  const opcoes=await opcoesDddEsim(plano);
  if(!opcoes.length)return atualizarCardTelegram(chatId,msg,`🔴 *ESGOTADO*\n\n📱 ${plano.nome_plano}`,[[tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]]);
  await salvarSessaoPedido(from,{etapa:'esim_ddd',plano});
- const botoes=opcoes.map(r=>[tgBtn(r.aleatorio?`🎲 DDD ALEATÓRIO — ${r.qtd} disponível(is)`:`📍 DDD ${r.ddd} — ${r.qtd} disponível(is)`,r.aleatorio?`esim_aleatorio_${plano.id}`:`esim_ddd_${plano.id}_${r.ddd}`,'primary','TG_ICON_ESIM')]);
+ const botoes=opcoes.map(r=>[tgBtn(r.aleatorio?`🎲 DDD ALEATÓRIO — ${r.manual?'entrega manual até '+r.minutes+'min':r.qtd+' disponível(is)'}`:`📍 DDD ${r.ddd} — ${r.manual?'entrega manual até '+r.minutes+'min':r.qtd+' disponível(is)'}`,r.aleatorio?`esim_aleatorio_${plano.id}`:`esim_ddd_${plano.id}_${r.ddd}`,'primary','TG_ICON_ESIM')]);
  botoes.push([tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]);
  return atualizarCardTelegram(chatId,msg,`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}\n\n📍 Escolha o DDD disponível ou 🎲 DDD ALEATÓRIO`,botoes);
 }
@@ -9583,12 +9550,13 @@ async function enviarEscolhaDddEsim(from, plano, saldo) {
   const opcoes=await opcoesDddEsim(plano);
   if(!opcoes.length){await enviarTexto(from,`📱 ${plano.nome_plano}\n\n🔴 ESGOTADO\n\n0️⃣ Voltar`);return false;}
   let txt=`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}\n\n📍 *ESCOLHA A MODALIDADE*\n\n`;
-  opcoes.forEach((r,i)=>{txt+=`${i+1}️⃣ ${r.aleatorio?'🎲 DDD ALEATÓRIO':`📍 DDD ${r.ddd}`} — ${r.qtd} unidade(s)\n`;});
+  opcoes.forEach((r,i)=>{txt+=`${i+1}️⃣ ${r.aleatorio?'🎲 DDD ALEATÓRIO':`📍 DDD ${r.ddd}`} — ${r.manual?'Entrega manual em até '+r.minutes+' minutos':r.qtd+' unidade(s)'}\n`;});
   txt+='\n0️⃣ Voltar\n\n💬 Digite a opção desejada.';
   await enviarTexto(from,txt);return true;
 }
 
 async function planosEsimDisponiveis(revendaId=null) {
+  await esimFulfillment.init();
   // V4.9.3.5 — o estoque real é a fonte de verdade para venda.
   // Não depende de ativo/operadora_slug/preço do catálogo para um eSIM aparecer.
   const estoque = await all(`
@@ -9606,13 +9574,13 @@ async function planosEsimDisponiveis(revendaId=null) {
   for(const e of estoque){
     // Recupera o ID do catálogo apenas para manter os callbacks/precificação existentes.
     // O plano pode estar inativo: se há estoque DISPONIVEL com DDD, ele continua vendável.
-    const p = await get(`SELECT id,nome_plano,preco_revenda,preco_cliente
+    const p = await get(`SELECT *
                          FROM esim_planos
                          WHERE TRIM(UPPER(nome_plano))=TRIM(UPPER(?))
                          ORDER BY ativo DESC,id ASC LIMIT 1`, [e.nome_plano]);
     if(!p) continue;
     const row={
-      id:Number(p.id),
+      ...p,id:Number(p.id),
       nome_plano:String(e.nome_plano),
       preco_revenda:Number(p.preco_revenda ?? e.estoque_preco_revenda ?? 0),
       preco_cliente:Number(p.preco_cliente ?? e.estoque_preco_cliente ?? 0),
@@ -9621,6 +9589,8 @@ async function planosEsimDisponiveis(revendaId=null) {
     if(revendaId) row.preco_revenda=await precoEsimDaRevenda(revendaId,row.id);
     disponiveis.push(row);
   }
+  const manuais=await all("SELECT * FROM esim_planos WHERE ativo=1 AND delivery_mode='HYBRID' ORDER BY nome_plano");
+  for(const p of manuais)if(!disponiveis.some(x=>x.id===p.id)){disponiveis.push({...p,qtd:0,preco_revenda:revendaId?await precoEsimDaRevenda(revendaId,p.id):p.preco_revenda});}
   return disponiveis;
 }
 async function enviarListaEsim(from) {
@@ -9635,7 +9605,7 @@ Nenhum plano disponível no momento.
     return;
   }
   let txt='📱 *COMPRAR eSIM*\n\n📦 *PLANOS DISPONÍVEIS*\n\n';
-  planos.forEach((p,i)=>{txt+=`${i+1}️⃣ ${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} — ${brl(p.preco_revenda)}\n📦 ${Number(p.qtd||0)} unidade(s)\n\n`;});
+  planos.forEach((p,i)=>{txt+=`${i+1}️⃣ ${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} — ${brl(p.preco_revenda)}\n📦 ${Number(p.qtd||0)} unidade(s)\n${esimDeliveryNotice(p)}\n\n`;});
   txt+='0️⃣ Voltar\n\n💬 Digite a opção desejada.';
   await enviarTexto(from, txt);
 }
@@ -9697,8 +9667,8 @@ async function entregarEsimRevenda(from, revenda, plano, dispositivo, ddd='') {
 
   // Sem QR no estoque: cria pedido manual em vez de bloquear a venda.
   if (!item) {
-    await criarPedidoEsimManualRevenda(from, revenda, plano);
-    return;
+    if(!await esimPodeManual(plano,dddNorm)){await enviarTexto(from,'❌ Este DDD está sem estoque. Nenhuma cobrança foi realizada.');return false;}
+    await esimPedidoManual(revenda,from,plano,dddNorm);return true;
   }
 
   const planoId = Number(plano.id || 0) || Number((await get('SELECT id FROM esim_planos WHERE TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) ORDER BY ativo DESC,id ASC LIMIT 1', [item.nome_plano]))?.id || 0);
@@ -9774,6 +9744,11 @@ async function concluirEntregaEsimManualTelegram(chatId, msg) {
     adminSessao.delete(from);
     return tgBot.sendMessage(chatId, '❌ Pedido eSIM manual não encontrado.');
   }
+  if(await get('SELECT order_id FROM esim_manual_fulfillment WHERE order_id=?',[p.id])){
+    const arq=await salvarArquivoTelegramEmEsim(msg);
+    try{await esimFulfillment.deliver(p.id,arq?.filePath);adminSessao.delete(from);return tgBot.sendMessage(chatId,'✅ QR enviado. Pedido #'+p.id+' finalizado.');}
+    catch(e){return tgBot.sendMessage(chatId,'⚠️ '+e.message+' O mesmo pedido continua pendente, sem nova cobrança.');}
+  }
   const destino = p.revenda_jid || p.cliente_jid || (p.revenda_numero ? numberToJid(p.revenda_numero) : null);
   if (!destino) return tgBot.sendMessage(chatId, '❌ Não encontrei o Telegram/contato do cliente para entregar.');
 
@@ -9796,6 +9771,7 @@ async function finalizarEsimManualSemArquivoTelegram(chatId, pedidoId) {
   const p = await get(`SELECT * FROM pedidos WHERE id=? AND entrada_label='eSIM Manual'`, [pedidoId]);
   if (!p) return tgBot.sendMessage(chatId, '❌ Pedido eSIM manual não encontrado.');
   if (p.status === 'FINALIZADO' || p.status === 'CANCELADO') return tgBot.sendMessage(chatId, `❌ Pedido #${p.id} está ${p.status}.`);
+  if(await get('SELECT order_id FROM esim_manual_fulfillment WHERE order_id=?',[p.id]))return tgBot.sendMessage(chatId,'Envie o QR Code para entregar e finalizar este pedido.');
   await finalizarPedido(p);
   notificarPainel('esim', '✅ eSIM manual finalizado', `Pedido #${p.id}`);
   await tgBot.sendMessage(chatId, `✅ Pedido #${p.id} finalizado.`);
@@ -9840,6 +9816,11 @@ async function concluirEntregaEsimManualAdmin(from, msg, textoOriginal) {
   const destino = p.revenda_jid || numberToJid(p.revenda_numero);
   if (!destino) return enviarTexto(from, '❌ Não encontrei o Telegram do cliente para entregar.');
 
+  if(await get('SELECT order_id FROM esim_manual_fulfillment WHERE order_id=?',[p.id])){
+    const img=await salvarImagemWhatsAppEmEsim(msg);
+    try{await esimFulfillment.deliver(p.id,img?.filePath);adminSessao.delete(from);return enviarTexto(from,'✅ QR enviado. Pedido #'+p.id+' finalizado.');}
+    catch(e){return enviarTexto(from,'⚠️ '+e.message+' O pedido continua pendente.');}
+  }
   const img = await salvarImagemWhatsAppEmEsim(msg);
   const textoEntrega = String(textoOriginal || '').trim() || `📱 eSIM ${p.entrada_valor || p.servico_nome}\n⚠️ QR Code de uso único.`;
 
@@ -10153,6 +10134,11 @@ async function adminFinalizarPedido(from, id) {
 async function cancelarPedidoComEstorno(id, motivo = 'Não informado') {
   const pedido = await get('SELECT * FROM pedidos WHERE id=?', [id]);
   if (!pedido) return { ok:false, erro:'Pedido não encontrado' };
+  if(pedido.entrada_label==='eSIM Manual'&&await get('SELECT order_id FROM esim_manual_fulfillment WHERE order_id=?',[id])){
+    const result=await esimFulfillment.cancel(id,motivo);
+    if(result.ok&&!result.jaCancelado)await enviarTexto(pedido.revenda_jid,'❌ Pedido #'+id+' cancelado.'+(result.estornou?'\n💰 '+brl(result.valor)+' devolvidos à carteira.':'\nNenhum valor foi cobrado.'));
+    return result;
+  }
   const prov=await get('SELECT api_provider FROM servicos_catalogo WHERE id=?',[pedido.servico_id]);
   if(prov?.api_provider==='PREMIUM')return {ok:false,erro:'Assinaturas entregues automaticamente não podem ser canceladas por este fluxo.'};
   if(prov?.api_provider==='GGSOMA')return {ok:false,erro:'Pedidos digitais são conciliados automaticamente pela GGSOMA.'};
@@ -10700,7 +10686,7 @@ function gatewayDaOpcao(texto) {
 
 function textoQuantidadeEsim(plano,ddd,quantidade,disponivel,cliente){
   const unit=Number(plano?.preco_revenda||0), total=unit*quantidade;
-  return `📦 *QUANTIDADE DE eSIM*\n\n📱 ${plano.nome_plano}\n📍 DDD: *${ddd||'ALEATÓRIO'}*\n\nSelecione a quantidade:\n\n➖   *${quantidade}*   ➕\n\n💰 Unitário: ${brl(unit)}\n💵 Total: *${brl(total)}*\n📦 Disponível: ${disponivel}\n💳 Seu saldo: ${brl(cliente?.saldo||0)}`;
+  return `📦 *QUANTIDADE DE eSIM*\n\n📱 ${plano.nome_plano}\n📍 DDD: *${ddd||'ALEATÓRIO'}*\n\nSelecione a quantidade:\n\n➖   *${quantidade}*   ➕\n\n💰 Unitário: ${brl(unit)}\n💵 Total: *${brl(total)}*\n📦 Disponível: ${disponivel}\n${esimDeliveryNotice(plano)}\n💳 Seu saldo: ${brl(cliente?.saldo||0)}`;
 }
 function tecladoQuantidadeEsim(planoId,quantidade,comSaldo=true,postpaid=false){
   return [
@@ -10738,7 +10724,8 @@ async function entregarEsimsQuantidade(revendaId,jid,ctx){
   const unitario=Number(plano.preco_revenda||0) || (Number(ctx?.totalPedido||0)/quantidade);
   const total=Number(ctx?.totalPedido||unitario*quantidade);
   if(!cliente||!nomePlano||total<=0)return false;
-  const itens=await all(`SELECT * FROM esim_estoque WHERE status='DISPONIVEL' AND nome_plano=? AND ${filtroDddEsim(ddd)} ORDER BY id ASC LIMIT ?`,ddd?[nomePlano,ddd,quantidade]:[nomePlano,quantidade]);
+  const itens=await all(`SELECT * FROM esim_estoque WHERE status='DISPONIVEL' AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) AND ${filtroDddEsim(ddd)} ORDER BY id ASC LIMIT ?`,ddd?[nomePlano,ddd,quantidade]:[nomePlano,quantidade]);
+  if(itens.length<quantidade&&quantidade===1&&await esimPodeManual(plano,ddd)){await esimPedidoManual(cliente,jid,plano,ddd,{key:ctx.key,total,quantity:1});return true;}
   if(itens.length<quantidade){
     await enviarTexto(jid,`❌ Estoque alterado antes da conclusão. Restam ${itens.length} eSIM(s) do DDD ${ddd}. Nenhum eSIM foi consumido.`);
     return false;
@@ -10789,7 +10776,8 @@ async function entregarEsimPagoDireto(revendaId,jid,contexto,pixPresentation=nul
   if(!revendaId||!plano.nome_plano||total<=0) return false;
   const rev=await get('SELECT * FROM revendas WHERE id=?',[revendaId]);
   if(!rev) return false;
-  const item=await get(`SELECT * FROM esim_estoque WHERE status='DISPONIVEL' AND nome_plano=? AND ${filtroDddEsim(ddd)} ORDER BY id LIMIT 1`,ddd?[plano.nome_plano,ddd]:[plano.nome_plano]);
+  const item=await get(`SELECT * FROM esim_estoque WHERE status='DISPONIVEL' AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) AND ${filtroDddEsim(ddd)} ORDER BY id LIMIT 1`,ddd?[plano.nome_plano,ddd]:[plano.nome_plano]);
+  if(!item&&esimDeliveryConfig(plano).mode==='HYBRID'&&await esimPodeManual(plano,ddd)){await esimPedidoManual(rev,jid,plano,ddd,{paymentId:pixPresentation?.paymentId,gateway:pixPresentation?.gateway,total,quantity:contexto.quantidade||1});return 'manual_pending';}
   if(!item) {await avisarAdminTelegram(`⚠️ PIX eSIM pago, sem estoque: ${plano.nome_plano} DDD ${ddd}, cliente ${revendaId}`);await enviarTexto(jid,'🟠 Pagamento confirmado. Entrega pendente por indisponibilidade de estoque. Não pague novamente.');return false;}
   const pronto=await garantirDadosAtivacaoEsim(item);
   if(!pronto?.lpa_completo||!pronto?.smdp||!pronto?.codigo_ativacao||!fs.existsSync(caminhoArquivoEsim(pronto.arquivo_qr))){
@@ -10948,7 +10936,7 @@ async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagam
        if(pagamentoServico && String(contextoEsim?.tipoCompra||'').toUpperCase()==='ESIM') {
          // eSIM: a própria entrega confirma o pagamento; nenhuma mensagem extra de preparação.
          const ok=await entregarEsimPagoDireto(revendaId,jid,contextoEsim,{paymentId,gateway});
-         await run('UPDATE pix_pedidos SET status=? WHERE payment_id=?',[ok?'delivered':'delivery_pending',paymentId]);
+         await run('UPDATE pix_pedidos SET status=? WHERE payment_id=?',[ok===true?'delivered':ok==='manual_pending'?'manual_pending':'delivery_pending',paymentId]);
          return;
        }
       if (revendaId) {
@@ -11031,6 +11019,7 @@ async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagam
 }
 
 async function finalizarPedido(pedido, opcoes = {}) {
+  if(pedido.entrada_label==='eSIM Manual'){const manual=await get('SELECT state FROM esim_manual_fulfillment WHERE order_id=?',[pedido.id]);if(manual&&manual.state!=='sent')throw Error('Envie o QR Code do eSIM para concluir este pedido.');}
   await run('UPDATE pedidos SET status="FINALIZADO", finalizado_em=CURRENT_TIMESTAMP, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [pedido.id]);
   if (pedido.tipo === 'REVENDA' && pedido.revenda_id) {
     // Reserva a cobrança de forma condicional. Assim, mesmo que o botão de
@@ -13906,7 +13895,7 @@ async function communityPurchaseLinks(payload){
 async function communityResume(msg,payload){
  const id=msg.from.id;if(!await communityHub.access(id,payload||'menu'))return;
  await communityHub.takeIntent(id);
- const mapping={hero:'hero_sms_cat_whatsapp',menu:'menu_voltar'};
+ const mapping={hero:'hero_sms_apps',menu:'menu_voltar'};
  const data=mapping[payload]||(/^(servico|esim)_\d+$/.test(payload)?payload:/^premium_\d+$/.test(payload)?payload.replace('premium_','prem_show_'):null);
  if(data){const card=await tgBot.sendMessage(id,'Escolha uma opção para continuar.',{reply_markup:{inline_keyboard:[[{text:'🛒 Continuar compra',callback_data:data}],[{text:'Menu principal',callback_data:'menu_voltar'}]]}});return card;}
  const {cliente}=await cadastrarClienteTelegram(msg.from);return enviarMenuTelegram(id,cliente);
@@ -14069,7 +14058,7 @@ app.get('/admin/consultas-assinatura', async (req,res)=>{
   <div class="grid"><div class="card"><h3>Assinantes ativos</h3><p><b>${totalAtivos}</b></p></div><div class="card"><h3>Receita de assinaturas no mês</h3><p><b>${safeHtml(brl(receitaMes?.total||0))}</b></p></div><div class="card"><h3>Consultas Yan no mês</h3><p><b>${Number(consultasMes?.total||0)}</b></p></div></div>
   <div class="card"><h2>🏆 Ranking de utilização</h2><table><tr><th>#</th><th>Cliente</th><th>Consultas</th><th>Último uso</th></tr>${rankingRows}</table></div>
   <div class="card"><h2>💰 Histórico de pagamentos das assinaturas</h2><table><tr><th>Cliente</th><th>Plano</th><th>Valor</th><th>Gateway</th><th>Status</th><th>Data</th></tr>${pagamentosAssRows}</table></div>
-  <link rel="stylesheet" href="/css/dhru-command-picker.css?v=10.1.23"><div class="card"><h2>🔄 Comandos Dhru do grupo</h2><p class="muted">Busque por nome, ID local ou UUID da API. Confira os campos exigidos e o custo no fornecedor antes de selecionar. Os comandos da Yan continuam separados e não podem ser sobrescritos.</p><h3>➕ Cadastrar comando</h3><form method="post" action="/admin/consultas-assinatura/dhru-comando/novo" class="dhru-service-form"><label>Comando<input name="comando" placeholder="/apple" required></label><label>Nome do comando<input name="nome_exibicao" placeholder="Nome do comando"></label><label>Exemplo<input name="exemplo" placeholder="Exemplo: /apple 350000000000000"></label>${dhruCommandPicker.render(null,safeHtml)}<button class="btn green">➕ Cadastrar comando</button></form><div style="overflow-x:auto"><table style="margin-top:14px"><tr><th>Comando</th><th>Nome</th><th>Serviço / configuração</th></tr>${dhruRows}</table></div><script src="/js/dhru-command-picker.js?v=10.1.23" defer></script></div>
+  <link rel="stylesheet" href="/css/dhru-command-picker.css?v=10.1.24"><div class="card"><h2>🔄 Comandos Dhru do grupo</h2><p class="muted">Busque por nome, ID local ou UUID da API. Confira os campos exigidos e o custo no fornecedor antes de selecionar. Os comandos da Yan continuam separados e não podem ser sobrescritos.</p><h3>➕ Cadastrar comando</h3><form method="post" action="/admin/consultas-assinatura/dhru-comando/novo" class="dhru-service-form"><label>Comando<input name="comando" placeholder="/apple" required></label><label>Nome do comando<input name="nome_exibicao" placeholder="Nome do comando"></label><label>Exemplo<input name="exemplo" placeholder="Exemplo: /apple 350000000000000"></label>${dhruCommandPicker.render(null,safeHtml)}<button class="btn green">➕ Cadastrar comando</button></form><div style="overflow-x:auto"><table style="margin-top:14px"><tr><th>Comando</th><th>Nome</th><th>Serviço / configuração</th></tr>${dhruRows}</table></div><script src="/js/dhru-command-picker.js?v=10.1.24" defer></script></div>
   <div class="card"><h2>🧪 Testes</h2><div class="actions"><form method="post" action="/admin/consultas-assinatura/testar-telegram"><button class="btn">Testar conta Telegram</button></form><form method="post" action="/admin/consultas-assinatura/testar-whatsapp"><button class="btn">Testar WhatsApp</button></form><form method="post" action="/admin/consultas-assinatura/liberar-grupo"><button class="btn red">Liberar grupo manualmente</button></form></div></div>
   <div class="card"><h2>📋 Últimas consultas</h2><table><tr><th>ID</th><th>Cliente</th><th>Consulta</th><th>Status</th><th>Data</th></tr>${rows}</table></div>`));
 });
@@ -14793,7 +14782,7 @@ app.get('/admin/pedido/:id/entregar-esim', async (req, res) => {
       <input type="file" name="qr" accept="image/*">
       <label>Texto/instruções da entrega</label>
       <textarea name="texto" rows="7" placeholder="Opcional. Ex: instruções, código manual ou observação para o cliente."></textarea>
-      <p class="muted">Você pode enviar imagem, texto, ou os dois. Ao enviar, o pedido será finalizado e o cliente receberá no Telegram.</p>
+      <p class="muted">Nos novos pedidos, envie a imagem original do QR. O pedido só será finalizado após confirmar o envio ao canal onde o cliente comprou. Se o envio falhar, tente novamente: o mesmo QR será preservado.</p>
       <button class="btn green">✅ Enviar e finalizar pedido</button>
       <a class="btn gray" href="/admin/pedidos">Voltar</a>
     </form>
@@ -14804,6 +14793,11 @@ app.get('/admin/pedido/:id/entregar-esim', async (req, res) => {
 app.post('/admin/pedido/:id/entregar-esim', uploadEsim.single('qr'), async (req, res) => {
   const p = await get('SELECT * FROM pedidos WHERE id=?', [req.params.id]);
   if (!p || !isPedidoEsimManual(p)) return res.redirect('/admin/pedidos');
+  await esimFulfillment.init();
+  if(await get('SELECT order_id FROM esim_manual_fulfillment WHERE order_id=?',[p.id])){
+    try{await esimFulfillment.deliver(p.id,req.file?.path);return res.redirect('/admin/pedidos');}
+    catch(e){return res.status(400).send(safeHtml(e.message));}
+  }
   const destino = p.revenda_jid || p.cliente_jid || '';
   const textoExtra = String(req.body.texto || '').trim();
   const plano = p.entrada_valor || p.servico_nome || 'eSIM';
@@ -14845,7 +14839,7 @@ async function opcoesDestinoCompraCentral(campanha=null){
   const premiums=await premium.products(true);
   const tipo=tipoCompraCampanha(campanha),ref=Number(campanha?.compra_ref||0);
   let html='<option value="">Sem compra direta</option>';
-  html+='<optgroup label="📱 WhatsApp SMS"><option value="herosms" '+(tipo==='HERO_SMS'?'selected':'')+'>WhatsApp SMS — Escolher país</option></optgroup>';
+  html+='<optgroup label="📲 Números SMS"><option value="herosms" '+(tipo==='HERO_SMS'?'selected':'')+'>Números SMS — Escolher aplicativo e país</option></optgroup>';
   html+='<optgroup label="🔎 ConsultaVIP"><option value="consultavip" '+(tipo==='CONSULTAVIP'?'selected':'')+'>ConsultaVIP — Telegram: 2º bot / WhatsApp: ConsultaVIP privado</option></optgroup>';
   if(premiums.length)html+='<optgroup label="⭐ Assinaturas Premium / GGSOMA">'+premiums.map(p=>`<option value="premium:${p.id}" ${((tipo==='PREMIUM'&&ref===Number(p.id))||(!campanha?.compra_tipo&&Number(campanha?.servico_id_compra)===Number(p.id)))?'selected':''}>${safeHtml(premium.customerTitle(p))} — ${brl(p.preco_padrao||0)} — estoque ${premium.stock(p)}</option>`).join('')+'</optgroup>';
   if(servicos.length)html+='<optgroup label="🛠 Serviços ativos">'+servicos.map(v=>`<option value="servico:${v.id}" ${((tipo==='SERVICO'&&ref===Number(v.id))||(!campanha?.compra_tipo&&Number(campanha?.servico_id_compra)===Number(v.id)))?'selected':''}>${safeHtml(nomeServicoWhatsApp(v))} — ${brl(v.preco_padrao||0)}</option>`).join('')+'</optgroup>';
@@ -15105,9 +15099,9 @@ app.get('/admin/esim', async (req, res) => {
         <input name="nome_plano" placeholder="Nome do plano. Ex: TIM 50GB" required>
         <input name="preco_revenda" placeholder="Preço revenda. Ex: 55" required>
       </div>
-      <button class="btn green">Salvar plano</button>
+<label>Modo de entrega</label><select name="delivery_mode"><option value="STOCK" ${null?.delivery_mode!=='HYBRID'?'selected':''}>Somente estoque</option><option value="HYBRID" ${null?.delivery_mode==='HYBRID'?'selected':''}>Estoque + entrega manual</option></select><label>Prazo manual (minutos)</label><input name="manual_minutes" type="number" min="1" max="10080" value="${Number(null?.manual_minutes||15)}"><label>DDDs manuais (separados por vírgula; vazio permite só aleatório)</label><input name="manual_ddds" value="${safeHtml(null?.manual_ddds||'')}"><button class="btn green">Salvar plano</button>
     </form>
-    <p class="muted">O plano fica disponível para venda manual mesmo sem QR no estoque.</p>
+    <p class="muted">Escolha se o plano exige estoque ou aceita entrega manual.</p>
   </div>`;
 
   const formQr = `<div class="card">
@@ -15128,7 +15122,7 @@ app.get('/admin/esim', async (req, res) => {
       <br>
       <button class="btn green">Salvar QR no estoque</button>
     </form>
-    <p class="muted">Com QR disponível, entrega automática. Quando o estoque chegar a 0, a venda vira manual.</p>
+    <p class="muted">Entrega conforme o modo configurado no plano. Sem estoque, somente planos Estoque + entrega manual continuam vendendo.</p>
   </div>`;
 
   let manualTable = '<table><tr><th>Pedido</th><th>Revenda</th><th>Plano</th><th>Valor</th><th>Status</th><th>Ação</th></tr>';
@@ -15148,10 +15142,14 @@ app.get('/admin/esim', async (req, res) => {
 });
 
 app.post('/admin/esim/plano', async (req, res) => {
+  await esimFulfillment.init();
+  const entregaModo=req.body.delivery_mode==='HYBRID'?'HYBRID':'STOCK';
+  const entregaMin=Math.min(10080,Math.max(1,Number(req.body.manual_minutes)||15));
+  const entregaDdds=esimDeliveryConfig({delivery_mode:entregaModo,manual_ddds:req.body.manual_ddds}).ddds.join(',');
   const nome = String(req.body.nome_plano || '').trim();
   const preco = Number(String(req.body.preco_revenda || '0').replace(',', '.'));
   if (nome && preco > 0) {
-    await run(`INSERT OR IGNORE INTO esim_planos (nome_plano, preco_revenda, preco_cliente, ativo) VALUES (?, ?, ?, 1)`, [nome, preco, preco]);
+    await run(`INSERT OR IGNORE INTO esim_planos (nome_plano, preco_revenda, preco_cliente, ativo,delivery_mode,manual_minutes,manual_ddds) VALUES (?, ?, ?, 1,?,?,?)`, [nome, preco, preco,entregaModo,entregaMin,entregaDdds]);
     notificarPainel('esim', '📱 Plano eSIM cadastrado', `${nome} - disponível para venda manual`);
   }
   res.redirect('/admin/esim');
@@ -15179,6 +15177,7 @@ app.get('/admin/esim/plano/:id/editar', async (req, res) => {
       <label>Preço cliente</label>
       <input name="preco_cliente" value="${Number(plano.preco_cliente || plano.preco_revenda || 0).toFixed(2).replace('.', ',')}">
 
+      <label>Modo de entrega</label><select name="delivery_mode"><option value="STOCK" ${plano?.delivery_mode!=='HYBRID'?'selected':''}>Somente estoque</option><option value="HYBRID" ${plano?.delivery_mode==='HYBRID'?'selected':''}>Estoque + entrega manual</option></select><label>Prazo manual (minutos)</label><input name="manual_minutes" type="number" min="1" max="10080" value="${Number(plano?.manual_minutes||15)}"><label>DDDs manuais (separados por vírgula; vazio permite só aleatório)</label><input name="manual_ddds" value="${safeHtml(plano?.manual_ddds||'')}">
       <label>Status</label>
       <select name="ativo">
         <option value="1" ${plano.ativo ? 'selected' : ''}>Ativo</option>
@@ -15196,6 +15195,10 @@ app.get('/admin/esim/plano/:id/editar', async (req, res) => {
 });
 
 app.post('/admin/esim/plano/:id/editar', async (req, res) => {
+  await esimFulfillment.init();
+  const entregaModo=req.body.delivery_mode==='HYBRID'?'HYBRID':'STOCK';
+  const entregaMin=Math.min(10080,Math.max(1,Number(req.body.manual_minutes)||15));
+  const entregaDdds=esimDeliveryConfig({delivery_mode:entregaModo,manual_ddds:req.body.manual_ddds}).ddds.join(',');
   const id = Number(req.params.id || 0);
   const plano = await get('SELECT * FROM esim_planos WHERE id=?', [id]);
   if (!plano) return res.redirect('/admin/esim');
@@ -15219,9 +15222,9 @@ app.post('/admin/esim/plano/:id/editar', async (req, res) => {
     try {
       // Atualiza o catálogo.
       await run(`UPDATE esim_planos
-        SET nome_plano=?, preco_revenda=?, preco_cliente=?, ativo=?
+        SET nome_plano=?, preco_revenda=?, preco_cliente=?, ativo=?,delivery_mode=?,manual_minutes=?,manual_ddds=?
         WHERE id=?`,
-        [nomeNovo, precoNovo, precoClienteNovo || precoNovo, ativo, id]);
+        [nomeNovo, precoNovo, precoClienteNovo || precoNovo, ativo,entregaModo,entregaMin,entregaDdds,id]);
     } catch (err) {
       if (err.code === 'SQLITE_CONSTRAINT') {
         return res.status(400).send('Já existe um plano com este nome e preço.');
@@ -15311,7 +15314,7 @@ app.post('/admin/esim', uploadEsim.single('qr'), async (req, res) => {
   const nome = String(req.body.nome_plano || '').trim();
   const preco = Number(String(req.body.preco_revenda || '0').replace(',', '.'));
   if (nome && preco > 0) {
-    await run(`INSERT OR IGNORE INTO esim_planos (nome_plano, preco_revenda, preco_cliente, ativo) VALUES (?, ?, ?, 1)`, [nome, preco, preco]);
+    await run(`INSERT OR IGNORE INTO esim_planos (nome_plano, preco_revenda, preco_cliente, ativo,delivery_mode,manual_minutes,manual_ddds) VALUES (?, ?, ?, 1,?,?,?)`, [nome, preco, preco,entregaModo,entregaMin,entregaDdds]);
     if (req.file) {
       try {
         const dados = await prepararQrEsimParaEstoque(req.file.path);
@@ -17191,6 +17194,7 @@ async function heroPedidosInit(){
     order_id INTEGER PRIMARY KEY, state TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
   )`);
+  await run('CREATE TABLE IF NOT EXISTS hero_sms_quote_snapshots(order_id INTEGER PRIMARY KEY,quote_json TEXT NOT NULL)');
   await run(`CREATE TABLE IF NOT EXISTS hero_sms_pix_receipts(
     payment_id TEXT PRIMARY KEY, order_id INTEGER NOT NULL UNIQUE, gateway TEXT NOT NULL,
     amount_brl REAL NOT NULL, provider_status TEXT NOT NULL, verified_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -17283,6 +17287,15 @@ async function heroSyncCountriesHandler(req,res){
 }
 app.post('/admin/herosms/importar',heroSyncCountriesHandler);
 app.post('/admin/herosms/paises/sincronizar',heroSyncCountriesHandler);
+async function heroSyncCommerce(){
+ if(heroSyncCommerce.running)return;heroSyncCommerce.running=true;
+ try{await heroCatalogInit();await heroCountriesInit();await heroCommerce.init();
+ const names=await heroSmsNames();for(const [id,name]of Object.entries(names.countries))await run('INSERT INTO hero_sms_country_names(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name',[id,name]);
+ return await heroCommerce.sync(Object.entries(names.services).map(([code,name])=>({code,name})));
+ }finally{heroSyncCommerce.running=false;}
+}
+require('./commerce-admin').mountCommerceAdmin(app,{run,get,all,html:safeHtml,page,token:()=>heroAdminReconcileToken,commerce:heroCommerce,country:heroCountryLabel,set:setConfig,sync:heroSyncCommerce,init:async()=>{await heroCatalogInit();await heroCountriesInit();await heroCommerce.init();}});
+setInterval(async()=>{try{if(await heroSmsChave())await heroSyncCommerce();}catch(e){console.log('HERO_COMMERCE_SYNC',String(e.message).slice(0,160));}},5*60*1000).unref?.();
 app.get('/admin/herosms/paises',async(req,res)=>{
   try{
     await heroCatalogInit();
@@ -17299,7 +17312,7 @@ app.get('/admin/herosms/paises',async(req,res)=>{
     const navigation=number=>'/admin/herosms/paises?'+new URLSearchParams({q:search,p:String(number)});
     const links=`<p>Página ${pageNo}/${pages} • ${Number(count?.total||0)} países ${pageNo>1?`<a href="${safeHtml(navigation(pageNo-1))}">⬅️ Anterior</a>`:''} ${pageNo<pages?`<a href="${safeHtml(navigation(pageNo+1))}">Próxima ➡️</a>`:''}</p>`;
     const body=rows.map(r=>`<tr><td>${safeHtml(heroCountryLabel(r.country,r.name))}<br><small>ID ${safeHtml(r.country)}</small></td><td>${Number(r.stock).toLocaleString('pt-BR')}</td><td>${r.enabled&&r.offer_active?'Ativo':'Oculto'}${!r.stock?' • sem estoque':''}</td><td>${r.offered!=null?`<form method="post" action="/admin/herosms/paises/ativar"><input type="hidden" name="token" value="${heroAdminReconcileToken}"><input type="hidden" name="country" value="${safeHtml(r.country)}"><select name="enabled"><option value="1" ${r.enabled&&r.offer_active?'selected':''}>Ativo para clientes</option><option value="0" ${!r.enabled||!r.offer_active?'selected':''}>Oculto para clientes</option></select><button>Salvar</button></form>`:'Sem oferta WhatsApp'}</td></tr>`).join('');
-    res.send(page('Hero SMS — Países',`<div class="hero"><h1>🌎 Países WhatsApp SMS</h1></div><div class="card"><p><a href="/admin/herosms">APIs</a> • <a href="/admin/herosms/catalogo">Catálogo</a></p>${req.query.ok?`<p>${safeHtml(req.query.ok)}</p>`:''}${req.query.erro?`<p>${safeHtml(req.query.erro)}</p>`:''}<p>Ative os países que deseja mostrar no WhatsApp e no Telegram. Somente países ativos com estoque aparecem ao abrir Comprar número.</p><p>O preço atual de cada cliente é mantido, com R$ 25,00 como padrão. Novos países começam ocultos; a atualização não reativa países desabilitados.</p><p>Última sincronização: ${safeHtml(last)} (horário de Brasília).</p><form method="post" action="/admin/herosms/paises/sincronizar"><input type="hidden" name="token" value="${heroAdminReconcileToken}"><button>🔄 Sincronizar países e estoque</button></form><form method="get"><input name="q" value="${safeHtml(search)}" placeholder="Buscar país ou ID"><button>Buscar</button></form>${links}<table><tr><th>País</th><th>Estoque WhatsApp</th><th>Visibilidade</th><th>Ação</th></tr>${body||'<tr><td colspan="4">Nenhum país encontrado.</td></tr>'}</table>${links}</div>`));
+    res.send(page('Hero SMS — Países',`<div class="hero"><h1>🌎 Países SMS</h1><p><a href="/admin/herosms/aplicativos">📲 Aplicativos, países e margem de R$ 25</a></p></div><div class="card"><p><a href="/admin/herosms">APIs</a> • <a href="/admin/herosms/catalogo">Catálogo</a></p>${req.query.ok?`<p>${safeHtml(req.query.ok)}</p>`:''}${req.query.erro?`<p>${safeHtml(req.query.erro)}</p>`:''}<p>Ative os países que deseja mostrar no WhatsApp e no Telegram. Somente países ativos com estoque aparecem ao abrir Comprar número.</p><p>O preço atual de cada cliente é mantido, com R$ 25,00 como padrão. Novos países começam ocultos; a atualização não reativa países desabilitados.</p><p>Última sincronização: ${safeHtml(last)} (horário de Brasília).</p><form method="post" action="/admin/herosms/paises/sincronizar"><input type="hidden" name="token" value="${heroAdminReconcileToken}"><button>🔄 Sincronizar países e estoque</button></form><form method="get"><input name="q" value="${safeHtml(search)}" placeholder="Buscar país ou ID"><button>Buscar</button></form>${links}<table><tr><th>País</th><th>Estoque WhatsApp</th><th>Visibilidade</th><th>Ação</th></tr>${body||'<tr><td colspan="4">Nenhum país encontrado.</td></tr>'}</table>${links}</div>`));
   }catch(e){res.status(500).send('Falha ao abrir países: '+safeHtml(e.message));}
 });
 app.post('/admin/herosms/paises/ativar',async(req,res)=>{
@@ -17333,11 +17346,11 @@ app.get('/admin/herosms/catalogo',async(req,res)=>{
     const rows=await all(`SELECT h.*,c.name AS country_name,COALESCE(cs.enabled,0) AS country_enabled FROM hero_sms_catalog h LEFT JOIN hero_sms_country_names c ON c.id=h.country LEFT JOIN hero_sms_country_settings cs ON cs.country=h.country${where} ORDER BY COALESCE(NULLIF(h.service_name,''),h.service) COLLATE NOCASE,h.service,h.country LIMIT ? OFFSET ?`,[...args,pageSize,(currentPage-1)*pageSize]);
     const pageLink=p=>'/admin/herosms/catalogo?'+new URLSearchParams({q:search,p:String(p)});
     const navigation=`<p>Página ${currentPage} de ${totalPages} • ${totalFiltered.toLocaleString('pt-BR')} ofertas encontradas • ${rows.length} nesta página</p><p>${currentPage>1?`<a href="${safeHtml(pageLink(currentPage-1))}">⬅️ Anterior</a>`:''} ${currentPage<totalPages?`<a href="${safeHtml(pageLink(currentPage+1))}">Próxima ➡️</a>`:''}</p>`;
-    const margin=Number(await getConfig('hero_sms_margin_brl','25'));
-    const currency=String(await getConfig('hero_sms_cost_currency','BRL')).toUpperCase();
-    const configuredRate=Number(await getConfig('hero_sms_brl_per_unit',currency==='BRL'?'1':'0'));
-    const rate=currency==='BRL'?1:configuredRate;
-    const alert=rate<=0?'<p style="color:#ef4444">Configure a conversão monetária antes de liberar qualquer venda. Nenhuma compra está habilitada nesta versão.</p>':'';
+    const margin=25;
+    const currency='USD';
+    const configuredRate=Number(await getConfig('hero_commerce_usd_brl','0'));const flat=Number(await getConfig('hero_commerce_fee_flat','0')),pct=Number(await getConfig('hero_commerce_fee_pct','0'));
+    const rate=configuredRate;
+    const alert=rate<=0?'<p style="color:#ef4444">Configure a conversão monetária antes de liberar qualquer venda. As novas compras SMS ficam indisponíveis até configurar dólar e taxas.</p>':'';
     const categorias=new Map();
     for(const x of rows){
       const nome=String(x.service_name||x.service);
@@ -17360,28 +17373,26 @@ app.get('/admin/herosms/catalogo',async(req,res)=>{
       if(!apps||!apps.size)return '';
       const grupos=[...apps.values()].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
       const itens=grupos.map(app=>{
-        const paises=app.rows.map(x=>`<tr><td>${safeHtml(x.country_name||x.country)} <small>(${safeHtml(x.country)})</small></td><td>${Number(x.stock).toLocaleString('pt-BR')}</td><td>${Number(x.cost).toFixed(2)} ${safeHtml(currency)}</td><td>${rate>0?brl(Number(x.cost)*rate+margin):'Aguardando cotação'}</td><td><form method="post" action="/admin/herosms/ativar"><input type="hidden" name="token" value="${heroAdminReconcileToken}"><input type="hidden" name="country" value="${safeHtml(x.country)}"><input type="hidden" name="service" value="${safeHtml(x.service)}"><select name="active"><option value="1" ${(String(x.service).toLowerCase()==='wa'?x.active&&x.country_enabled:x.active)?'selected':''}>Ativo</option><option value="0" ${!(String(x.service).toLowerCase()==='wa'?x.active&&x.country_enabled:x.active)?'selected':''}>Inativo</option></select><button>Salvar</button></form></td></tr>`).join('');
+        const paises=app.rows.map(x=>`<tr><td>${safeHtml(x.country_name||x.country)} <small>(${safeHtml(x.country)})</small></td><td>${Number(x.stock).toLocaleString('pt-BR')}</td><td>${Number(x.cost).toFixed(2)} ${safeHtml(currency)}</td><td>${rate>0?brl(Math.ceil((Number(x.cost)*rate+margin+flat)/(1-pct/100)*100-1e-8)/100):'Aguardando cotação'}</td><td><form method="post" action="/admin/herosms/ativar"><input type="hidden" name="token" value="${heroAdminReconcileToken}"><input type="hidden" name="country" value="${safeHtml(x.country)}"><input type="hidden" name="service" value="${safeHtml(x.service)}"><select name="active"><option value="1" ${(String(x.service).toLowerCase()==='wa'?x.active&&x.country_enabled:x.active)?'selected':''}>Ativo</option><option value="0" ${!(String(x.service).toLowerCase()==='wa'?x.active&&x.country_enabled:x.active)?'selected':''}>Inativo</option></select><button>Salvar</button></form></td></tr>`).join('');
         return `<details class="hero-app" data-search="${safeHtml((app.nome+' '+app.code+' '+app.rows.map(x=>x.country_name||x.country).join(' ')).toLowerCase())}"><summary><strong>${safeHtml(app.nome)}</strong> <small>(${safeHtml(app.code)})</small> <span class="hero-count">${app.estoque.toLocaleString('pt-BR')} números nesta página • ${app.rows.length} países nesta página</span></summary><div class="hero-scroll"><table><thead><tr><th>País</th><th>Estoque</th><th>Custo</th><th>Venda</th><th>Status</th></tr></thead><tbody>${paises}</tbody></table></div></details>`;
       }).join('');
       return `<details class="hero-category" data-category="${safeHtml(cat.toLowerCase())}"><summary><strong>${safeHtml(cat)}</strong> <span class="hero-count">${grupos.length} aplicativos</span></summary><div class="hero-apps">${itens}</div></details>`;
     }).join('');
     const styles=`<style>.hero-category,.hero-app{border:1px solid #64748b55;border-radius:12px;margin:10px 0;overflow:hidden}.hero-category>summary,.hero-app>summary{cursor:pointer;padding:15px;list-style:none;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hero-category>summary::-webkit-details-marker,.hero-app>summary::-webkit-details-marker{display:none}.hero-category>summary:before,.hero-app>summary:before{content:'▸';font-size:18px}.hero-category[open]>summary:before,.hero-app[open]>summary:before{content:'▾'}.hero-apps{padding:0 12px 12px}.hero-app{margin:7px 0}.hero-count{margin-left:auto;font-size:13px;opacity:.8}.hero-scroll{overflow-x:auto;padding:0 10px 12px}.hero-scroll table{width:100%;min-width:580px}.hero-scroll form{display:flex;gap:6px;align-items:center}.hero-scroll button{margin:0}.hero-summary{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}.hero-summary>span{padding:10px;border:1px solid #64748b55;border-radius:10px}</style>`;
     const filterJs='';
-    res.send(page('Hero SMS — catálogo',`${styles}<div class="hero"><h1>📱 Hero SMS — Aplicativos e países</h1></div><div class="card"><a href="/admin/herosms">Voltar para APIs</a>${req.query.ok?`<p>${safeHtml(req.query.ok)}</p>`:''}${req.query.erro?`<p style="color:#ef4444">${safeHtml(req.query.erro)}</p>`:''}${alert}${visibilidadeHtml}<p>🔒 Vendas habilitadas pelo checkout; valide os fluxos em ambiente de teste antes de produção.</p><p><a href="/admin/herosms/paises">🌎 Ativar países para WhatsApp e Telegram</a></p><form method="post" action="/admin/herosms/importar"><input type="hidden" name="token" value="${heroAdminReconcileToken}"><button>🔄 Sincronizar países WhatsApp</button></form><form method="post" action="/admin/herosms/precos"><label>Margem fixa em reais</label><input name="margin" value="${margin.toFixed(2)}"><label>Moeda de custo (RUB, USD, BRL)</label><input name="currency" value="${safeHtml(currency)}"><label>R$ por unidade da moeda de custo</label><input name="rate" value="${rate||''}"><button>Salvar precificação</button></form><div class="hero-summary"><span><b>${Number(totals?.offers||0).toLocaleString('pt-BR')}</b> ofertas importadas</span><span><b>${somaOfertas.toLocaleString('pt-BR')}</b> ofertas ativas com estoque</span><span><b>${estoqueOfertas.toLocaleString('pt-BR')}</b> números somados entre ofertas*</span></div><p><small>*Soma do estoque informado por país e serviço. Não representa necessariamente números únicos, pois a API pode compartilhar estoque.</small></p><form method="get" action="/admin/herosms/catalogo"><label>Buscar aplicativo, país ou código</label><input id="heroFilter" name="q" value="${safeHtml(search)}" placeholder="Ex.: WhatsApp, Telegram, Brasil"><button type="submit">Buscar</button> <a href="/admin/herosms/catalogo">Limpar busca</a></form>${navigation}<p>As categorias começam fechadas. Clique para abrir aplicativos e depois os países. Desativações manuais são preservadas na sincronização.</p>${categoriasHtml||'<p>Nenhuma oferta encontrada nesta busca.</p>'}${navigation}</div>${filterJs}`));
+    res.send(page('Hero SMS — catálogo',`${styles}<div class="hero"><h1>📱 Hero SMS — Aplicativos e países</h1></div><div class="card"><a href="/admin/herosms">Voltar para APIs</a>${req.query.ok?`<p>${safeHtml(req.query.ok)}</p>`:''}${req.query.erro?`<p style="color:#ef4444">${safeHtml(req.query.erro)}</p>`:''}${alert}${visibilidadeHtml}<p>🔒 Vendas habilitadas pelo checkout; valide os fluxos em ambiente de teste antes de produção.</p><p><a href="/admin/herosms/paises">🌎 Ativar países para WhatsApp e Telegram</a></p><form method="post" action="/admin/herosms/importar"><input type="hidden" name="token" value="${heroAdminReconcileToken}"><button>🔄 Sincronizar países WhatsApp</button></form><p>Novas compras usam custo efetivo + taxas + R$ 25,00 para todos os clientes. <a href="/admin/herosms/aplicativos">Configurar preços e aplicativos</a></p><div class="hero-summary"><span><b>${Number(totals?.offers||0).toLocaleString('pt-BR')}</b> ofertas importadas</span><span><b>${somaOfertas.toLocaleString('pt-BR')}</b> ofertas ativas com estoque</span><span><b>${estoqueOfertas.toLocaleString('pt-BR')}</b> números somados entre ofertas*</span></div><p><small>*Soma do estoque informado por país e serviço. Não representa necessariamente números únicos, pois a API pode compartilhar estoque.</small></p><form method="get" action="/admin/herosms/catalogo"><label>Buscar aplicativo, país ou código</label><input id="heroFilter" name="q" value="${safeHtml(search)}" placeholder="Ex.: WhatsApp, Telegram, Brasil"><button type="submit">Buscar</button> <a href="/admin/herosms/catalogo">Limpar busca</a></form>${navigation}<p>As categorias começam fechadas. Clique para abrir aplicativos e depois os países. Desativações manuais são preservadas na sincronização.</p>${categoriasHtml||'<p>Nenhuma oferta encontrada nesta busca.</p>'}${navigation}</div>${filterJs}`));
   }catch(e){res.status(500).send('Falha ao abrir catálogo: '+safeHtml(e.message));}
 });
 app.post('/admin/herosms/visibilidade',async(req,res)=>{
   try{await setConfig('hero_sms_visible_whatsapp',req.body.whatsapp==='1'?'1':'0');res.redirect('/admin/herosms/catalogo?ok=Visibilidade+atualizada');}
   catch(e){res.redirect('/admin/herosms/catalogo?erro='+encodeURIComponent(e.message));}
 });
-app.post('/admin/herosms/precos',async(req,res)=>{
-  try{const margin=Number(String(req.body.margin||'').replace(',','.'));const rate=Number(String(req.body.rate||'').replace(',','.'));const currency=String(req.body.currency||'').trim().toUpperCase();if(!Number.isFinite(margin)||margin<0||margin>100000||!Number.isFinite(rate)||rate<0||rate>100000||!/^[A-Z]{3}$/.test(currency))throw new Error('Valores invalidos.');await setConfig('hero_sms_margin_brl',String(margin));await setConfig('hero_sms_brl_per_unit',String(currency==='BRL'?1:rate));await setConfig('hero_sms_cost_currency',currency);res.redirect('/admin/herosms/catalogo?ok=Precificacao+salva');}catch(e){res.redirect('/admin/herosms/catalogo?erro='+encodeURIComponent(e.message));}
-});
+app.post('/admin/herosms/precos',async(req,res)=>res.redirect('/admin/herosms/aplicativos'));
 app.post('/admin/herosms/ativar',async(req,res)=>{
   if(req.body?.token!==heroAdminReconcileToken)return res.status(403).send('Atualize a página antes de salvar.');
   try{
     if(String(req.body.service||'').toLowerCase()==='wa')await heroSetCountryAvailability(req.body.country,String(req.body.active)==='1');
-    else{await heroCatalogInit();await run('UPDATE hero_sms_catalog SET active=? WHERE country=? AND service=?',[String(req.body.active)==='1'?1:0,String(req.body.country||''),String(req.body.service||'')]);}
+    else{await heroCatalogInit();await heroCommerce.init();await run('UPDATE hero_sms_catalog SET active=? WHERE country=? AND service=?',[String(req.body.active)==='1'?1:0,String(req.body.country||''),String(req.body.service||'')]);await run('UPDATE hero_sms_service_countries SET enabled=? WHERE country=? AND service=?',[String(req.body.active)==='1'?1:0,String(req.body.country||''),String(req.body.service||'')]);}
     res.redirect('/admin/herosms/catalogo?ok=Status+atualizado');
   }catch(e){res.redirect('/admin/herosms/catalogo?erro='+encodeURIComponent(e.message));}
 });
@@ -17521,11 +17532,13 @@ app.get('/admin/herosms/pedidos',async(req,res)=>{
   }catch(e){res.status(500).send('Erro ao listar pedidos Hero SMS');}
 });
 app.get('/admin/herosms',async(req,res)=>{
+  // New sales configuration is separate from legacy reconciliation tools.
+
   try{
     const configurada=!!(await heroSmsChave());
     const aviso=req.query.ok?`<p style="color:#22c55e">${safeHtml(String(req.query.ok))}</p>`:'';
     const erro=req.query.erro?`<p style="color:#ef4444">${safeHtml(String(req.query.erro))}</p>`:'';
-    res.send(page('Hero SMS',`<div class="hero"><h1>📱 Hero SMS</h1><p><a href="/admin/herosms/compartilhado">🔗 Compartilhar números com outros bots</a></p><p>Configuração segura da API — CENTRALUNLOCKER</p></div>${aviso}${erro}<div class="card"><h3>Chave API</h3><p>${configurada?'✅ Chave cadastrada':'⚠️ Chave não cadastrada'}</p><form method="post" action="/admin/herosms/config"><label>Nova chave API</label><input type="password" name="api_key" required autocomplete="off" placeholder="Cole sua chave aqui"><button type="submit">Salvar chave</button></form><form method="post" action="/admin/herosms/testar"><button type="submit">Testar conexão e consultar saldo</button></form><p><a href="/admin/herosms/paises">🌎 Sincronizar e ativar países para clientes</a></p><p><a href="/admin/herosms/catalogo">📦 Gerenciar catálogo</a></p><p><a href="/admin/herosms/pedidos">📋 Pedidos Hero SMS</a></p><p><a href="/admin/herosms/teste-compra">🧪 Teste de compra REAL (somente administrador)</a></p><h3>Diagnosticos da API (sem comprar numeros)</h3><p>Consulte saldo, paises, servicos e precos para validar a conexao antes de habilitar vendas.</p><form method="post" action="/admin/herosms/diagnostico"><select name="acao"><option value="getBalance">Saldo</option><option value="getCountries">Paises</option><option value="getServicesList">Servicos</option><option value="getPrices">Precos</option></select><button type="submit">Consultar API</button></form><p>⚠️ Esta versao e destinada a testes de conectividade. Confira compras, PIX e entrega automatica antes de liberar o uso em producao.</p></div>`));
+    res.send(page('Hero SMS',`<div class="hero"><h1>📱 Hero SMS</h1><p><a href="/admin/herosms/aplicativos">📲 Aplicativos, países e preço dinâmico</a></p><p><a href="/admin/herosms/compartilhado">🔗 Compartilhar números com outros bots</a></p><p>Configuração segura da API — CENTRALUNLOCKER</p></div>${aviso}${erro}<div class="card"><h3>Chave API</h3><p>${configurada?'✅ Chave cadastrada':'⚠️ Chave não cadastrada'}</p><form method="post" action="/admin/herosms/config"><label>Nova chave API</label><input type="password" name="api_key" required autocomplete="off" placeholder="Cole sua chave aqui"><button type="submit">Salvar chave</button></form><form method="post" action="/admin/herosms/testar"><button type="submit">Testar conexão e consultar saldo</button></form><p><a href="/admin/herosms/paises">🌎 Sincronizar e ativar países para clientes</a></p><p><a href="/admin/herosms/catalogo">📦 Gerenciar catálogo</a></p><p><a href="/admin/herosms/pedidos">📋 Pedidos Hero SMS</a></p><p><a href="/admin/herosms/teste-compra">🧪 Teste de compra REAL (somente administrador)</a></p><h3>Diagnosticos da API (sem comprar numeros)</h3><p>Consulte saldo, paises, servicos e precos para validar a conexao antes de habilitar vendas.</p><form method="post" action="/admin/herosms/diagnostico"><select name="acao"><option value="getBalance">Saldo</option><option value="getCountries">Paises</option><option value="getServicesList">Servicos</option><option value="getPrices">Precos</option></select><button type="submit">Consultar API</button></form><p>⚠️ Esta versao e destinada a testes de conectividade. Confira compras, PIX e entrega automatica antes de liberar o uso em producao.</p></div>`));
   }catch(e){res.status(500).send('Erro ao abrir configuração Hero SMS');}
 });
 app.post('/admin/herosms/config',async(req,res)=>{

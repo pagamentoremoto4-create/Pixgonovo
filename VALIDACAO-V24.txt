@@ -1,0 +1,14 @@
+VALIDACAO LOCAL — V10.1.24
+
+341 testes aprovados, 0 falhas.
+Inclui Hero, Pix, conciliacao, devolucao, carteira, comunidade, menus,
+WhatsApp, DHRU, links de compra, entrega eSIM e os novos modulos.
+12 verificacoes do modulo novo repetidas apos o ajuste final de configuracao.
+
+Painel HTTP com banco temporario: autenticacao, protecao das novas rotas Hero,
+configuracao de cambio/taxas, ativacao de apps, modos eSIM, formulario manual,
+precos e configuracoes antigos preservados.
+
+Sem deploy, mensagens reais, compras na Hero ou transacoes Pix reais.
+Leitura de paises/servicos/documentacao publica nao realiza compras.
+Leia ATUALIZACAO-V24.txt para configurar e testar apos instalar.

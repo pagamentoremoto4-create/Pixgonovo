@@ -13,7 +13,7 @@ function createPixCard(d){
  async function begin(phone){try{if(!await eligible(phone))return null;const c=await d.connection(phone);if(!c)return null;const to=await d.resolve(phone,c.socket),m=await c.socket.sendMessage(to,{text:'⏳ Gerando seu Pix…'});return m?.key?{key:m.key,sessionId:c.id,sentAt:now()}:null;}catch(_){log('PROGRESS_FAILED');return null;}}
  async function original(reference,phone){const c=await d.connection(phone);return c&&String(c.id)===String(reference.sessionId)?c:null;}
  async function endProgress(phone,reference,text='ℹ️ Confira a atualização do pagamento abaixo.'){if(!reference||!text)return false;try{const c=await original(reference,phone);if(!c||now()-Number(reference.sentAt)>14*60000)return false;await c.socket.sendMessage(reference.key.remoteJid,{text,edit:reference.key});return true;}catch(_){log('PROGRESS_UPDATE_FAILED');return false;}}
- function confirmed(p){return ['completed','delivery_pending','delivered','wallet_credited'].includes(String(p?.status));}
+ function confirmed(p){return ['completed','delivery_pending','manual_pending','delivered','wallet_credited'].includes(String(p?.status));}
  async function proof(phone,gateway,id){const p=await d.get('SELECT * FROM pix_pedidos WHERE payment_id=? AND gateway=?',[String(id),gateway]);return p&&p.cliente_jid==='wa:'+phone?p:null;}
  function statusText(p,amount){if(confirmed(p))return '✅ Pagamento confirmado!\n💰 Valor: '+d.brl(amount)+(p.tipo_pagamento==='SERVICO'?'\n📦 Preparando seu pedido…':'\n💳 Confira seu saldo na carteira.');return '⌛ Pix '+(p.status==='expired'?'expirado':p.status==='refunded'?'reembolsado':'cancelado')+'.\nNão utilize este código para pagar.';}
  const updating=new Set();

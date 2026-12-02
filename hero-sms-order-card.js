@@ -5,6 +5,8 @@ function renderOrderCard(order, waitSeconds=0, telegram=false) {
   const money=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
   const statuses={test_closed:'🧪 Pedido de teste encerrado.',awaiting_payment:'💠 Aguardando pagamento Pix.',payment_expired:'⌛ Pix expirado ou encerrado.',payment_creating:'⏳ Gerando pagamento Pix.',payment_reconciliation:'⏳ Pagamento Pix em conferência.',payment_failed:'❌ Não foi possível gerar o pagamento.',purchase_rejected:'⚠️ Número indisponível. Devolução do valor em conferência.',insufficient_balance:'❌ Saldo insuficiente.',paid:'✅ Pagamento confirmado. Aguardando compra do número.',purchasing:'⏳ Solicitando número ao fornecedor.',uncertain:'⚠️ Compra em verificação. Nenhum número foi confirmado neste pedido.',number_received:'⏳ Aguardando SMS.',sms_received:'✅ SMS RECEBIDOS',canceled:order.activation_id?'❌ ATIVAÇÃO CANCELADA':'❌ COMPRA ENCERRADA',finished:'✅ ATIVAÇÃO FINALIZADA',replace_pending:'🔄 Troca em andamento.',replace_uncertain:'⏳ Troca em conferência.',cancel_pending:'⏳ Cancelamento em conferência.',finish_pending:'⏳ Encerramento em verificação.'};
   const lines=['🔓 CENTRALUNLOCKER',`📦 PEDIDO #${order.id}`];
+  const appNames={wa:'WhatsApp',tg:'Telegram',ig:'Instagram + Threads',lf:'TikTok',go:'Google / YouTube / Gmail',fb:'Facebook'};
+  if(order.service)lines.push('📲 Aplicativo: '+(order.service_name||appNames[order.service]||order.service));
   if(order.country!=null)lines.push('🌎 País: '+heroCountryLabel(order.country,order.country_name));
   if(order.phone)lines.push(`📱 Número: +${String(order.phone).replace(/^\+/,'')}`);
   const expiration=isoTime(order.expires_at),remaining=expiration?Math.max(0,Math.ceil((Date.parse(expiration)-Date.now())/60000)):null;

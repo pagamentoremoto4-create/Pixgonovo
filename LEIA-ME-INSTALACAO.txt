@@ -1,3 +1,8 @@
+ATUALIZACAO 10.1.24 — eSIM E NUMEROS SMS
+Leia ATUALIZACAO-V24.txt. Configure dolar efetivo e taxas em Hero SMS > Aplicativos antes de vender.
+Planos eSIM antigos seguem somente estoque. Novos modos sao escolhidos por plano.
+Preserve banco, /data, sessoes e QR Codes; nao houve deploy nesta entrega.
+
 ATUALIZAÇÃO 10.1.19 — CONFIRMAÇÃO PIX, NO_NUMBERS E CANCELAMENTOS
 Aviso de Pix confirmado agora chega em mensagem NOVA de texto.
 Recusa HTTP 400 NO_NUMBERS comprovada recebe tratamento financeiro único.
