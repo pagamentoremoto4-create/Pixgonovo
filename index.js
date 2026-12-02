@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.24';
+const APP_RELEASE='10.1.25';
 const {createWhatsAppMenu,replyId:whatsAppMenuReplyId}=require('./whatsapp-menu-premium');
 const {createWhatsAppUiTest,testReplyId:whatsAppUiTestReplyId}=require('./whatsapp-ui-test');
 const {createCustomerBilling}=require('./customer-billing');
@@ -3435,7 +3435,7 @@ async function heroSmsVitrine(termo='',chave=null){
  await heroCatalogInit();await heroCountriesInit();await heroCommerce.init();
  const apps=chave?[{code:chave.service}]:(await heroCommerce.apps(termo));
  const rows=(await Promise.all(apps.map(a=>heroCommerce.list(a.code)))).flat();
- return rows.filter(r=>!chave||String(r.country)===String(chave.country)).map(r=>({...r,nome:r.nome||r.service,pais:heroCountryLabel(r.country,r.pais)}));
+ return rows.filter(r=>chave?.country==null||String(r.country)===String(chave.country)).map(r=>({...r,nome:r.nome||r.service,pais:heroCountryLabel(r.country,r.pais)}));
 }
 // Ofertas SMS usam custo atualizado + conversão e taxas + margem de R$ 25.
 async function heroPrecoCliente(clienteId,offer){if(!offer)throw Error('Selecione aplicativo e país para calcular o preço atualizado.');return offer.preco;}
@@ -14058,7 +14058,7 @@ app.get('/admin/consultas-assinatura', async (req,res)=>{
   <div class="grid"><div class="card"><h3>Assinantes ativos</h3><p><b>${totalAtivos}</b></p></div><div class="card"><h3>Receita de assinaturas no mês</h3><p><b>${safeHtml(brl(receitaMes?.total||0))}</b></p></div><div class="card"><h3>Consultas Yan no mês</h3><p><b>${Number(consultasMes?.total||0)}</b></p></div></div>
   <div class="card"><h2>🏆 Ranking de utilização</h2><table><tr><th>#</th><th>Cliente</th><th>Consultas</th><th>Último uso</th></tr>${rankingRows}</table></div>
   <div class="card"><h2>💰 Histórico de pagamentos das assinaturas</h2><table><tr><th>Cliente</th><th>Plano</th><th>Valor</th><th>Gateway</th><th>Status</th><th>Data</th></tr>${pagamentosAssRows}</table></div>
-  <link rel="stylesheet" href="/css/dhru-command-picker.css?v=10.1.24"><div class="card"><h2>🔄 Comandos Dhru do grupo</h2><p class="muted">Busque por nome, ID local ou UUID da API. Confira os campos exigidos e o custo no fornecedor antes de selecionar. Os comandos da Yan continuam separados e não podem ser sobrescritos.</p><h3>➕ Cadastrar comando</h3><form method="post" action="/admin/consultas-assinatura/dhru-comando/novo" class="dhru-service-form"><label>Comando<input name="comando" placeholder="/apple" required></label><label>Nome do comando<input name="nome_exibicao" placeholder="Nome do comando"></label><label>Exemplo<input name="exemplo" placeholder="Exemplo: /apple 350000000000000"></label>${dhruCommandPicker.render(null,safeHtml)}<button class="btn green">➕ Cadastrar comando</button></form><div style="overflow-x:auto"><table style="margin-top:14px"><tr><th>Comando</th><th>Nome</th><th>Serviço / configuração</th></tr>${dhruRows}</table></div><script src="/js/dhru-command-picker.js?v=10.1.24" defer></script></div>
+  <link rel="stylesheet" href="/css/dhru-command-picker.css?v=10.1.25"><div class="card"><h2>🔄 Comandos Dhru do grupo</h2><p class="muted">Busque por nome, ID local ou UUID da API. Confira os campos exigidos e o custo no fornecedor antes de selecionar. Os comandos da Yan continuam separados e não podem ser sobrescritos.</p><h3>➕ Cadastrar comando</h3><form method="post" action="/admin/consultas-assinatura/dhru-comando/novo" class="dhru-service-form"><label>Comando<input name="comando" placeholder="/apple" required></label><label>Nome do comando<input name="nome_exibicao" placeholder="Nome do comando"></label><label>Exemplo<input name="exemplo" placeholder="Exemplo: /apple 350000000000000"></label>${dhruCommandPicker.render(null,safeHtml)}<button class="btn green">➕ Cadastrar comando</button></form><div style="overflow-x:auto"><table style="margin-top:14px"><tr><th>Comando</th><th>Nome</th><th>Serviço / configuração</th></tr>${dhruRows}</table></div><script src="/js/dhru-command-picker.js?v=10.1.25" defer></script></div>
   <div class="card"><h2>🧪 Testes</h2><div class="actions"><form method="post" action="/admin/consultas-assinatura/testar-telegram"><button class="btn">Testar conta Telegram</button></form><form method="post" action="/admin/consultas-assinatura/testar-whatsapp"><button class="btn">Testar WhatsApp</button></form><form method="post" action="/admin/consultas-assinatura/liberar-grupo"><button class="btn red">Liberar grupo manualmente</button></form></div></div>
   <div class="card"><h2>📋 Últimas consultas</h2><table><tr><th>ID</th><th>Cliente</th><th>Consulta</th><th>Status</th><th>Data</th></tr>${rows}</table></div>`));
 });

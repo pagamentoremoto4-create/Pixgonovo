@@ -1,0 +1,32 @@
+CENTRALUNLOCKER 10.1.25 — LISTA DE PAISES SMS
+
+Corrige a tela "Nenhum pais habilitado com estoque" quando ha paises e
+estoque habilitados no painel. A versao 10.1.24 filtrava o catalogo por um
+pais ainda nao escolhido, descartando todas as ofertas ao abrir um app.
+
+Agora a escolha de aplicativo lista seus paises; o filtro por um pais so
+se aplica quando ele foi informado. Funciona no WhatsApp e Telegram,
+incluindo o pais de codigo zero. Paises/apps desativados e ofertas sem
+estoque continuam fora da vitrine. O preco dinamico e a cotacao sao mantidos.
+
+INSTALACAO
+Atualize os arquivos com este ZIP e faca o deploy no seu servidor.
+Preserve banco, disco /data, sessoes e QR Codes. Nenhum dado deve ser apagado.
+Se os paises ja estao habilitados e com estoque, reabra o menu apos o deploy.
+Se ainda nao foram configurados: Hero SMS > Aplicativos > ativar aplicativo,
+sincronizar e habilitar os paises desejados.
+
+A cotacao continua obrigatoria. Para a recarga informada de R$120 por US$20,
+o custo efetivo e 6,00 reais por dolar. Taxas devem refletir seu gateway.
+
+VALIDACAO
+Regressao reproduzida com banco SQLite temporario e funcoes reais da vitrine:
+antes, dois paises habilitados sumiam; depois, os dois sao exibidos.
+Testados selecao de pais, codigo zero, separacao de apps, visibilidade,
+estoque e ausencia de debito ao navegar. Sem compra ou mensagem real.
+
+OUTROS AVISOS DO LOG
+O HTTP 422 por periodo de historico maior que duas semanas e separado da
+lista de paises. Esta correcao nao altera conciliacao ou reembolsos.
+Os avisos "Sessao original do WhatsApp desconectada" referem-se aos cards
+de pedidos vinculados a outra sessao, nao ao filtro da lista de paises.

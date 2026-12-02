@@ -1,3 +1,7 @@
+ATUALIZACAO 10.1.25 — LISTA DE PAISES SMS
+Corrige a vitrine vazia no WhatsApp e Telegram. Leia CORRECAO-PAISES-V25.txt.
+Preserve banco, /data e sessoes; nao houve deploy no servidor nesta entrega.
+
 ATUALIZACAO 10.1.24 — eSIM E NUMEROS SMS
 Leia ATUALIZACAO-V24.txt. Configure dolar efetivo e taxas em Hero SMS > Aplicativos antes de vender.
 Planos eSIM antigos seguem somente estoque. Novos modos sao escolhidos por plano.
