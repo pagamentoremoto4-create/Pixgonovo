@@ -1,0 +1,34 @@
+CENTRALUNLOCKER 10.1.30 — FLUXO eSIM
+
+CLIENTE (WHATSAPP E TELEGRAM)
+- Catálogo compacto: estoque disponível ou prazo configurado.
+- Uma única opção de DDD segue direto para confirmação.
+- QR entregue em uma mensagem; dados longos ficam em Como instalar.
+- Como instalar; Solicitar ajuda ou troca; Comprar outro eSIM; Meus eSIMs.
+- Meus eSIMs no Histórico; comando meus esims ou /meusesims para consultar os próprios pedidos, recuperar o mesmo QR e abrir instruções.
+- Solicitação de análise com três motivos. Nenhuma troca é feita sem aprovação do administrador.
+
+ADMINISTRADOR
+- Painel /admin/esim/atendimento, acessível em eSIM e nas ações dos pedidos eSIM.
+- Separação visual entre cobrança registrada, pedido e comprovante de envio.
+- Reenviar QR atual ou registrar entrega manual confirmada (sem enviar novamente).
+- Analisar e aprovar com unidade do mesmo plano/DDD ou imagem original enviada manualmente; recusar com motivo.
+- Telegram: botão Análises de eSIM na administração, avisos privados e botões de aprovação/recusa/reenvio. Upload de QR deve ser enviado no privado do bot, preferencialmente como documento de imagem.
+- Após falha, conferir o cliente e reenviar a MESMA substituição.
+- QR antigo fica em análise, nunca retorna automaticamente ao estoque. Substituição local não desativa o QR na operadora.
+
+ENTREGA E COBRANÇA
+- Transação SQLite vincula compra às unidades e protege saldo/estoque contra confirmações concorrentes.
+- Pagamento por Pix validado por gateway, proprietário e valor; não debita a carteira novamente.
+- Pedidos novos só são finalizados após envio aceito pelo transporte.
+- Unidade continua vinculada em caso de falha; tentativa repetida usa o mesmo pedido e unidade, sem nova cobrança.
+- Em reinício durante envio de troca, a solicitação fica para conferência manual. Não há reenvio automático incerto.
+- Arquivos originais de QR são preservados; instalação não é confirmada pela mera aceitação do envio.
+- Pedidos históricos, inclusive #2432, não são reprocessados automaticamente.
+
+INSTALAÇÃO
+Faça backup. Atualize o código/dependências como nas versões anteriores, preservando o disco /data, banco, sessões e QR Codes. As tabelas novas são criadas automaticamente. Sem mudança de preço dos clientes.
+
+VALIDAÇÃO
+392 testes atuais passaram; 41 testes de entrega, análise e cobrança foram conferidos novamente após a revisão final. Boot em banco vazio e painel autenticado passaram. A suíte histórica v12-runtime.test.js tem 31 falhas por funções antigas ausentes, reproduzidas na versão 10.1.29; ela não faz parte da contagem de testes atuais.
+Não foi realizado pagamento real nem envio a clientes reais neste ambiente. Após instalar, teste uma compra controlada em cada canal.

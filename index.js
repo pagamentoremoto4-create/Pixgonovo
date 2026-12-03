@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.27';
+const APP_RELEASE='10.1.30';
 const {createWhatsAppMenu,replyId:whatsAppMenuReplyId}=require('./whatsapp-menu-premium');
 const {createWhatsAppUiTest,testReplyId:whatsAppUiTestReplyId}=require('./whatsapp-ui-test');
 const {createCustomerBilling}=require('./customer-billing');
@@ -3430,7 +3430,7 @@ const {createHeroCommerce,FEATURED:HERO_FEATURED,validService:heroValidService}=
 const heroCommerce=createHeroCommerce({run,get,all,filename:DB_PATH,config:getConfig,api:(...args)=>heroSmsV1(...args)});
 const {createEsimFulfillment,config:esimDeliveryConfig,notice:esimDeliveryNotice}=require('./esim-fulfillment');
 const esimFulfillment=createEsimFulfillment({run,get,all,column:addColumnIfMissing,filename:DB_PATH,
-  alert:pedido=>avisarEsimManualAdminTelegram(pedido),send:enviarTexto,image:enviarImagem,decode:lerQrCodeEsimArquivo});
+  alert:pedido=>avisarEsimManualAdminTelegram(pedido),send:enviarTexto,image:enviarQrManualUnificado,decode:lerQrCodeEsimArquivo});
 async function heroServiceCode(app){const a=String(app||'').toLowerCase();const aliases={whatsapp:'wa',telegram:'tg',instagram:'ig',google:'go',tiktok:'lf',facebook:'fb'};if(aliases[a])return aliases[a];await heroCountriesInit();await heroCommerce.init();const row=await get('SELECT code FROM hero_sms_services WHERE LOWER(name)=? OR code=?',[a,a]);return row?.code||null;}
 async function heroSmsVitrine(termo='',chave=null){
  await heroCatalogInit();await heroCountriesInit();await heroCommerce.init();
@@ -4190,7 +4190,7 @@ async function voltarColetaServicoWhatsApp(from,cliente,sess){
   await abrirServicosDesbloqueiosWhatsApp(from,cliente);
 }
 async function enviarMenuHistoricoWhatsApp(from){
-  await enviarTexto(from,`📋 *Histórico*\n\n1️⃣ ⏳ Em processo\n2️⃣ ✅ Concluídos\n3️⃣ ❌ Cancelados\n4️⃣ 📚 Todos os pedidos\n\n0️⃣ ⬅️ Voltar`);
+  await enviarTexto(from,`📋 *Histórico*\n\n1️⃣ ⏳ Em processo\n2️⃣ ✅ Concluídos\n3️⃣ ❌ Cancelados\n4️⃣ 📚 Todos os pedidos\n5️⃣ 📱 Meus eSIMs\n\n0️⃣ ⬅️ Voltar`);
 }
 async function enviarHistoricoRevendaFiltrado(from,revenda,filtro='TODOS'){
   let where='revenda_id=?',params=[revenda.id],titulo='Todos os pedidos';
@@ -4382,7 +4382,7 @@ async function enviarTexto(to, text, opcoes = {}) {
   } catch (e) { console.log('❌ ERRO ENVIAR TEXTO:', e.message); }
   return false;
 }
-async function enviarImagemWhatsApp(numero, filePath, caption='') {
+async function enviarImagemWhatsApp(numero, filePath, caption='', options={}) {
   if (!WHATSAPP_ENABLED) return false;
   const entrada = String(numero || '').trim();
   const number = normalizarNumeroWhatsApp(entrada);
@@ -4400,11 +4400,12 @@ async function enviarImagemWhatsApp(numero, filePath, caption='') {
         ? entrada
         : await resolverJidWhatsAppEnvio(number, sock);
       if (!destino) throw new Error('Não foi possível localizar o JID do destinatário da imagem');
-      try{const visual=await whatsappMenu.text(number,String(caption||''),{imagePath:filePath});if(visual.handled)return true;}catch(e){console.log('MENU_PHOTO_FALLBACK',e.code||'UNAVAILABLE');}
+      try{if(!options.esimQr){const visual=await whatsappMenu.text(number,String(caption||''),{imagePath:filePath});if(visual.handled)return true;}}catch(e){console.log('MENU_PHOTO_FALLBACK',e.code||'UNAVAILABLE');}
       const envio = await sock.sendMessage(destino, {
         image: fs.readFileSync(filePath),
         caption: String(caption || '')
       });
+      if(!envio?.key?.id)throw new Error('WhatsApp não retornou identificador do envio da imagem');
       console.log(`✅ V4.9.5.4 WhatsApp imagem enviada para ${number} (${destino}) id=${envio?.key?.id || 'sem-id'}`);
       return true;
     }
@@ -4626,26 +4627,8 @@ ${item.lpa_completo}
 🏢 CentralUnlocker`;
 }
 
-async function entregarEsimPorDispositivo(destino, item, dispositivo, nomePlano) {
-  item = await garantirDadosAtivacaoEsim(item);
-  const tipo = String(dispositivo || '').toUpperCase();
-  if (!item?.lpa_completo || !item?.smdp || !item?.codigo_ativacao) {
-    throw new Error('Não foi possível extrair os dados de ativação deste QR Code.');
-  }
-  if (String(destino).startsWith('wa:')) {
-    return enviarEntregaCompactaEsimWhatsApp(destino, item, nomePlano, item.pedido_id);
-    return;
-  }
-  if (tipo === 'IPHONE') {
-    // Telegram e outros canais preservam o comportamento anterior.
-    await enviarTexto(destino, textoIphoneEsim(item, nomePlano));
-    return;
-  }
-  // Android recebe QR + LPA original completo.
-  const qrPath = caminhoArquivoEsim(item.arquivo_qr);
-  if (fs.existsSync(qrPath)) await enviarImagem(destino, qrPath, `🤖 eSIM ${nomePlano}
-⚠️ QR Code de uso único.`);
-  await enviarTexto(destino, textoAndroidEsim(item, nomePlano));
+async function entregarEsimPorDispositivo(destino,item,dispositivo,nomePlano){
+ const order=await get('SELECT * FROM pedidos WHERE id=?',[item.pedido_id]);if(!order)throw Error('Pedido eSIM não encontrado.');return enviarQrPedidoEsim(destino,item,order);
 }
 
 // V223: confirmação única para iPhone e Android no WhatsApp.
@@ -4656,7 +4639,7 @@ function simboloOperadoraEsim(nome) {
 function textoConfirmacaoEsimWhatsApp(plano, ddd, saldo, unidades,modalidade='PRE_PAGO') {
   const preco=Number(plano.preco_revenda||0);
   const comSaldo=modalidade==='POS_PAGO'||Number(saldo||0)>=preco;
-  return `🛒 *CONFIRMAR eSIM*\n📱 ${simboloOperadoraEsim(plano.nome_plano)} ${plano.nome_plano} • ${ddd?`DDD ${ddd}`:'DDD ALEATÓRIO'}\n${esimDeliveryNotice(plano,unidades)}\n💰 ${brl(preco)}\n💳 Saldo: ${brl(saldo||0)}\n\n*PAGAMENTO*\n${comSaldo?(modalidade==='POS_PAGO'?'1️⃣ Comprar pós-pago\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar':'1️⃣ Usar saldo\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar'):'1️⃣ Pagar PIX\n2️⃣ Trocar DDD\n0️⃣ Voltar'}`;
+  return `🛒 *CONFIRMAR eSIM*\n📱 ${simboloOperadoraEsim(plano.nome_plano)} ${plano.nome_plano} • ${ddd?`DDD ${ddd}`:'DDD ALEATÓRIO'}\n${esimDeliveryNotice(plano,unidades)}${Number(unidades)>0?(modalidade==='POS_PAGO'?'\n⚡ Entrega após confirmar a compra.':'\n⚡ Entrega após a confirmação do pagamento.'):''}\n💰 ${brl(preco)}\n💳 Saldo: ${brl(saldo||0)}\n\n*PAGAMENTO*\n${comSaldo?(modalidade==='POS_PAGO'?'1️⃣ Comprar pós-pago\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar':'1️⃣ Usar saldo\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar'):'1️⃣ Pagar PIX\n2️⃣ Trocar DDD\n0️⃣ Voltar'}`;
 }
 async function confirmarEsimTexto(from, plano, ddd, revenda) {
   const r=await get('SELECT saldo FROM revendas WHERE id=?',[revenda.id]);
@@ -4673,9 +4656,122 @@ async function pagarEsimDiretoPix(from, revenda, plano, ddd) {
   if(!qtd&&!await esimPodeManual(atual,ddd))return enviarTexto(from,'❌ Este DDD ficou sem estoque. Volte e escolha outro.');
   return iniciarFluxoPagamento(from,{etapa:'esim_pagamento_pix',tipo_pix:'SERVICO',tipo_compra:'ESIM',valor_pix:valor,totalPedido:valor,plano:{...atual,nome_plano:plano.nome_plano,preco_revenda:valor},ddd,quantidade:1,saldo_usado:0},revenda,async m=>enviarTexto(from,m));
 }
+// V30: atendimento, comprovante de envio e recuperação do QR por pedido.
+const {createEsimAfterSales}=require('./esim-after-sales');
+const esimAfterSales=createEsimAfterSales({run,get,all,filename:DB_PATH,decode:lerQrCodeEsimArquivo,send:enviarTexto,alert:avisarAnaliseEsim,deliver:enviarQrPedidoEsim});
+function botoesPedidoEsim(id){return [
+ [{text:'📲 Como instalar',callback_data:`esim_after_install_${id}`}],
+ [{text:'🔄 Solicitar ajuda ou troca',callback_data:`esim_after_help_${id}`}],
+ [{text:'🛒 Comprar outro eSIM',callback_data:'menu_esim'}],
+ [{text:'📦 Meus pedidos',callback_data:'esim_after_list_0'},{text:'🏠 Menu',callback_data:'menu_voltar'}]
+];}
+async function enviarQrPedidoEsim(from,item,order,title='✅ SEU eSIM ESTÁ PRONTO!'){
+ const file=caminhoArquivoEsim(item.arquivo_qr),id=Number(order.id);
+ if(!fs.existsSync(file)){await esimAfterSales.record(id,from,false,'QR não encontrado');return false;}
+ const caption=`${title}\n📱 ${item.nome_plano||order.servico_nome} • DDD ${item.ddd||'aleatório'}\n📦 Pedido #${id}\n\n📲 Use este QR para instalar seu eSIM.\n⚠️ Uso único. Não apague o eSIM após instalar.`;
+ let ok=false;
+ try{
+  if(String(from).startsWith('tg:')){const result=await tgBot.sendPhoto(String(from).slice(3),fs.createReadStream(file),{caption,reply_markup:{inline_keyboard:botoesPedidoEsim(id)}});ok=!!result?.message_id;}
+  else if(String(from).startsWith('wa:')){ok=await enviarImagemWhatsApp(String(from).slice(3),file,caption+'\n\n'+menuEntregaEsimWhatsApp(),{esimQr:true});}
+  if(ok){await esimAfterSales.archive(id,item);await salvarSessaoPedido(from,{etapa:'esim_after_delivered',esim_order_id:id});}
+  await esimAfterSales.record(id,from,ok,ok?'':'Envio do QR não confirmado');return ok;
+ }catch(e){await esimAfterSales.record(id,from,false,'Falha no transporte');console.error('ESIM_DELIVERY_FAILED',JSON.stringify({orderId:id,channel:String(from).startsWith('tg:')?'Telegram':'WhatsApp',code:e.code||'SEND_FAILED'}));return false;}
+}
+async function enviarQrManualUnificado(from,file,caption){
+ const id=Number(String(caption).match(/Pedido #(\d+)/)?.[1]);if(!id)return enviarImagem(from,file,caption);
+ const order=await get('SELECT * FROM pedidos WHERE id=?',[id]);if(!order)return false;
+ const manual=await get('SELECT ddd FROM esim_manual_fulfillment WHERE order_id=?',[id]);
+ const data=await lerQrCodeEsimArquivo(file);
+ return enviarQrPedidoEsim(from,{arquivo_qr:file,nome_plano:order.servico_nome.replace(/^eSIM\s*/i,''),ddd:manual?.ddd,smdp:data.smdp,codigo_ativacao:data.codigoAtivacao,codigo_confirmacao:data.codigoConfirmacao,lpa_completo:data.lpaCompleto,lpa_hash:data.hash},order);
+}
+async function mostrarMeusEsims(from,cliente,offset=0){
+ const rows=await esimAfterSales.list(cliente.id,offset);
+ const text='📦 *MEUS eSIMs*\n\n'+(rows.length?rows.map((p,i)=>`${i+1}️⃣ Pedido #${p.id} • ${p.servico_nome}`).join('\n'):'Nenhum pedido encontrado.')+'\n\n0️⃣ Voltar';
+ if(String(from).startsWith('tg:')){const kb=rows.map(p=>[{text:`Pedido #${p.id} • ${p.servico_nome}`.slice(0,62),callback_data:`esim_after_order_${p.id}`}]);if(rows.length===10)kb.push([{text:'Próximos',callback_data:`esim_after_list_${offset+10}`}]);if(offset)kb.push([{text:'Anteriores',callback_data:`esim_after_list_${Math.max(0,offset-10)}`}]);kb.push([{text:'Menu',callback_data:'menu_voltar'}]);return tgBot.sendMessage(String(from).slice(3),text,{reply_markup:{inline_keyboard:kb}});}
+ await salvarSessaoPedido(from,{etapa:'esim_after_list',esim_order_ids:rows.map(p=>p.id),offset});
+ return enviarTexto(from,text+(rows.length===10?'\nDigite próximo para mais pedidos.':'')+(offset?'\nDigite anterior para voltar a página.':''));
+}
+async function mostrarPedidoEsim(from,cliente,id){
+ const order=await esimAfterSales.owned(id,cliente.id),item=await esimAfterSales.current(order);
+ const receipt=await get('SELECT * FROM esim_delivery_receipts WHERE order_id=?',[order.id]);
+ const review=await get('SELECT * FROM esim_qr_reviews WHERE order_id=? ORDER BY id DESC LIMIT 1',[order.id]);
+ const labels={requested:'⏳ Análise solicitada',approved:'🔄 Substituição aprovada',sending:'🔄 Enviando substituição',failed:'⏳ Envio da substituição pendente',sent:'✅ QR substituído',rejected:'📋 Análise concluída'};
+ const status=receipt?.state==='sent'?'✅ QR enviado':receipt?.state==='failed'?'⏳ Entrega pendente':item?'📲 QR disponível':'⏳ Aguardando entrega';
+ const text=`📦 *PEDIDO #${order.id}*\n📱 ${item?.nome_plano||order.servico_nome}${item?' • DDD '+(item.ddd||'aleatório'):''}\n${status}${review?'\n'+labels[review.state]:''}`;
+ if(String(from).startsWith('tg:'))return tgBot.sendMessage(String(from).slice(3),text,{reply_markup:{inline_keyboard:[...(item?[[{text:'📲 Ver meu QR Code',callback_data:`esim_after_qr_${order.id}`}],[{text:'Como instalar',callback_data:`esim_after_install_${order.id}`}],[{text:'Solicitar ajuda ou troca',callback_data:`esim_after_help_${order.id}`}]]:[]),[{text:'Meus eSIMs',callback_data:'esim_after_list_0'}],[{text:'Comprar outro eSIM',callback_data:'menu_esim'}]]}});
+ await salvarSessaoPedido(from,{etapa:'esim_after_order',esim_order_id:order.id});return enviarTexto(from,text+(item?'\n\n1️⃣ Ver meu QR Code\n2️⃣ Como instalar\n3️⃣ Solicitar ajuda ou troca':'')+'\n\n0️⃣ Voltar aos meus eSIMs');
+}
+async function instalarPedidoEsim(from,cliente,id){const order=await esimAfterSales.owned(id,cliente.id),item=await esimAfterSales.current(order);if(!item)throw Error('QR ainda indisponível.');const ready=item.id?await garantirDadosAtivacaoEsim(item):item;const text=tutorialInstalacaoEsimWhatsApp(ready,ready.nome_plano);if(String(from).startsWith('tg:'))return tgBot.sendMessage(String(from).slice(3),text,{reply_markup:{inline_keyboard:[[{text:'Voltar ao pedido',callback_data:`esim_after_order_${order.id}`}]]}});await salvarSessaoPedido(from,{etapa:'esim_after_install',esim_order_id:order.id});return enviarTexto(from,text+'\n\n0️⃣ Voltar ao pedido');}
+async function ajudaPedidoEsim(from,cliente,id){await esimAfterSales.owned(id,cliente.id);const text=`🔄 *SOLICITAR ANÁLISE*\n📦 Pedido #${Number(id)}\n\nO que aconteceu?\n\n1️⃣ QR Code ilegível\n2️⃣ Erro ao instalar\n3️⃣ Outro problema\n\nA troca depende de aprovação.\n0️⃣ Voltar`;
+ if(String(from).startsWith('tg:'))return tgBot.sendMessage(String(from).slice(3),text,{reply_markup:{inline_keyboard:[...['QR Code ilegível','Erro ao instalar','Outro problema'].map((t,i)=>[{text:t,callback_data:`esim_after_reason_${id}_${i+1}`}]),[{text:'Voltar',callback_data:`esim_after_order_${id}`}]]}});
+ await salvarSessaoPedido(from,{etapa:'esim_after_help',esim_order_id:Number(id)});return enviarTexto(from,text);
+}
+async function tratarEsimAposVenda(from,cliente,text){
+ const s=await carregarSessaoPedido(from),input=String(text||'').trim().toLowerCase();
+ if(/^(?:meus esims|meus esim|meus eSIMs|\/meusesims)$/i.test(input)){await mostrarMeusEsims(from,cliente);return true;}
+ if(!s?.etapa?.startsWith('esim_after_'))return false;
+ if(['menu','/menu','sair'].includes(input))return false;
+ const id=s.esim_order_id;
+ try{
+  if(s.etapa==='esim_after_list'){
+   if(input==='0'){await apagarSessaoPedido(from);if(from.startsWith('tg:'))await enviarMenuTelegram(from.slice(3),cliente);else await enviarMenuWhatsApp(from,cliente,false,true);return true;}
+   if(input==='próximo'||input==='proximo'){await mostrarMeusEsims(from,cliente,Number(s.offset||0)+10);return true;}
+   if(input==='anterior'){await mostrarMeusEsims(from,cliente,Math.max(0,Number(s.offset||0)-10));return true;}
+   const selected=s.esim_order_ids?.[Number(input)-1];if(selected&&/^\d+$/.test(input))await mostrarPedidoEsim(from,cliente,selected);else await enviarTexto(from,'Escolha um pedido da lista ou digite 0 para voltar.');return true;
+  }
+  if(input==='0'){if(s.etapa==='esim_after_delivered'){await apagarSessaoPedido(from);if(from.startsWith('tg:'))await enviarMenuTelegram(from.slice(3),cliente);else await enviarMenuWhatsApp(from,cliente,false,true);}else if(s.etapa==='esim_after_help'||s.etapa==='esim_after_install')await mostrarPedidoEsim(from,cliente,id);else await mostrarMeusEsims(from,cliente);return true;}
+  if(s.etapa==='esim_after_help'){
+   const reason=['QR Code ilegível','Erro ao instalar','Outro problema'][Number(input)-1];if(reason){await esimAfterSales.request(id,cliente.id,from,reason);await salvarSessaoPedido(from,{etapa:'esim_after_order',esim_order_id:id});}else await enviarTexto(from,'Escolha 1, 2 ou 3. Digite 0 para voltar.');return true;
+  }
+  if(s.etapa==='esim_after_order'){
+   if(input==='1'){if(!await esimAfterSales.resend(id,from,cliente.id))await enviarTexto(from,'⏳ Não consegui reenviar o QR. Tente novamente ou fale com o suporte.');return true;}
+   if(input==='2'){await instalarPedidoEsim(from,cliente,id);return true;}
+   if(input==='3'){await ajudaPedidoEsim(from,cliente,id);return true;}
+  }
+  if(s.etapa==='esim_after_delivered'){
+   if(input==='1'){await instalarPedidoEsim(from,cliente,id);return true;}
+   if(input==='2'){await ajudaPedidoEsim(from,cliente,id);return true;}
+   if(input==='3'){await salvarSessaoPedido(from,{etapa:'esim_escolha'});if(from.startsWith('tg:'))await enviarEsimBotoesTelegram(from.slice(3));else await enviarListaEsim(from);return true;}
+   if(input==='4'){await mostrarMeusEsims(from,cliente);return true;}
+  }
+  return false;
+ }catch(e){await enviarTexto(from,'⚠️ '+e.message);return true;}
+}
+async function tratarCallbackEsimAposVenda(from,cliente,data){
+ if(!data.startsWith('esim_after_'))return false;
+ try{let m=data.match(/^esim_after_list_(\d+)$/);if(m)await mostrarMeusEsims(from,cliente,Number(m[1]));
+ else if((m=data.match(/^esim_after_(order|qr|install|help)_(\d+)$/))){const id=Number(m[2]);if(m[1]==='order')await mostrarPedidoEsim(from,cliente,id);if(m[1]==='qr'&&!await esimAfterSales.resend(id,from,cliente.id))await enviarTexto(from,'⏳ Não consegui reenviar o QR. Fale com o suporte.');if(m[1]==='install')await instalarPedidoEsim(from,cliente,id);if(m[1]==='help')await ajudaPedidoEsim(from,cliente,id);}
+ else if((m=data.match(/^esim_after_reason_(\d+)_([123])$/))){await esimAfterSales.request(Number(m[1]),cliente.id,from,['QR Code ilegível','Erro ao instalar','Outro problema'][Number(m[2])-1]);}
+ }catch(e){await enviarTexto(from,'⚠️ '+e.message);}return true;
+}
+async function avisarAnaliseEsim(r){
+ notificarPainel('esim','🔄 Análise de QR solicitada',`Pedido #${r.order_id} • ${r.reason}`);
+ if(ADMIN_TELEGRAM_ID&&tgBot)await tgBot.sendMessage(ADMIN_TELEGRAM_ID,`🔄 ANÁLISE DE eSIM #${r.id}\nPedido #${r.order_id}\nCliente #${r.customer_id}\nMotivo: ${r.reason}\n\nAnalise antes de aprovar. A substituição não desativa o QR antigo.`,{reply_markup:{inline_keyboard:[[{text:'Analisar solicitação',callback_data:`admesimreview_view_${r.id}`}]]}});
+}
+async function revisarEsimTelegram(chatId,id){
+ await esimAfterSales.init();const r=await get('SELECT * FROM esim_qr_reviews WHERE id=?',[Number(id)]);if(!r)return tgBot.sendMessage(chatId,'Solicitação não encontrada.');
+ const old=JSON.parse(r.original_json);const stock=await all("SELECT id FROM esim_estoque WHERE status='DISPONIVEL' AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) AND COALESCE(ddd,'')=? ORDER BY id LIMIT 8",[old.nome_plano,String(old.ddd||'')]);
+ const kb=[];
+ if(r.state==='requested'){for(const item of stock)kb.push([{text:`Aprovar com estoque #${item.id}`,callback_data:`admesimreview_stock_${id}_${item.id}`}]);kb.push([{text:'Aprovar enviando novo QR',callback_data:`admesimreview_upload_${id}`}],[{text:'Recusar com motivo',callback_data:`admesimreview_reject_${id}`}]);}
+ if(['approved','failed'].includes(r.state))kb.push([{text:'Reenviar a MESMA substituição',callback_data:`admesimreview_retry_${id}`}]);
+ kb.push([{text:'Reenviar QR atual do pedido',callback_data:`admesimreview_resend_${id}`}]);
+ return tgBot.sendMessage(chatId,`🔄 Análise #${r.id}\nPedido #${r.order_id}\n${old.nome_plano} • DDD ${old.ddd||'aleatório'}\nMotivo: ${r.reason}\nEstado: ${r.state}${r.note?'\nObservação: '+r.note:''}\n\nO QR anterior não retorna ao estoque.`,{reply_markup:{inline_keyboard:kb}});
+}
+async function callbackAnaliseEsimAdmin(chatId,data){
+ if(data==='admesimreview_list'){await esimAfterSales.init();const rows=await all('SELECT * FROM esim_qr_reviews ORDER BY id DESC LIMIT 25');await tgBot.sendMessage(chatId,'🔄 Análises de eSIM'+(!rows.length?'\nNenhuma solicitação.':''),{reply_markup:{inline_keyboard:rows.map(r=>[{text:`#${r.id} • Pedido #${r.order_id} • ${r.state}`,callback_data:`admesimreview_view_${r.id}`}])}});return true;}
+ const m=data.match(/^admesimreview_(view|stock|upload|reject|retry|resend)_(\d+)(?:_(\d+))?$/);if(!m)return false;
+ const id=Number(m[2]);
+ try{if(m[1]==='view')await revisarEsimTelegram(chatId,id);
+ if(m[1]==='upload'||m[1]==='reject'){adminSessao.set(tgJid(chatId),{etapa:'esim_review_'+m[1],review_id:id});await tgBot.sendMessage(chatId,m[1]==='upload'?'Envie o novo QR ORIGINAL como documento/imagem para aprovar e entregar. Digite cancelar para sair.':'Digite o motivo da recusa. Digite cancelar para sair.');}
+ if(m[1]==='stock'){await esimAfterSales.approve(id,{stockId:Number(m[3])});await esimAfterSales.deliver(id);await revisarEsimTelegram(chatId,id);}
+ if(m[1]==='retry'){await esimAfterSales.deliver(id);await revisarEsimTelegram(chatId,id);}
+ if(m[1]==='resend'){const r=await get('SELECT * FROM esim_qr_reviews WHERE id=?',[id]);if(!r)throw Error('Solicitação não encontrada.');if(!await esimAfterSales.resend(r.order_id,r.jid,r.customer_id))throw Error('Envio não confirmado.');await tgBot.sendMessage(chatId,'QR atual reenviado.');}
+ }catch(e){await tgBot.sendMessage(chatId,'⚠️ '+e.message);}return true;
+}
+
 // V223: os dados de ativação são recuperados apenas dos eSIMs vendidos ao próprio cliente.
 function menuEntregaEsimWhatsApp() {
-  return '1️⃣ Como instalar\n2️⃣ Meus pedidos\n0️⃣ Menu principal';
+  return '1️⃣ Como instalar\n2️⃣ Solicitar ajuda ou troca\n3️⃣ Comprar outro eSIM\n4️⃣ Meus eSIMs\n0️⃣ Menu principal';
 }
 function tutorialInstalacaoEsimWhatsApp(item, nomePlano) {
   const smdp = String(item.smdp || '').trim();
@@ -4698,15 +4794,9 @@ async function mostrarTutorialEsimWhatsApp(from, cliente, sess) {
   await enviarTexto(from, '0️⃣ Voltar à entrega');
 }
 async function enviarEntregaCompactaEsimWhatsApp(destino,item,nomePlano,pedidoId){
-  const qrPath=caminhoArquivoEsim(item.arquivo_qr);
-  if(!fs.existsSync(qrPath))throw new Error('QR Code do eSIM não encontrado no estoque.');
-  const text=`✅ *eSIM ENTREGUE!*\n📱 ${nomePlano} | DDD ${item.ddd||'-'}${pedidoId?`\n📦 Pedido #${pedidoId}`:''}\n⚠️ QR Code de uso único. Não apague o eSIM após instalar.\n\n🔐 SM-DP+: ${item.smdp}\n🔑 Código: ${item.codigo_ativacao}${item.codigo_confirmacao?`\n🔒 Confirmação: ${item.codigo_confirmacao}`:''}\n\n${menuEntregaEsimWhatsApp()}`;
-  let enviado=false;
-  if(String(destino).startsWith('wa:')&&pedidoId)enviado=await whatsappMenu.pixDeliverOrder?.(String(destino).slice(3),pedidoId,text,fs.readFileSync(qrPath));
-  if(!enviado)enviado=await enviarImagem(destino,qrPath,text);
-  if(!enviado){await avisarAdminTelegram(`⚠️ Falha ao enviar QR do eSIM #${item.id}. Pedido #${pedidoId||'-'} preservado; reenviar a mesma unidade, sem nova cobrança.`);return false;}
-  const old=await carregarSessaoPedido(destino),ids=old?.etapa==='esim_entregue'?(old.esim_ids||[]):[];
-  await salvarSessaoPedido(destino,{etapa:'esim_entregue',esim_ids:[...new Set([...ids,Number(item.id)])]});return true;
+ const order=await get('SELECT * FROM pedidos WHERE id=?',[pedidoId||item.pedido_id]);
+ if(!order)throw Error('Pedido eSIM não encontrado para entrega.');
+ return enviarQrPedidoEsim(destino,{...item,nome_plano:nomePlano},order);
 }
 
 function textoEscolhaDispositivoEsim() {
@@ -5762,6 +5852,15 @@ async function processarMensagemTelegram(msg) {
   if (!msg?.from?.id || !msg?.chat?.id) return;
   const fromAdmin = tgJid(msg.from.id);
   const sessAdmin = adminSessao.get(fromAdmin);
+  if(String(msg.from.id)===String(ADMIN_TELEGRAM_ID||'')&&sessAdmin?.etapa?.startsWith('esim_review_')){
+   if(['cancelar','sair','voltar'].includes(String(msg.text||'').trim().toLowerCase())){adminSessao.delete(fromAdmin);return tgBot.sendMessage(msg.chat.id,'Operação cancelada.');}
+   try{
+    if(sessAdmin.etapa==='esim_review_reject')await esimAfterSales.reject(sessAdmin.review_id,msg.text);
+    else {const file=await salvarArquivoTelegramEmEsim(msg);if(!file?.filePath)return tgBot.sendMessage(msg.chat.id,'Envie a imagem original do QR, preferencialmente como documento.');await esimAfterSales.approve(sessAdmin.review_id,{filePath:file.filePath});await esimAfterSales.deliver(sessAdmin.review_id);}
+    adminSessao.delete(fromAdmin);return revisarEsimTelegram(msg.chat.id,sessAdmin.review_id);
+   }catch(e){return tgBot.sendMessage(msg.chat.id,'⚠️ '+e.message+' Consulte a análise para reenviar a mesma substituição.');}
+  }
+
   if (String(msg.from.id) === String(ADMIN_TELEGRAM_ID || '') && sessAdmin && !sessAdmin.etapa?.startsWith('produto_') && sessAdmin.etapa !== 'entregar_esim_manual_tg') {
     const txt=String(msg.text||'').trim(); const low=txt.toLowerCase();
     if(['cancelar','sair','voltar'].includes(low)){adminSessao.delete(fromAdmin);await tgBot.sendMessage(msg.chat.id,'✅ Operação cancelada.');return enviarPainelAdminTelegram(msg.chat.id);}
@@ -5922,6 +6021,7 @@ async function processarMensagemTelegram(msg) {
   const { cliente } = await cadastrarClienteTelegram(msg.from);
   const from = tgJid(msg.from.id);
   const opcao = normalizarOpcaoTelegram(textoOriginal);
+  if(await tratarEsimAposVenda(from,cliente,textoOriginal))return;
 
   if (['cancelar', 'sair', 'voltar'].includes(texto)) {
     await apagarSessaoPedido(from);
@@ -7052,6 +7152,8 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null })
     return;
   }
 
+  if(await tratarEsimAposVenda(from,cliente,textoOriginal))return;
+
   if(premiumSelection){
     if(premiumSelection.kind==='esim_quantity'){
       const state=await carregarSessaoPedido(from);if(state?.etapa!=='esim_confirmar'||!state.plano)return;
@@ -7683,6 +7785,7 @@ ${dhruPromptCampo(fs[0],0,fs.length)}
       }
       return;
     }
+    if(opcao==='5'){await mostrarMeusEsims(from,cliente);return;}
     const mapaHist={'1':'PROCESSO','2':'FINALIZADO','3':'CANCELADO','4':'TODOS'};
     const filtro=mapaHist[opcao];
     if(filtro){
@@ -8539,6 +8642,7 @@ function adminTelegramKeyboard() {
     [{ text: '📊 Dashboard', callback_data: 'admin_inicio' }, { text: '📥 Adicionar estoque', callback_data: 'admstock_escolher' }],
     [{ text: '📦 Produtos', callback_data: 'admin_produtos' }, { text: '📂 Categorias', callback_data: 'admin_categorias' }],
     [{ text: '📷 Fotos e ofertas', callback_data: 'admof_lista_0' }],
+    [{ text: '🔄 Análises de eSIM', callback_data: 'admesimreview_list' }],
     [{ text: '🛒 Pedidos', callback_data: 'admin_pedidos' }, { text: '👥 Clientes', callback_data: 'admin_clientes' }],
     [{ text: '📢 Mensagens', callback_data: 'admin_mensagens' }, { text: '🖼️ Banners', callback_data: 'admin_banners' }],
     [{ text: '📣 Anúncios automáticos', callback_data: 'admin_campanhas' }],
@@ -8578,7 +8682,7 @@ async function responderBotaoAdminTelegram(chatId, data) {
 
 async function iniciarTelegram() {
   await initDB();
-  await heroCountriesInit();await heroCommerce.init();await esimFulfillment.init();
+  await heroCountriesInit();await heroCommerce.init();await esimFulfillment.init();await esimAfterSales.init();
   await communityHub.init();
   await addColumnIfMissing('campanhas_anuncios','community_tg_ads','INTEGER NOT NULL DEFAULT 0');
   await addColumnIfMissing('campanhas_anuncios','community_wa_ads','INTEGER NOT NULL DEFAULT 0');
@@ -8665,6 +8769,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         await tgBot.answerCallbackQuery(q.id);
         if(await premium.adminCallback(chatId,q.from.id,data))return;
         const adminKey=tgJid(q.from.id);
+        if(await callbackAnaliseEsimAdmin(chatId,data))return;
         let ofertaCb=data.match(/^admof_lista_(\d+)$/);if(ofertaCb)return ofertasTelegramLista(chatId,Number(ofertaCb[1]));
         ofertaCb=data.match(/^admof_ver_(\d+)$/);if(ofertaCb)return ofertasTelegramVer(chatId,Number(ofertaCb[1]));
         ofertaCb=data.match(/^admof_edit_(\d+)_(foto|preco|nome_exibicao|descricao_exibicao|prazo)$/);
@@ -8776,15 +8881,16 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         return;
       }
       // Botões do cliente no Telegram
-      const ehBotaoCliente = data.startsWith('hero_sms_') || data.startsWith('homecat_') || data.startsWith('svc_cat_') || data.startsWith('prem_') || data.startsWith('menu_') || data.startsWith('servico_') || data.startsWith('pagar_') || data.startsWith('saldo_') || data.startsWith('gateway_') || data.startsWith('comprar_') || data.startsWith('pixdoc_') || data.startsWith('esim_op_') || /^esim_(\d+|confirmar_\d+|cancelar_compra|ddd_\d+_\d{2}|aleatorio_\d+|device_(?:iphone|android)_\d+|qty_(?:minus|plus)_\d+|pay_(?:saldo|pix)_\d+|manual_\d+)$/.test(data);
+      const ehBotaoCliente = data.startsWith('esim_after_') || data.startsWith('hero_sms_') || data.startsWith('homecat_') || data.startsWith('svc_cat_') || data.startsWith('prem_') || data.startsWith('menu_') || data.startsWith('servico_') || data.startsWith('pagar_') || data.startsWith('saldo_') || data.startsWith('gateway_') || data.startsWith('comprar_') || data.startsWith('pixdoc_') || data.startsWith('esim_op_') || /^esim_(\d+|confirmar_\d+|cancelar_compra|ddd_\d+_\d{2}|aleatorio_\d+|device_(?:iphone|android)_\d+|qty_(?:minus|plus)_\d+|pay_(?:saldo|pix)_\d+|manual_\d+)$/.test(data);
       if (ehBotaoCliente) {
         if(String(chatId)!==String(q.from.id)){await tgBot.answerCallbackQuery(q.id,{text:'Abra o serviço no privado do bot.'});return;}
-        if(!communityAllowedCallback(data)&&!await communityHub.access(q.from.id,communityIntentForCallback(data))){await tgBot.answerCallbackQuery(q.id);return;}
+        if(!data.startsWith('esim_after_')&&!communityAllowedCallback(data)&&!await communityHub.access(q.from.id,communityIntentForCallback(data))){await tgBot.answerCallbackQuery(q.id);return;}
         if(data.startsWith('hero_sms_')&&String(chatId)!==String(q.from.id)){await tgBot.answerCallbackQuery(q.id,{text:'Abra o serviço no privado do bot.'});return;}
         if((data==='menu_premium'||data.startsWith('prem_'))&&String(chatId)!==String(q.from.id)){await tgBot.answerCallbackQuery(q.id,{text:'Compre no privado do bot.'});return;}
         const { cliente } = await cadastrarClienteTelegram(q.from);
         const from = tgJid(q.from.id);
         await tgBot.answerCallbackQuery(q.id);
+        if(await tratarCallbackEsimAposVenda(from,cliente,data))return;
         if(await premium.clientCallback(from,cliente,data))return;
 
         if (data === 'menu_voltar') {
@@ -9542,6 +9648,7 @@ async function contarEsimPorDdd(plano,ddd) {
 }
 async function mostrarModalidadesEsimTelegram(chatId,msg,from,plano){
  const opcoes=await opcoesDddEsim(plano);
+ if(opcoes.length===1){const rev=await getRevendaByJidOrNumber(from);if(rev){const ddd=opcoes[0].ddd;await salvarSessaoPedido(from,{etapa:'esim_quantidade',plano,ddd,quantidade:1,esimCheckoutToken:crypto.randomUUID()});return atualizarCardTelegram(chatId,msg,textoConfirmacaoEsimWhatsApp(plano,ddd,rev.saldo,opcoes[0].qtd,await modalidadeEsimRevenda(rev)),tecladoQuantidadeEsim(plano.id,1,await modalidadeEsimRevenda(rev)==='POS_PAGO'||Number(rev.saldo)>=Number(plano.preco_revenda),await modalidadeEsimRevenda(rev)==='POS_PAGO'));}}
  if(!opcoes.length)return atualizarCardTelegram(chatId,msg,`🔴 *ESGOTADO*\n\n📱 ${plano.nome_plano}`,[[tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]]);
  await salvarSessaoPedido(from,{etapa:'esim_ddd',plano});
  const botoes=opcoes.map(r=>[tgBtn(r.aleatorio?`🎲 DDD ALEATÓRIO — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`:`📍 DDD ${r.ddd} — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`,r.aleatorio?`esim_aleatorio_${plano.id}`:`esim_ddd_${plano.id}_${r.ddd}`,'primary','TG_ICON_ESIM')]);
@@ -9558,6 +9665,7 @@ async function dddsEsimDisponiveis(plano) {
 
 async function enviarEscolhaDddEsim(from, plano, saldo) {
   const opcoes=await opcoesDddEsim(plano);
+  if(opcoes.length===1){const rev=await getRevendaByJidOrNumber(from);if(rev){await salvarSessaoPedido(from,{etapa:'esim_confirmar',plano,ddd:opcoes[0].ddd,quantidade:1,esimCheckoutToken:crypto.randomUUID()});await confirmarEsimTexto(from,plano,opcoes[0].ddd,rev);return true;}}
   if(!opcoes.length){await enviarTexto(from,`📱 ${plano.nome_plano}\n\n🔴 ESGOTADO\n\n0️⃣ Voltar`);return false;}
   let txt=`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}\n\n📍 *ESCOLHA O DDD*\n\n`;
   opcoes.forEach((r,i)=>{txt+=`${i+1}️⃣ ${r.aleatorio?'🎲 DDD ALEATÓRIO':`📍 DDD ${r.ddd}`} — ${r.manual?'Entrega em até '+r.minutes+' minutos':r.qtd+' unidade(s)'}\n`;});
@@ -9669,65 +9777,9 @@ Seu pedido ficou pendente para o admin enviar o QR.
 🆔 Pedido #${pedido.id}`);
 }
 
-async function entregarEsimRevenda(from, revenda, plano, dispositivo, ddd='') {
-  const dddNorm = normalizarDddEsim(ddd);
-  const item = dddNorm
-    ? await get(`SELECT * FROM esim_estoque WHERE status='DISPONIVEL' AND nome_plano=? AND ddd=? ORDER BY id ASC LIMIT 1`, [plano.nome_plano, dddNorm])
-    : await get(`SELECT * FROM esim_estoque WHERE status='DISPONIVEL' AND nome_plano=? AND (ddd IS NULL OR TRIM(ddd)='') ORDER BY id ASC LIMIT 1`, [plano.nome_plano]);
-
-  // Sem QR no estoque: cria pedido manual em vez de bloquear a venda.
-  if (!item) {
-    if(!await esimPodeManual(plano,dddNorm)){await enviarTexto(from,'❌ Este DDD está sem estoque. Nenhuma cobrança foi realizada.');return false;}
-    await esimPedidoManual(revenda,from,plano,dddNorm);return true;
-  }
-
-  const planoId = Number(plano.id || 0) || Number((await get('SELECT id FROM esim_planos WHERE TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) ORDER BY ativo DESC,id ASC LIMIT 1', [item.nome_plano]))?.id || 0);
-  const valor = planoId ? await precoEsimDaRevenda(revenda.id, planoId) : Number(item.preco_revenda || 0);
-  const prePago = await modalidadeEsimRevenda(revenda) === 'PRE_PAGO';
-  if (prePago && Number(revenda.saldo || 0) < valor) {
-    await salvarSessaoPedido(from, {
-      etapa: 'saldo_insuficiente_servico',
-      tipo_compra: 'ESIM',
-      plano: {
-        id: planoId,
-        nome_plano: item.nome_plano,
-        preco_revenda: valor
-      },
-      dispositivo: dispositivo || null,
-      totalPedido: valor,
-      entradas: []
-    });
-    await enviarTexto(from, textoSaldoInsuficiente(revenda, valor, `eSIM ${item.nome_plano}`));
-    return;
-  }
-
-  const itemPreparado = await garantirDadosAtivacaoEsim(item);
-  if (!itemPreparado?.lpa_completo || !itemPreparado?.smdp || !itemPreparado?.codigo_ativacao) {
-    await enviarTexto(from, '❌ Este QR Code do estoque não pôde ser lido corretamente. Nenhum eSIM foi consumido. O administrador foi avisado.');
-    await avisarAdminTelegram(`⚠️ Falha ao ler QR eSIM do estoque #${item.id}\nPlano: ${item.nome_plano}\nO item não foi vendido.`);
-    return;
-  }
-
-  if (String(from).startsWith('wa:') && !fs.existsSync(caminhoArquivoEsim(itemPreparado.arquivo_qr))) {
-    await enviarTexto(from, '❌ QR Code indisponível para entrega. Nenhuma cobrança foi realizada. O administrador foi avisado.');
-    await avisarAdminTelegram(`⚠️ Arquivo QR eSIM não encontrado no estoque #${item.id}`);
-    return;
-  }
-
-  const ins = await run(`INSERT INTO pedidos (tipo, revenda_id, revenda_nome, revenda_jid, revenda_numero, servico_nome, entrada_valor, tipo_entrada, entrada_label, valor, status, cobrado, finalizado_em)
-    VALUES ('REVENDA', ?, ?, ?, ?, ?, ?, 'OUTRO', 'eSIM', ?, 'FINALIZADO', ?, CURRENT_TIMESTAMP)`,
-    [revenda.id, revenda.nome, from, revenda.whatsapp || jidToNumber(from), `eSIM ${item.nome_plano}`, item.nome_plano, valor, 1]);
-  await run('UPDATE revendas SET saldo=saldo-?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [valor, revenda.id]);
-  const tipo = String(from).startsWith('wa:') ? 'UNIVERSAL' : String(dispositivo || 'ANDROID').toUpperCase();
-  await run(`UPDATE esim_estoque SET status='VENDIDO', revenda_id=?, revenda_nome=?, pedido_id=?, dispositivo_entrega=?, vendido_em=CURRENT_TIMESTAMP WHERE id=?`,
-    [revenda.id, revenda.nome, ins.lastID, tipo, item.id]);
-  const revAtual = await get('SELECT * FROM revendas WHERE id=?', [revenda.id]);
-  notificarPainel('esim', '📱 eSIM vendido', `${revenda.nome} - ${item.nome_plano}`);
-  const pedidoAuto = await get('SELECT * FROM pedidos WHERE id=?', [ins.lastID]);
-  await avisarEsimAutomaticoAdminTelegram(pedidoAuto, itemPreparado);
-  if (!String(from).startsWith('wa:')) await enviarTexto(from, `✅ Compra aprovada\n\n📱 ${item.nome_plano}\n📍 DDD: ${item.ddd || 'Não informado'}\n💰 Valor: ${brl(valor)}\n\n💳 Situação da conta:\n${textoSituacaoSaldo(revAtual?.saldo || 0)}`);
-  itemPreparado.pedido_id = ins.lastID;
-  await entregarEsimPorDispositivo(from, itemPreparado, tipo, item.nome_plano);
+async function entregarEsimRevenda(from,revenda,plano,dispositivo,ddd=''){
+ const price=await precoEsimDaRevenda(revenda.id,plano.id);
+ return entregarEsimsQuantidade(revenda.id,from,{plano:{...plano,preco_revenda:price},ddd,quantidade:1,totalPedido:price});
 }
 
 async function iniciarEntregaEsimManualTelegram(chatId, pedidoId) {
@@ -9767,10 +9819,8 @@ async function concluirEntregaEsimManualTelegram(chatId, msg) {
 ⚠️ QR Code de uso único.`;
   const arq = await salvarArquivoTelegramEmEsim(msg);
 
-  if (arq?.filePath) await enviarImagem(destino, arq.filePath, textoEntrega);
-  else await enviarTexto(destino, textoEntrega);
-  await enviarTexto(destino, mensagemInstrucaoEsim());
-
+  if(!arq?.filePath)return tgBot.sendMessage(chatId,'Envie a imagem original do QR Code, preferencialmente como documento.');
+  if(!await enviarQrManualUnificado(destino,arq.filePath,'Pedido #'+p.id))return tgBot.sendMessage(chatId,'Envio não confirmado. Pedido preservado para nova tentativa.');
   await finalizarPedido(p);
   adminSessao.delete(from);
   notificarPainel('esim', '✅ eSIM manual entregue', `Pedido #${p.id} - ${p.revenda_nome || '-'}`);
@@ -9874,7 +9924,7 @@ Nenhum pedido encontrado.
 `;
   }
   txt += `0️⃣ ⬅️ Voltar`;
-  await enviarTexto(from, txt.trim());
+  if(String(from).startsWith('tg:'))await tgBot.sendMessage(String(from).slice(3),txt.trim(),{reply_markup:{inline_keyboard:[[{text:'📱 Meus eSIMs / Ver QR',callback_data:'esim_after_list_0'}]]}});else await enviarTexto(from,txt.trim()+'\nDigite meus esims para consultar seus QR Codes.');
 }
 async function enviarContaRevenda(from, revenda) {
   const atual = await get('SELECT * FROM revendas WHERE id=?', [revenda.id]) || revenda;
@@ -10671,6 +10721,7 @@ async function consultarStatus(paymentId, gateway='pixgo') {
       headers: { 'X-API-Key': process.env.PIXGO_API_KEY }, timeout: 15000
     })).data;
   } catch (e) {
+    if(gateway==='mercadopago')console.error('PIX_MP_STATUS_FAILED',JSON.stringify({paymentId:String(paymentId),httpStatus:e.response?.status||null,code:e.code||'QUERY_FAILED'}));
     if(gateway==='depixpay') console.error('⚠️ DEPIX STATUS CONSULTA:',String(paymentId).slice(0,24),e.response?.status||'',e.response?.data?.error||e.message);
     return null;
   }
@@ -10711,109 +10762,49 @@ function textoInstalacaoManualEsim(item){
 function textoInstrucaoCompactaEsim(){
   return `📲 *COMO INSTALAR*\n1️⃣ Conecte o aparelho ao Wi-Fi.\n2️⃣ Abra Ajustes/Configurações → eSIM.\n3️⃣ Toque em Adicionar eSIM.\n4️⃣ Escaneie o QR Code acima.\n5️⃣ Confirme e aguarde a ativação.\n\n⚠️ Não exclua o eSIM depois de instalado.`;
 }
-async function entregarQrComInstrucoesEBotao(destino,item,nomePlano,indice,total){
-  const qrPath=caminhoArquivoEsim(item.arquivo_qr);
-  const titulo=total>1?`📱 eSIM ${indice}/${total} — ${nomePlano}`:`📱 eSIM ${nomePlano}`;
-  if(String(destino).startsWith('tg:') && tgBot){
-    const chatId=String(destino).slice(3);
-    if(fs.existsSync(qrPath)) await tgBot.sendPhoto(chatId,qrPath,{caption:`${titulo}\n📍 DDD: ${item.ddd||'-'}\n⚠️ QR Code de uso único.`});
-    await tgBot.sendMessage(chatId,textoInstrucaoCompactaEsim(),{parse_mode:'Markdown',reply_markup:{inline_keyboard:[
-      [tgBtn('INSTALAÇÃO MANUAL',`esim_manual_${item.id}`,'primary','TG_ICON_ESIM','⌨️')],
-      [tgBtn('SUPORTE','menu_suporte','primary','TG_ICON_SUPORTE','👨‍💻'),tgBtn('MENU','menu_voltar','primary','TG_ICON_MENU','🏠')]
-    ]}});
-    return true;
-  }
-  return enviarEntregaCompactaEsimWhatsApp(destino, item, nomePlano, item.pedido_id);
+async function entregarQrComInstrucoesEBotao(destino,item,nomePlano,indice=1,total=1){
+ const order=await get('SELECT * FROM pedidos WHERE id=?',[item.pedido_id]);
+ if(!order)throw Error('Pedido eSIM não encontrado para entrega.');
+ const titulo=total>1?`✅ SEU eSIM ${indice} DE ${total} ESTÁ PRONTO!`:'✅ SEU eSIM ESTÁ PRONTO!';
+ return enviarQrPedidoEsim(destino,{...item,nome_plano:nomePlano},order,titulo);
 }
-async function entregarEsimsQuantidade(revendaId,jid,ctx){
-  const cliente=await get('SELECT * FROM revendas WHERE id=?',[revendaId]);
-  const plano=ctx?.plano||{};
-  const nomePlano=String(plano.nome_plano||'').trim();
-  const ddd=normalizarDddEsim(ctx?.ddd||'');
-  const quantidade=Math.max(1,Number(ctx?.quantidade||1));
-  const unitario=Number(plano.preco_revenda||0) || (Number(ctx?.totalPedido||0)/quantidade);
-  const total=Number(ctx?.totalPedido||unitario*quantidade);
-  if(!cliente||!nomePlano||total<=0)return false;
-  const itens=await all(`SELECT * FROM esim_estoque WHERE status='DISPONIVEL' AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) AND ${filtroDddEsim(ddd)} ORDER BY id ASC LIMIT ?`,ddd?[nomePlano,ddd,quantidade]:[nomePlano,quantidade]);
-  if(itens.length<quantidade&&quantidade===1&&await esimPodeManual(plano,ddd)){await esimPedidoManual(cliente,jid,plano,ddd,{key:ctx.key,total,quantity:1});return true;}
-  if(itens.length<quantidade){
-    await enviarTexto(jid,`❌ Estoque alterado antes da conclusão. Restam ${itens.length} eSIM(s) do DDD ${ddd}. Nenhum eSIM foi consumido.`);
-    return false;
+const esimAllocation=require('./esim-checkout-allocation').createEsimAllocation({run,get,filename:DB_PATH});
+const esimCheckoutLocks=new Set();
+async function entregarCompraEsimAtual(revendaId,jid,ctx,pix=null){
+ const lock=String(jid);if(esimCheckoutLocks.has(lock)){await enviarTexto(jid,'⏳ Sua compra já está sendo processada. Aguarde a entrega.');return false;}esimCheckoutLocks.add(lock);
+ try{
+  const rev=await get('SELECT * FROM revendas WHERE id=?',[revendaId]),plano=ctx?.plano||{},quantidade=Number(ctx.quantidade||1),ddd=normalizarDddEsim(ctx.ddd||'');
+  const total=Number(ctx.totalPedido||Number(plano.preco_revenda)*quantidade);if(!rev||!plano.nome_plano||!Number.isSafeInteger(quantidade)||quantidade<1||quantidade>100||!Number.isFinite(total)||total<=0)throw Error('Compra inválida.');
+  const session=await carregarSessaoPedido(jid);
+  const key=pix?'pix:'+pix.gateway+':'+pix.paymentId:(ctx.key||session?.esimCheckoutToken||crypto.randomUUID());
+  if(!pix)await salvarSessaoPedido(jid,{...session,esimCheckoutToken:key});
+  await esimAllocation.init();
+  const previous=await get('SELECT * FROM esim_purchase_batches WHERE checkout_key=?',[key]);
+  let items;
+  if(previous){if(previous.customer_id!==Number(revendaId)||previous.jid!==jid||Math.abs(previous.total-total)>.001)throw Error('Contexto de compra divergente.');items=[];for(const row of JSON.parse(previous.orders_json)){const item=await get('SELECT * FROM esim_estoque WHERE id=? AND pedido_id=?',[row.stockId,row.orderId]);if(!item)throw Error('Unidade já vinculada indisponível. Confira com o administrador.');items.push(item);}}
+  else items=await all(`SELECT * FROM esim_estoque WHERE status='DISPONIVEL' AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) AND ${filtroDddEsim(ddd)} ORDER BY id LIMIT ?`,ddd?[plano.nome_plano,ddd,quantidade]:[plano.nome_plano,quantidade]);
+  if(items.length<quantidade){
+   if(quantidade===1&&await esimPodeManual(plano,ddd)){await esimPedidoManual(rev,jid,plano,ddd,{key,total,quantity:1,paymentId:pix?.paymentId,gateway:pix?.gateway});return pix?'manual_pending':true;}
+   throw Error(pix?'Pagamento confirmado, mas o estoque mudou. Entrega pendente, não pague novamente.':'Estoque insuficiente. Nenhuma cobrança foi realizada.');
   }
-  const preparados=[];
-  for(const item of itens){
-    const pronto=await garantirDadosAtivacaoEsim(item);
-    if(!pronto?.lpa_completo||!pronto?.smdp||!pronto?.codigo_ativacao){
-      await enviarTexto(jid,'❌ Um QR Code do lote não pôde ser lido. Nenhum eSIM foi consumido. O administrador foi avisado.');
-      await avisarAdminTelegram(`⚠️ Falha ao ler QR eSIM do estoque #${item.id}\nPlano: ${nomePlano}\nDDD: ${ddd}`);
-      return false;
-    }
-    if (String(jid).startsWith('wa:') && !fs.existsSync(caminhoArquivoEsim(pronto.arquivo_qr))) {
-      await enviarTexto(jid, '❌ Um arquivo QR Code não está disponível. Nenhum eSIM foi consumido. O administrador foi avisado.');
-      await avisarAdminTelegram(`⚠️ QR do estoque eSIM #${item.id} não encontrado antes da compra em lote.`);
-      return false;
-    }
-    preparados.push(pronto);
+  const prepared=[];
+  for(const item of items){const ready=await garantirDadosAtivacaoEsim(item);if(!ready?.lpa_completo||!ready?.smdp||!ready?.codigo_ativacao||!fs.existsSync(caminhoArquivoEsim(ready.arquivo_qr)))throw Error('QR do estoque indisponível. Administrador avisado.');prepared.push(ready);}
+  const orders=await esimAllocation.allocate({key,customerId:revendaId,jid,total,quantity:quantidade,plan:plano.nome_plano,ddd,items:prepared,paymentId:pix?.paymentId,gateway:pix?.gateway,postpaid:await modalidadeEsimRevenda(rev)==='POS_PAGO'});
+  let allSent=true;
+  for(let i=0;i<orders.length;i++){
+   const row=orders[i],order=await get('SELECT * FROM pedidos WHERE id=?',[row.orderId]);if(!order||order.status==='CANCELADO'){allSent=false;continue;}
+   await esimAfterSales.init();const receipt=await get("SELECT state FROM esim_delivery_receipts WHERE order_id=?",[order.id]);if(receipt?.state==='sent')continue;const review=await get("SELECT id FROM esim_qr_reviews WHERE order_id=? AND state IN ('approved','sending','failed')",[order.id]);if(review){allSent=false;continue;}
+   const item=prepared.find(x=>Number(x.id)===Number(row.stockId));item.pedido_id=order.id;
+   const ok=await enviarQrPedidoEsim(jid,item,order,quantidade>1?`✅ SEU eSIM ${i+1} DE ${quantidade} ESTÁ PRONTO!`:'✅ SEU eSIM ESTÁ PRONTO!');
+   if(ok){await run("UPDATE pedidos SET status='FINALIZADO',finalizado_em=CURRENT_TIMESTAMP,atualizado_em=CURRENT_TIMESTAMP WHERE id=? AND status='PENDENTE'",[order.id]);console.log('ESIM_PIX_DELIVERED',JSON.stringify({orderId:order.id,stockId:item.id,gateway:pix?.gateway||'wallet'}));await avisarEsimAutomaticoAdminTelegram({...order,status:'FINALIZADO'},item);}
+   else {allSent=false;await avisarAdminTelegram(`⚠️ Pedido eSIM #${order.id} pago, envio pendente. Reenvie a mesma unidade #${item.id} no painel /admin/esim/atendimento. Não cobre novamente.`);}
   }
-  const saldoAtual=Number(cliente.saldo||0);
-  if(await modalidadeEsimRevenda(cliente)==='PRE_PAGO'&&saldoAtual<total){
-    await enviarTexto(jid,`❌ Saldo insuficiente para concluir.\n\n💰 Total: ${brl(total)}\n💳 Saldo: ${brl(saldoAtual)}`);
-    return false;
-  }
-  if (String(jid).startsWith('wa:')) await apagarSessaoPedido(jid);
-  await run('UPDATE revendas SET saldo=saldo-?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?',[total,cliente.id]);
-  for(let i=0;i<preparados.length;i++){
-    const item=preparados[i];
-    const ins=await run(`INSERT INTO pedidos (tipo, revenda_id, revenda_nome, revenda_jid, revenda_numero, servico_nome, entrada_valor, tipo_entrada, entrada_label, valor, status, cobrado, finalizado_em)
-      VALUES ('REVENDA', ?, ?, ?, ?, ?, ?, 'OUTRO', 'eSIM', ?, 'FINALIZADO', 1, CURRENT_TIMESTAMP)`,
-      [cliente.id,cliente.nome,jid,cliente.whatsapp||jidToNumber(jid),`eSIM ${nomePlano}`,nomePlano,unitario]);
-    await run(`UPDATE esim_estoque SET status='VENDIDO', revenda_id=?, revenda_nome=?, pedido_id=?, dispositivo_entrega='QR_MANUAL', vendido_em=CURRENT_TIMESTAMP WHERE id=? AND status='DISPONIVEL'`,[cliente.id,cliente.nome,ins.lastID,item.id]);
-    const pedido=await get('SELECT * FROM pedidos WHERE id=?',[ins.lastID]);
-    await avisarEsimAutomaticoAdminTelegram(pedido,item);
-    item.pedido_id = ins.lastID;
-    await entregarQrComInstrucoesEBotao(jid,item,nomePlano,i+1,preparados.length);
-  }
-  const revAtual=await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]);
-  notificarPainel('esim',`📱 ${quantidade} eSIM vendido${quantidade>1?'s':''}`,`${cliente.nome} - ${nomePlano} - DDD ${ddd}`);
-  await enviarTexto(jid,`✅ *COMPRA CONCLUÍDA*\n\n📱 ${nomePlano}\n📍 DDD: ${ddd}\n📦 Quantidade: ${quantidade}\n💰 Total: ${brl(total)}\n💳 Saldo atual: ${brl(revAtual?.saldo||0)}`);
-  return true;
+  if(!allSent)await enviarTexto(jid,'🟠 Pagamento confirmado. Uma ou mais entregas estão pendentes. Suporte avisado. Não pague novamente.');
+  notificarPainel('esim',allSent?'📱 QR eSIM enviado':'⚠️ eSIM com entrega pendente',`${rev.nome} • ${plano.nome_plano}`);return allSent;
+ }catch(e){console.error('ESIM_CHECKOUT_PENDING',JSON.stringify({gateway:pix?.gateway||'wallet',code:e.code||'CHECKOUT_ERROR'}));await avisarAdminTelegram('⚠️ Compra eSIM para cliente #'+revendaId+': '+e.message);await enviarTexto(jid,'⚠️ '+e.message+(pix?' Não pague novamente.':''));return false;}finally{esimCheckoutLocks.delete(lock);}
 }
-
-async function entregarEsimPagoDireto(revendaId,jid,contexto,pixPresentation=null) {
-  const plano=contexto?.plano||{};
-  const ddd=normalizarDddEsim(contexto?.ddd||'');
-  const total=Number(contexto?.totalPedido||0);
-  if(!revendaId||!plano.nome_plano||total<=0) return false;
-  const rev=await get('SELECT * FROM revendas WHERE id=?',[revendaId]);
-  if(!rev) return false;
-  const item=await get(`SELECT * FROM esim_estoque WHERE status='DISPONIVEL' AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) AND ${filtroDddEsim(ddd)} ORDER BY id LIMIT 1`,ddd?[plano.nome_plano,ddd]:[plano.nome_plano]);
-  if(!item&&esimDeliveryConfig(plano).mode==='HYBRID'&&await esimPodeManual(plano,ddd)){await esimPedidoManual(rev,jid,plano,ddd,{paymentId:pixPresentation?.paymentId,gateway:pixPresentation?.gateway,total,quantity:contexto.quantidade||1});return 'manual_pending';}
-  if(!item) {await avisarAdminTelegram(`⚠️ PIX eSIM pago, sem estoque: ${plano.nome_plano} DDD ${ddd}, cliente ${revendaId}`);await enviarTexto(jid,'🟠 Pagamento confirmado. Entrega pendente por indisponibilidade de estoque. Não pague novamente.');return false;}
-  const pronto=await garantirDadosAtivacaoEsim(item);
-  if(!pronto?.lpa_completo||!pronto?.smdp||!pronto?.codigo_ativacao||!fs.existsSync(caminhoArquivoEsim(pronto.arquivo_qr))){
-    await avisarAdminTelegram(`⚠️ PIX eSIM pago, QR inválido: #${item.id}`);
-    await enviarTexto(jid,'🟠 Pagamento confirmado. Entrega pendente por problema no QR. Não pague novamente.');return false;
-  }
-  // Reserva atômica impede duas compras de consumirem a mesma unidade.
-  const reservado=await run(`UPDATE esim_estoque SET status='RESERVADO' WHERE id=? AND status='DISPONIVEL'`,[item.id]);
-  if(!reservado?.changes)return false;
-  try {
-    const ins=await run(`INSERT INTO pedidos (tipo,revenda_id,revenda_nome,revenda_jid,revenda_numero,servico_nome,entrada_valor,tipo_entrada,entrada_label,valor,status,cobrado,finalizado_em)
-      VALUES ('REVENDA',?,?,?,?,?,?,'OUTRO','eSIM PIX',?,'FINALIZADO',1,CURRENT_TIMESTAMP)`,[rev.id,rev.nome,jid,rev.whatsapp||jidToNumber(jid),`eSIM ${plano.nome_plano}`,plano.nome_plano,total]);
-    await run(`UPDATE esim_estoque SET status='VENDIDO',revenda_id=?,revenda_nome=?,pedido_id=?,dispositivo_entrega='QR_MANUAL',vendido_em=CURRENT_TIMESTAMP WHERE id=? AND status='RESERVADO'`,[rev.id,rev.nome,ins.lastID,item.id]);
-    pronto.pedido_id=ins.lastID;
-    if(pixPresentation&&String(jid).startsWith('wa:'))await whatsappMenu.pixLinkOrder?.(String(jid).slice(3),ins.lastID,pixPresentation.gateway,pixPresentation.paymentId);
-    const entregue=await entregarQrComInstrucoesEBotao(jid,pronto,plano.nome_plano,1,1);
-    if(entregue!==true)throw new Error('Envio do QR não confirmado; preservar a unidade já vinculada ao pedido.');
-    notificarPainel('esim','📱 eSIM vendido por PIX',`${rev.nome} - ${plano.nome_plano} - DDD ${ddd}`);
-    return true;
-  }catch(e){
-    console.log('❌ Entrega eSIM PIX pendente:',e.message);
-    await avisarAdminTelegram(`⚠️ PIX eSIM pago, entrega pendente para ${jid}. eSIM #${item.id}: ${e.message}`);
-    await enviarTexto(jid,'🟠 Pagamento confirmado, mas a entrega está pendente. Suporte avisado. Não pague novamente.');
-    return false;
-  }
-}
+async function entregarEsimsQuantidade(revendaId,jid,ctx){return entregarCompraEsimAtual(revendaId,jid,ctx);}
+async function entregarEsimPagoDireto(revendaId,jid,contexto,pixPresentation=null){return entregarCompraEsimAtual(revendaId,jid,contexto,pixPresentation);}
 
 async function criarPedidoPagoDireto(revendaId, jid, contextoJson, pixPresentation=null) {
   let contexto;
@@ -10920,6 +10911,8 @@ async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagam
     if (status?.success && (status.data?.status === 'completed' ||
        (gateway==='depixpay' && status.data?.status === 'delayed' && await depixDelayedElegivel(paymentId)))) {
        if(gateway==='depixpay')console.log('✅ V250 DEPIX: pagamento confirmado para entrega:',String(paymentId).slice(0,24),status.data.status);
+      if(gateway==='mercadopago'&&(String(status.data.payment_id)!==String(paymentId)||!Number.isFinite(Number(status.data.amount))||Math.abs(Number(status.data.amount)-Number(valorPix))>0.001)){console.error('PIX_MP_PROOF_MISMATCH',JSON.stringify({paymentId:String(paymentId)}));return;}
+      console.log('PIX_APPROVED',JSON.stringify({gateway,paymentId:String(paymentId),type:tipoPagamento}));
       clearInterval(interval);
       finalizarVerificacao();
       // Processa cada PIX apenas uma vez, mesmo que a consulta de status se repita.
@@ -14669,7 +14662,7 @@ function pedidoActions(o, back = '/admin/pedidos') {
     : '';
   const hist = Number(o._internosLocalizados || 0);
   const historico = hist ? `<a class="btn orange" href="/admin/pedido/${o.id}/dados-internos-historico">📋 DADOS LOCALIZADOS (${hist})</a>` : '';
-  return `${pedidoTemEntradaImei(o) ? `<a class="btn" href="/admin/pedido/${o.id}/dados-internos">🔒 Dados internos</a>` : ''}${historico}${botaoQr}
+  return `${String(o.entrada_label||'').startsWith('eSIM')?'<a class="btn" href="/admin/esim/atendimento">📱 Entrega / análise QR</a>':''}${pedidoTemEntradaImei(o) ? `<a class="btn" href="/admin/pedido/${o.id}/dados-internos">🔒 Dados internos</a>` : ''}${historico}${botaoQr}
   <form class="status-action-form" method="post" action="/admin/pedido/${o.id}/acao">
     <select name="acao" required>
       <option value="">Escolher ação</option>
@@ -14808,18 +14801,10 @@ app.post('/admin/pedido/:id/entregar-esim', uploadEsim.single('qr'), async (req,
     try{await esimFulfillment.deliver(p.id,req.file?.path);return res.redirect('/admin/pedidos');}
     catch(e){return res.status(400).send(safeHtml(e.message));}
   }
-  const destino = p.revenda_jid || p.cliente_jid || '';
-  const textoExtra = String(req.body.texto || '').trim();
-  const plano = p.entrada_valor || p.servico_nome || 'eSIM';
-  const caption = `✅ eSIM entregue com sucesso!\n\n📦 Pedido #${p.id}\n📱 Plano: ${plano}\n\n${textoExtra ? textoExtra + '\n\n' : ''}⚠️ QR Code de uso único.\n🏢 CentralUnlocker`;
-
-  if (destino) {
-    if (req.file?.path) await enviarImagem(destino, req.file.path, caption);
-    else await enviarTexto(destino, caption);
-    await enviarTexto(destino, mensagemInstrucaoEsim());
-  }
-
-  await run('UPDATE pedidos SET status="FINALIZADO", finalizado_em=CURRENT_TIMESTAMP, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [p.id]);
+  const destino=p.revenda_jid||p.cliente_jid||'';
+  if(!req.file?.path)return res.status(400).send('Envie a imagem original do QR Code.');
+  try{if(!await enviarQrManualUnificado(destino,req.file.path,'Pedido #'+p.id))throw Error('Envio não confirmado. O pedido continua pendente.');await finalizarPedido(p);}
+  catch(e){return res.status(400).send(safeHtml(e.message));}
   notificarPainel('esim', '✅ eSIM manual entregue', `Pedido #${p.id} - ${p.revenda_nome || p.cliente_nome || '-'}`);
   await avisarAdminTelegram(`✅ eSIM manual entregue
 
@@ -15048,6 +15033,44 @@ app.post('/admin/esim-compartilhado/salvar', async(req,res)=>{
 });
 app.post('/admin/esim-compartilhado/nova-chave', async(req,res)=>{await setConfig('shared_esim_api_key',crypto.randomBytes(32).toString('hex'));res.redirect('/admin/esim-compartilhado?ok='+encodeURIComponent('Nova chave gerada. Atualize o Telegram eSIM.'));});
 
+// V30: painel autenticado de entrega e análises; nenhum GET envia QR ou consome estoque.
+app.get('/admin/esim/atendimento',async(req,res)=>{
+ try{
+  await esimAfterSales.init();
+  const offset=Math.max(0,Math.trunc(Number(req.query.offset)||0));
+  const orders=await all("SELECT p.*,r.state delivery_state,r.channel,r.error FROM pedidos p LEFT JOIN esim_delivery_receipts r ON r.order_id=p.id WHERE p.entrada_label LIKE 'eSIM%' ORDER BY p.id DESC LIMIT 30 OFFSET ?",[offset]);
+  const reviews=await all('SELECT * FROM esim_qr_reviews ORDER BY id DESC LIMIT 30');
+  let html='<h1>📱 Entregas e análises de eSIM</h1><a class="btn" href="/admin/esim">Estoque</a><p>Pagamento, envio e troca são acompanhados separadamente. QR enviado não confirma instalação. Ao substituir, confira plano e DDD. O QR antigo fica em análise e não retorna ao estoque.</p>';
+  if(req.query.msg)html+='<div class="card">'+safeHtml(String(req.query.msg))+'</div>';
+  html+='<h2>Solicitações de análise</h2>';
+  for(const r of reviews){
+   const old=JSON.parse(r.original_json);
+   const choices=await all("SELECT id FROM esim_estoque WHERE status='DISPONIVEL' AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) AND COALESCE(ddd,'')=? ORDER BY id LIMIT 100",[old.nome_plano,String(old.ddd||'')]);
+   html+=`<div class="card"><h3>Análise #${r.id} • Pedido #${r.order_id}</h3><p>${safeHtml(old.nome_plano)} • DDD ${safeHtml(old.ddd||'aleatório')}<br>Cliente #${r.customer_id}<br>Motivo: ${safeHtml(r.reason)}<br>Estado: ${safeHtml(r.state)}${r.note?'<br>'+safeHtml(r.note):''}</p>`;
+   if(r.state==='requested')html+=`<form method="post" action="/admin/esim/analise/${r.id}/aprovar" enctype="multipart/form-data"><label>Unidade do MESMO plano e DDD</label><select name="stock_id"><option value="">Enviar arquivo em vez de estoque</option>${choices.map(x=>`<option value="${x.id}">Estoque #${x.id}</option>`).join('')}</select><label>Ou imagem original de um novo QR</label><input type="file" name="qr" accept="image/*"><button class="btn green">Aprovar troca e enviar</button></form><form method="post" action="/admin/esim/analise/${r.id}/recusar"><input name="note" required maxlength="500" placeholder="Motivo da recusa"><button class="btn">Recusar com motivo</button></form>`;
+   if(['approved','failed'].includes(r.state))html+=`<form method="post" action="/admin/esim/analise/${r.id}/reenviar"><button class="btn">Conferi o cliente: reenviar a MESMA substituição</button></form>`;
+   html+='</div>';
+  }
+  if(!reviews.length)html+='<p>Nenhuma análise solicitada.</p>';
+  html+='<h2>Pedidos eSIM</h2>';
+  for(const o of orders){html+=`<div class="card"><b>Pedido #${o.id} • ${safeHtml(o.servico_nome)}</b><p>Cliente: ${safeHtml(o.revenda_nome)}<br>Pagamento: ${o.cobrado?'registrado como cobrado':'a conferir / pós-pago'}<br>Pedido: ${safeHtml(o.status)}<br>Envio: ${safeHtml(o.delivery_state==='sent'?'QR enviado':o.delivery_state==='failed'?'Falha no envio':'Sem comprovante de envio nesta versão')}${o.channel?' • '+safeHtml(o.channel):''}${o.error?'<br>'+safeHtml(o.error):''}</p><form method="post" action="/admin/esim/pedido/${o.id}/reenviar"><button class="btn">Reenviar QR atual, sem nova cobrança</button></form><form method="post" action="/admin/esim/pedido/${o.id}/manual"><label><input type="checkbox" name="confirm" value="yes" required> Confirmei a entrega manual ao cliente</label><button class="btn">Registrar entrega manual</button></form></div>`;}
+  html+=`<a class="btn" href="?offset=${offset+30}">Próximos pedidos</a>`+(offset?`<a class="btn" href="?offset=${Math.max(0,offset-30)}">Anteriores</a>`:'');
+  res.send(page('Atendimento eSIM',html));
+ }catch(e){res.status(400).send(safeHtml(e.message));}
+});
+function voltarAtendimentoEsim(res,msg){return res.redirect('/admin/esim/atendimento?msg='+encodeURIComponent(msg));}
+app.post('/admin/esim/analise/:id/aprovar',uploadEsim.single('qr'),async(req,res)=>{
+ try{if(req.file?.path&&req.body.stock_id)throw Error('Escolha estoque OU arquivo, não os dois.');await esimAfterSales.approve(Number(req.params.id),{stockId:Number(req.body.stock_id),filePath:req.file?.path});await esimAfterSales.deliver(Number(req.params.id));voltarAtendimentoEsim(res,'Substituição enviada, sem nova cobrança.');}catch(e){voltarAtendimentoEsim(res,e.message);}
+});
+app.post('/admin/esim/analise/:id/recusar',async(req,res)=>{try{await esimAfterSales.reject(Number(req.params.id),req.body.note);voltarAtendimentoEsim(res,'Recusa registrada e cliente avisado.');}catch(e){voltarAtendimentoEsim(res,e.message);}});
+app.post('/admin/esim/analise/:id/reenviar',async(req,res)=>{try{await esimAfterSales.deliver(Number(req.params.id));voltarAtendimentoEsim(res,'Mesma substituição enviada.');}catch(e){voltarAtendimentoEsim(res,e.message);}});
+app.post('/admin/esim/pedido/:id/reenviar',async(req,res)=>{
+ try{const o=await get('SELECT * FROM pedidos WHERE id=?',[Number(req.params.id)]);if(!o||!o.cobrado)throw Error('Confira o pagamento antes de reenviar.');if(!await esimAfterSales.resend(o.id,o.revenda_jid,o.revenda_id))throw Error('Envio falhou. A unidade foi preservada.');await run("UPDATE pedidos SET status='FINALIZADO',finalizado_em=CURRENT_TIMESTAMP WHERE id=? AND status='PENDENTE' AND cobrado=1",[o.id]);voltarAtendimentoEsim(res,'QR atual reenviado sem nova cobrança.');}catch(e){voltarAtendimentoEsim(res,e.message);}
+});
+app.post('/admin/esim/pedido/:id/manual',async(req,res)=>{
+ try{await esimAfterSales.init();if(req.body.confirm!=='yes')throw Error('Confirme a entrega manual.');const o=await get('SELECT * FROM pedidos WHERE id=?',[Number(req.params.id)]);if(!o||!o.cobrado)throw Error('Pedido sem cobrança confirmada.');await esimAfterSales.owned(o.id,o.revenda_id);const active=await get("SELECT id FROM esim_qr_reviews WHERE order_id=? AND state IN ('approved','sending','failed')",[o.id]);if(active)throw Error('Resolva a substituição em andamento antes de marcar entrega manual.');if(!await esimAfterSales.current(o))throw Error('Cadastre e entregue o QR original no pedido antes de marcar como enviado.');await esimAfterSales.record(o.id,o.revenda_jid,true,'Entrega manual confirmada pelo administrador');await run("UPDATE pedidos SET status='FINALIZADO',finalizado_em=CURRENT_TIMESTAMP WHERE id=? AND status='PENDENTE' AND cobrado=1",[o.id]);voltarAtendimentoEsim(res,'Entrega manual registrada. Nenhum QR foi reenviado.');}catch(e){voltarAtendimentoEsim(res,e.message);}
+});
+
 app.get('/admin/esim', async (req, res) => {
   const planos = await all(`
     SELECT p.*,
@@ -15064,7 +15087,7 @@ app.get('/admin/esim', async (req, res) => {
   const itens = await all('SELECT * FROM esim_estoque ORDER BY id DESC LIMIT 300');
   const manuais = await all(`SELECT * FROM pedidos WHERE (entrada_label='eSIM Manual' OR servico_nome LIKE '%eSIM%') AND status NOT IN ('FINALIZADO','CANCELADO') ORDER BY id DESC LIMIT 100`);
 
-  let cards = '<div class="grid">';
+  let cards = '<a class="btn" href="/admin/esim/atendimento">📱 Entregas e análises de QR</a><div class="grid">';
   for (const p of planos) {
     const qtd = Number(p.qtd || 0);
     const status = qtd > 0 ? `🟢 ${qtd} QR disponível${qtd > 1 ? 's' : ''}` : '🔴 Sem QR · venda manual';

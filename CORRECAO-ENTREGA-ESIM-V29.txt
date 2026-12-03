@@ -1,0 +1,9 @@
+CENTRALUNLOCKER 10.1.29
+Correção da entrega automática eSIM por Pix.
+Pedido pago permanece PENDENTE até o envio do QR ser aceito pelo transporte. Em falha, mesma unidade permanece vinculada e suporte é avisado, sem nova cobrança.
+QR de instalação no fallback WhatsApp usa imagem comum, sem passar pelo menu interativo, e exige identificador do envio.
+Mercado Pago: registra erros sanitizados de consulta; valida ID e valor antes de processar aprovação.
+Logs PIX_APPROVED, ESIM_PIX_ASSIGNED e ESIM_PIX_DELIVERED permitem acompanhar as etapas.
+Não altera nem reenvia pedidos históricos, inclusive #2432. Não há recuperação automática de pedidos já entregues manualmente.
+Envio aceito não equivale a leitura ou instalação pelo cliente.
+Preserve o disco /data e suas credenciais ao atualizar.
