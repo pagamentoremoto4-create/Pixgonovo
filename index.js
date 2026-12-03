@@ -4656,7 +4656,7 @@ function simboloOperadoraEsim(nome) {
 function textoConfirmacaoEsimWhatsApp(plano, ddd, saldo, unidades,modalidade='PRE_PAGO') {
   const preco=Number(plano.preco_revenda||0);
   const comSaldo=modalidade==='POS_PAGO'||Number(saldo||0)>=preco;
-  return `🛒 *CONFIRMAR eSIM*\n📱 ${simboloOperadoraEsim(plano.nome_plano)} ${plano.nome_plano} • ${ddd?`DDD ${ddd}`:'DDD ALEATÓRIO'}\n📦 Disponíveis: ${Number(unidades||0)} unidade(s)\n${esimDeliveryNotice(plano)}\n💰 ${brl(preco)}\n💳 Saldo: ${brl(saldo||0)}\n\n*PAGAMENTO*\n${comSaldo?(modalidade==='POS_PAGO'?'1️⃣ Comprar pós-pago\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar':'1️⃣ Usar saldo\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar'):'1️⃣ Pagar PIX\n2️⃣ Trocar DDD\n0️⃣ Voltar'}`;
+  return `🛒 *CONFIRMAR eSIM*\n📱 ${simboloOperadoraEsim(plano.nome_plano)} ${plano.nome_plano} • ${ddd?`DDD ${ddd}`:'DDD ALEATÓRIO'}\n${esimDeliveryNotice(plano,unidades)}\n💰 ${brl(preco)}\n💳 Saldo: ${brl(saldo||0)}\n\n*PAGAMENTO*\n${comSaldo?(modalidade==='POS_PAGO'?'1️⃣ Comprar pós-pago\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar':'1️⃣ Usar saldo\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar'):'1️⃣ Pagar PIX\n2️⃣ Trocar DDD\n0️⃣ Voltar'}`;
 }
 async function confirmarEsimTexto(from, plano, ddd, revenda) {
   const r=await get('SELECT saldo FROM revendas WHERE id=?',[revenda.id]);
@@ -5702,8 +5702,8 @@ async function enviarEsimBotoesTelegram(chatId, message=null) {
   const cliente = await get('SELECT * FROM revendas WHERE telegram_id=?', [String(chatId)]);
   const planos = await planosEsimDisponiveis(cliente?.id || null);
   if (!planos.length) return atualizarCardTelegram(chatId,message,'📱 *COMPRAR eSIM*\n\nNenhum plano disponível no momento.',[[tgBtn('Voltar','menu_voltar','danger','TG_ICON_VOLTAR','⬅️')]]);
-  const texto = '📱 *COMPRAR eSIM*\n\n📦 *PLANOS DISPONÍVEIS*\n\n' + planos.map((p,i)=>`${i+1}️⃣ ${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} — ${brl(p.preco_revenda)}\n📦 ${p.qtd} unidade${p.qtd===1?'':'s'}\n${esimDeliveryNotice(p)}`).join('\n\n');
-  const kb = planos.map(p=>[tgBtn(`${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} • ${p.qtd} un.`,`esim_${p.id}`,'primary')]);
+  const texto = '📱 *COMPRAR eSIM*\n\n📦 *PLANOS DISPONÍVEIS*\n\n' + planos.map((p,i)=>`${i+1}️⃣ ${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} — ${brl(p.preco_revenda)}\n${esimDeliveryNotice(p)}`).join('\n\n');
+  const kb = planos.map(p=>[tgBtn(`${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} • ${Number(p.qtd)>0?p.qtd+' un.':'até '+esimDeliveryConfig(p).minutes+' min'}`,`esim_${p.id}`,'primary')]);
   kb.push([tgBtn('Voltar','menu_voltar','danger','TG_ICON_VOLTAR','⬅️')]);
   return atualizarCardTelegram(chatId,message,texto,kb);
 }
@@ -9544,7 +9544,7 @@ async function mostrarModalidadesEsimTelegram(chatId,msg,from,plano){
  const opcoes=await opcoesDddEsim(plano);
  if(!opcoes.length)return atualizarCardTelegram(chatId,msg,`🔴 *ESGOTADO*\n\n📱 ${plano.nome_plano}`,[[tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]]);
  await salvarSessaoPedido(from,{etapa:'esim_ddd',plano});
- const botoes=opcoes.map(r=>[tgBtn(r.aleatorio?`🎲 DDD ALEATÓRIO — ${r.manual?'entrega manual até '+r.minutes+'min':r.qtd+' disponível(is)'}`:`📍 DDD ${r.ddd} — ${r.manual?'entrega manual até '+r.minutes+'min':r.qtd+' disponível(is)'}`,r.aleatorio?`esim_aleatorio_${plano.id}`:`esim_ddd_${plano.id}_${r.ddd}`,'primary','TG_ICON_ESIM')]);
+ const botoes=opcoes.map(r=>[tgBtn(r.aleatorio?`🎲 DDD ALEATÓRIO — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`:`📍 DDD ${r.ddd} — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`,r.aleatorio?`esim_aleatorio_${plano.id}`:`esim_ddd_${plano.id}_${r.ddd}`,'primary','TG_ICON_ESIM')]);
  botoes.push([tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]);
  return atualizarCardTelegram(chatId,msg,`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}\n\n📍 Escolha o DDD disponível ou 🎲 DDD ALEATÓRIO`,botoes);
 }
@@ -9559,8 +9559,8 @@ async function dddsEsimDisponiveis(plano) {
 async function enviarEscolhaDddEsim(from, plano, saldo) {
   const opcoes=await opcoesDddEsim(plano);
   if(!opcoes.length){await enviarTexto(from,`📱 ${plano.nome_plano}\n\n🔴 ESGOTADO\n\n0️⃣ Voltar`);return false;}
-  let txt=`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}\n\n📍 *ESCOLHA A MODALIDADE*\n\n`;
-  opcoes.forEach((r,i)=>{txt+=`${i+1}️⃣ ${r.aleatorio?'🎲 DDD ALEATÓRIO':`📍 DDD ${r.ddd}`} — ${r.manual?'Entrega manual em até '+r.minutes+' minutos':r.qtd+' unidade(s)'}\n`;});
+  let txt=`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}\n\n📍 *ESCOLHA O DDD*\n\n`;
+  opcoes.forEach((r,i)=>{txt+=`${i+1}️⃣ ${r.aleatorio?'🎲 DDD ALEATÓRIO':`📍 DDD ${r.ddd}`} — ${r.manual?'Entrega em até '+r.minutes+' minutos':r.qtd+' unidade(s)'}\n`;});
   txt+='\n0️⃣ Voltar\n\n💬 Digite a opção desejada.';
   await enviarTexto(from,txt);return true;
 }
@@ -9615,7 +9615,7 @@ Nenhum plano disponível no momento.
     return;
   }
   let txt='📱 *COMPRAR eSIM*\n\n📦 *PLANOS DISPONÍVEIS*\n\n';
-  planos.forEach((p,i)=>{txt+=`${i+1}️⃣ ${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} — ${brl(p.preco_revenda)}\n📦 ${Number(p.qtd||0)} unidade(s)\n${esimDeliveryNotice(p)}\n\n`;});
+  planos.forEach((p,i)=>{txt+=`${i+1}️⃣ ${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} — ${brl(p.preco_revenda)}\n${esimDeliveryNotice(p)}\n\n`;});
   txt+='0️⃣ Voltar\n\n💬 Digite a opção desejada.';
   await enviarTexto(from, txt);
 }
@@ -10696,7 +10696,7 @@ function gatewayDaOpcao(texto) {
 
 function textoQuantidadeEsim(plano,ddd,quantidade,disponivel,cliente){
   const unit=Number(plano?.preco_revenda||0), total=unit*quantidade;
-  return `📦 *QUANTIDADE DE eSIM*\n\n📱 ${plano.nome_plano}\n📍 DDD: *${ddd||'ALEATÓRIO'}*\n\nSelecione a quantidade:\n\n➖   *${quantidade}*   ➕\n\n💰 Unitário: ${brl(unit)}\n💵 Total: *${brl(total)}*\n📦 Disponível: ${disponivel}\n${esimDeliveryNotice(plano)}\n💳 Seu saldo: ${brl(cliente?.saldo||0)}`;
+  return `📦 *QUANTIDADE DE eSIM*\n\n📱 ${plano.nome_plano}\n📍 DDD: *${ddd||'ALEATÓRIO'}*\n\nSelecione a quantidade:\n\n➖   *${quantidade}*   ➕\n\n💰 Unitário: ${brl(unit)}\n💵 Total: *${brl(total)}*\n${esimDeliveryNotice(plano,disponivel)}\n💳 Seu saldo: ${brl(cliente?.saldo||0)}`;
 }
 function tecladoQuantidadeEsim(planoId,quantidade,comSaldo=true,postpaid=false){
   return [

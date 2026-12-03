@@ -1,0 +1,9 @@
+CENTRALUNLOCKER 10.1.28 - Menu eSIM compacto
+
+Com estoque: mostra a quantidade disponível.
+Sem estoque, nos planos HYBRID: mostra o prazo configurado, sem exibir zero unidades ou regras internas de entrega.
+WhatsApp e catálogo principal do Telegram atualizados; confirmação e seleção de DDD usam mensagens compactas.
+Preços, pagamentos, estoque e envio dos QR Codes mantêm o funcionamento da versão anterior.
+Esta atualização não implementa reserva temporária para Pix, novas vendas em lote ou mudanças no estado de entrega.
+
+Instalação: use o procedimento da versão anterior. Preserve o diretório /data e suas credenciais. Não substitua dados de produção.

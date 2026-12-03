@@ -2,7 +2,12 @@
 const sqlite=require('sqlite3');
 const normalized=s=>String(s||'').trim().toUpperCase();
 function config(p){return {mode:p?.delivery_mode==='HYBRID'?'HYBRID':'STOCK',minutes:Math.min(10080,Math.max(1,Number(p?.manual_minutes)||15)),ddds:[...new Set(String(p?.manual_ddds||'').split(/[ ,;]+/).filter(x=>/^\d{2}$/.test(x)))]};}
-function notice(p){const c=config(p);return c.mode==='HYBRID'?`Entrega automática se houver estoque do DDD; se faltar, entrega manual em até ${c.minutes} minutos.`:'Entrega automática, somente com estoque.';}
+function notice(p,units=p?.qtd){
+ const count=Math.max(0,Math.trunc(Number(units)||0));
+ if(count>0)return `📦 Disponíveis: ${count}`;
+ const c=config(p);
+ return c.mode==='HYBRID'?`⏳ Entrega em até ${c.minutes} minutos`:'🔴 Indisponível no momento';
+}
 async function tx(filename,fn){const db=new sqlite.Database(filename);db.configure('busyTimeout',15000);const run=(s,a=[])=>new Promise((r,j)=>db.run(s,a,function(e){e?j(e):r(this)})),get=(s,a=[])=>new Promise((r,j)=>db.get(s,a,(e,v)=>e?j(e):r(v)));try{await run('BEGIN IMMEDIATE');const result=await fn({run,get});await run('COMMIT');return result;}catch(e){await run('ROLLBACK').catch(()=>{});throw e;}finally{await new Promise(r=>db.close(r));}}
 function createEsimFulfillment(d){let schema;async function init(){if(!schema)schema=(async()=>{await d.column('esim_planos','delivery_mode',"TEXT NOT NULL DEFAULT 'STOCK'");await d.column('esim_planos','manual_minutes','INTEGER NOT NULL DEFAULT 15');await d.column('esim_planos','manual_ddds',"TEXT NOT NULL DEFAULT ''");await d.run(`CREATE TABLE IF NOT EXISTS esim_manual_fulfillment(order_id INTEGER PRIMARY KEY,checkout_key TEXT NOT NULL UNIQUE,plan_id INTEGER NOT NULL,ddd TEXT NOT NULL DEFAULT '',quantity INTEGER NOT NULL DEFAULT 1,wait_minutes INTEGER NOT NULL,billing_mode TEXT NOT NULL DEFAULT 'saldo',state TEXT NOT NULL DEFAULT 'waiting',qr_path TEXT,delivery_error TEXT,payment_id TEXT,gateway TEXT,qr_hash TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,delivered_at TEXT)`);await d.run("CREATE UNIQUE INDEX IF NOT EXISTS esim_manual_unique_pix ON esim_manual_fulfillment(payment_id,gateway) WHERE payment_id IS NOT NULL");await d.run('CREATE UNIQUE INDEX IF NOT EXISTS esim_manual_unique_qr ON esim_manual_fulfillment(qr_hash) WHERE qr_hash IS NOT NULL');await d.run("UPDATE esim_manual_fulfillment SET state='pending',delivery_error='Envio interrompido na reinicialização. Confira o cliente e reenvie manualmente o mesmo QR.' WHERE state='sending'");})().catch(e=>{schema=null;throw e;});return schema;}
  async function plan(id){await init();return d.get('SELECT * FROM esim_planos WHERE id=?',[Number(id)]);}
