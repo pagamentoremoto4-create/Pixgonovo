@@ -1,0 +1,28 @@
+CENTRALUNLOCKER 10.1.32 — CATEGORIAS E OFERTAS
+
+CLIENTE: WHATSAPP E TELEGRAM
+Comprar eSIM abre categorias reais. TIM PRÉ abre suas ofertas: Sem internet / Com internet (franquia quando cadastrada ou já indicada no nome legado).
+Com estoque: mostra a quantidade. Sem estoque: somente a oferta Estoque + entrega manual fica disponível com o prazo. Oferta Somente estoque sem unidades fica oculta. Categorias sem ofertas vendáveis ficam ocultas.
+Depois: oferta > DDD > confirmação > pagamento > entrega. A compra em quantidade não ganhou nova etapa nem novo seletor nesta atualização.
+Voltar no submenu retorna às categorias; Voltar no DDD retorna às ofertas da categoria. Links diretos por ID ainda abrem a oferta específica.
+
+COMO CRIAR E CONFIGURAR
+Painel > eSIM > Categorias de eSIM > Nova categoria (ex.: TIM PRÉ).
+Abra a categoria > Adicionar oferta nesta categoria. Cadastre Sem internet, configure o preço e o modo de entrega. Repita para Com internet, informando a franquia e validade reais.
+As ofertas têm IDs, preços e estoques separados. Nomes curtos de novas ofertas recebem a categoria no nome interno para evitar conflito entre operadoras; o cliente vê os rótulos compactos no submenu.
+Editar preço: eSIM > categoria > oferta > Editar oferta / preço. O preço não é alterado ao adicionar estoque.
+
+MIGRAÇÃO
+Na primeira inicialização, planos legados TIM/CLARO/VIVO com categoria genérica eSIM ou eSIM Pré-pago são reunidos nos respectivos submenus. Categorias personalizadas são preservadas. Nomes, preços, QR Codes e pedidos não são apagados. Ajustes posteriores de categoria não são revertidos no reinício.
+
+ESTOQUE NO PAINEL
+eSIM > categoria > oferta > Adicionar QR Codes.
+Escolha a categoria, a oferta, um ou mais arquivos originais (até 50) e o DDD. Toque Conferir QR Codes antes de salvar.
+O sistema lê as imagens e apresenta categoria, oferta, DDD, quantidade e preço padrão. Só Confirmar entrada no estoque adiciona as unidades. Cancelar não publica os QR Codes. Confirmações repetidas do mesmo lote não duplicam estoque. Lote com conflito é revertido integralmente.
+
+ESTOQUE NO TELEGRAM ADMIN
+Adicionar estoque > categoria > oferta > 1 QR ou vários > enviar arquivos > informar DDD > conferir > confirmar. O destino permanece vinculado ao ID da oferta escolhida.
+
+INSTALAÇÃO E VALIDAÇÃO
+Faça backup e preserve /data, banco, sessões e imagens ao atualizar. As tabelas de apoio são criadas no boot. Depois de instalar, abra o catálogo novamente para carregar o novo menu.
+405 testes atuais passaram; teste HTTP em banco isolado passou para categoria, duas ofertas, upload, conferência e confirmação sem duplicar as unidades. Nenhum pagamento real nem envio a clientes reais foi realizado. A suíte histórica V12, com 31 falhas por funções antigas ausentes, permanece fora da contagem atual.

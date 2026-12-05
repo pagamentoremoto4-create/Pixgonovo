@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.31';
+const APP_RELEASE='10.1.32';
 let ESIM_OFFERS_READY=false;
 const {createWhatsAppMenu,replyId:whatsAppMenuReplyId}=require('./whatsapp-menu-premium');
 const {createWhatsAppUiTest,testReplyId:whatsAppUiTestReplyId}=require('./whatsapp-ui-test');
@@ -4719,6 +4719,7 @@ async function ajudaPedidoEsim(from,cliente,id){await esimAfterSales.owned(id,cl
  await salvarSessaoPedido(from,{etapa:'esim_after_help',esim_order_id:Number(id)});return enviarTexto(from,text);
 }
 async function tratarEsimAposVenda(from,cliente,text){
+ if(await tratarNavegacaoEsim32(from,cliente,text))return true;
  const s=await carregarSessaoPedido(from),input=String(text||'').trim().toLowerCase();
  if(/^(?:meus esims|meus esim|meus eSIMs|\/meusesims)$/i.test(input)){await mostrarMeusEsims(from,cliente);return true;}
  if(!s?.etapa?.startsWith('esim_after_'))return false;
@@ -5800,15 +5801,7 @@ async function enviarCategoriaServicosTelegram(chatId,cliente,categoria,message=
   if(categoria.media_id){tgVisualCache[`tg_visual_${prefix}_media`]=categoria.media_id;tgVisualCache[`tg_visual_${prefix}_type`]=categoria.media_type||'photo';}
   return enviarCardVisual(chatId,message,prefix,`${categoria.emoji||'🛠️'} *${String(categoria.nome).toUpperCase()}*\n\nEscolha um serviço:`,kb);
 }
-async function enviarEsimBotoesTelegram(chatId, message=null) {
-  const cliente = await get('SELECT * FROM revendas WHERE telegram_id=?', [String(chatId)]);
-  const planos = await planosEsimDisponiveis(cliente?.id || null);
-  if (!planos.length) return atualizarCardTelegram(chatId,message,'📱 *COMPRAR eSIM*\n\nNenhum plano disponível no momento.',[[tgBtn('Voltar','menu_voltar','danger','TG_ICON_VOLTAR','⬅️')]]);
-  const texto=textoCatalogoEsimOfertas(planos);
-  const kb = planos.map(p=>[tgBtn(`${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} • ${Number(p.qtd)>0?p.qtd+' un.':'até '+esimDeliveryConfig(p).minutes+' min'}`,`esim_${p.id}`,'primary')]);
-  kb.push([tgBtn('Voltar','menu_voltar','danger','TG_ICON_VOLTAR','⬅️')]);
-  return atualizarCardTelegram(chatId,message,texto,kb);
-}
+async function enviarEsimBotoesTelegram(chatId,message=null){const cliente=await get('SELECT * FROM revendas WHERE telegram_id=?',[String(chatId)]);return mostrarCategoriasEsim('tg:'+chatId,cliente,message);}
 async function enviarPlanosOperadoraTelegram(chatId,cliente,operadora,message=null){
  const rows=(await planosEsimDisponiveis(cliente?.id)).filter(p=>p.operadora_slug===operadora.slug);
  if(!rows.length)return atualizarCardTelegram(chatId,message,'Nenhum plano disponível.',[[tgBtn('Voltar','menu_esim','danger')]]);
@@ -6212,8 +6205,7 @@ Digite *menu* para voltar.`);
   }
 
   if (sess?.etapa === 'esim_ddd' && (opcao==='0'||texto==='voltar')) {
-    await salvarSessaoPedido(from,{etapa:'esim_escolha'});
-    await enviarListaEsim(from);
+    await voltarOfertasEsim(from,sess.plano);
     return;
   }
 
@@ -7274,8 +7266,7 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null })
   }
   // O zero do DDD volta aos planos, sem alterar a navegação dos outros serviços.
   if (opcao === '0' && sessEntregaEsim?.etapa === 'esim_ddd') {
-    await salvarSessaoPedido(from, { etapa: 'esim_escolha' });
-    await enviarListaEsim(from);
+    await voltarOfertasEsim(from,sessEntregaEsim.plano);
     return;
   }
   if (opcao === '0' && sessEntregaEsim?.etapa === 'esim_confirmar') {
@@ -8581,13 +8572,7 @@ async function menuEstoqueTG(chatId){
  kb.push([{text:'⬅️ Painel',callback_data:'admin_inicio'}]);
  return tgBot.sendMessage(chatId,'📥 *ESTOQUE*\n\nSelecione um produto ou adicione novos QR Codes.',{parse_mode:'Markdown',reply_markup:{inline_keyboard:kb}})
 }
-async function escolherProdutoEstoqueTG(chatId){
- // Exibir todos os planos eSIM ativos diretamente, inclusive os que nao possuem operadora vinculada.
- const ps=await all('SELECT id,nome_plano,operadora_slug FROM esim_planos WHERE ativo=1 ORDER BY nome_plano,id');
- const kb=ps.map(p=>[{text:`📦 ${p.nome_plano}`,callback_data:`admstock_prod_${p.id}`}]);
- kb.push([{text:'⬅️ Estoque',callback_data:'admin_estoque'}]);
- return tgBot.sendMessage(chatId,ps.length?'📥 *ADICIONAR ESTOQUE*\n\nEscolha o produto que receberá os QR Codes:':'📥 *ADICIONAR ESTOQUE*\n\nNenhum plano eSIM ativo foi encontrado. Verifique se o produto foi cadastrado como plano eSIM e está ativo.',{parse_mode:'Markdown',reply_markup:{inline_keyboard:kb}})
-}
+async function escolherProdutoEstoqueTG(chatId){return categoriasEstoqueTelegram32(chatId);}
 async function escolherPlanoEstoqueTG(chatId,operadoraId){
  const o=await get('SELECT * FROM telegram_esim_operadoras WHERE id=? AND ativo=1',[operadoraId]);if(!o)return tgBot.sendMessage(chatId,'❌ Operadora indisponível.');
  const ps=await all('SELECT * FROM esim_planos WHERE ativo=1 AND operadora_slug=? ORDER BY nome_plano',[o.slug]);
@@ -8680,7 +8665,7 @@ async function responderBotaoAdminTelegram(chatId, data) {
 
 async function iniciarTelegram() {
   await initDB();
-  await heroCountriesInit();await heroCommerce.init();await esimFulfillment.init();await esimOffers.init();await esimAfterSales.init();
+  await heroCountriesInit();await heroCommerce.init();await esimFulfillment.init();await esimOffers.init();await esimMenu.init();await esimAfterSales.init();
   ESIM_OFFERS_READY=true;
   await communityHub.init();
   await addColumnIfMissing('campanhas_anuncios','community_tg_ads','INTEGER NOT NULL DEFAULT 0');
@@ -8768,6 +8753,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         await tgBot.answerCallbackQuery(q.id);
         if(await premium.adminCallback(chatId,q.from.id,data))return;
         const adminKey=tgJid(q.from.id);
+        if(/^admstockcat32_\d+$/.test(data))return ofertasEstoqueTelegram32(chatId,Number(data.split('_').pop()));
         if(await callbackAnaliseEsimAdmin(chatId,data))return;
         if(data.startsWith('admoffer31_')){const id=Number(data.split('_').pop());const p=await get('SELECT * FROM esim_planos WHERE id=?',[id]);if(!p)return;adminSessao.set(adminKey,{etapa:'oferta31_fields',produto_id:id,index:0,fields:{}});return tgBot.sendMessage(chatId,'Oferta #'+id+' • '+p.nome_plano+'\nDigite a categoria (ex.: eSIM Pré-pago). Digite - para manter o valor atual.');}
         let ofertaCb=data.match(/^admof_lista_(\d+)$/);if(ofertaCb)return ofertasTelegramLista(chatId,Number(ofertaCb[1]));
@@ -8881,7 +8867,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         return;
       }
       // Botões do cliente no Telegram
-      const ehBotaoCliente = data.startsWith('esim_after_') || data.startsWith('hero_sms_') || data.startsWith('homecat_') || data.startsWith('svc_cat_') || data.startsWith('prem_') || data.startsWith('menu_') || data.startsWith('servico_') || data.startsWith('pagar_') || data.startsWith('saldo_') || data.startsWith('gateway_') || data.startsWith('comprar_') || data.startsWith('pixdoc_') || data.startsWith('esim_op_') || /^esim_(\d+|confirmar_\d+|cancelar_compra|ddd_\d+_\d{2}|aleatorio_\d+|device_(?:iphone|android)_\d+|qty_(?:minus|plus)_\d+|pay_(?:saldo|pix)_\d+|manual_\d+)$/.test(data);
+      const ehBotaoCliente = data.startsWith('esim_return32_') || data.startsWith('esim_cat32_') || data.startsWith('esim_after_') || data.startsWith('hero_sms_') || data.startsWith('homecat_') || data.startsWith('svc_cat_') || data.startsWith('prem_') || data.startsWith('menu_') || data.startsWith('servico_') || data.startsWith('pagar_') || data.startsWith('saldo_') || data.startsWith('gateway_') || data.startsWith('comprar_') || data.startsWith('pixdoc_') || data.startsWith('esim_op_') || /^esim_(\d+|confirmar_\d+|cancelar_compra|ddd_\d+_\d{2}|aleatorio_\d+|device_(?:iphone|android)_\d+|qty_(?:minus|plus)_\d+|pay_(?:saldo|pix)_\d+|manual_\d+)$/.test(data);
       if (ehBotaoCliente) {
         if(String(chatId)!==String(q.from.id)){await tgBot.answerCallbackQuery(q.id,{text:'Abra o serviço no privado do bot.'});return;}
         if(!data.startsWith('esim_after_')&&!communityAllowedCallback(data)&&!await communityHub.access(q.from.id,communityIntentForCallback(data))){await tgBot.answerCallbackQuery(q.id);return;}
@@ -8890,6 +8876,8 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         const { cliente } = await cadastrarClienteTelegram(q.from);
         const from = tgJid(q.from.id);
         await tgBot.answerCallbackQuery(q.id);
+        if(/^esim_return32_\d+$/.test(data)){const p=await get('SELECT * FROM esim_planos WHERE id=?',[Number(data.split('_').pop())]);return voltarOfertasEsim(from,p);}
+        if(/^esim_cat32_\d+$/.test(data))return mostrarOfertasCategoriaEsim(from,cliente,Number(data.split('_').pop()),q.message);
         if(await tratarCallbackEsimAposVenda(from,cliente,data))return;
         if(await premium.clientCallback(from,cliente,data))return;
 
@@ -9652,7 +9640,8 @@ async function mostrarModalidadesEsimTelegram(chatId,msg,from,plano){
  if(!opcoes.length)return atualizarCardTelegram(chatId,msg,`🔴 *ESGOTADO*\n\n📱 ${plano.nome_plano}`,[[tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]]);
  await salvarSessaoPedido(from,{etapa:'esim_ddd',plano});
  const botoes=opcoes.map(r=>[tgBtn(r.aleatorio?`🎲 DDD ALEATÓRIO — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`:`📍 DDD ${r.ddd} — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`,r.aleatorio?`esim_aleatorio_${plano.id}`:`esim_ddd_${plano.id}_${r.ddd}`,'primary','TG_ICON_ESIM')]);
- botoes.push([tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]);
+ const category=(await esimMenu.groups(await planosEsimDisponiveis((await getRevendaByJidOrNumber(from))?.id))).find(g=>g.plans.some(p=>Number(p.id)===Number(plano.id)));
+ botoes.push([tgBtn('Voltar',category?'esim_cat32_'+category.id:'menu_esim','danger','TG_ICON_VOLTAR','⬅️')]);
  return atualizarCardTelegram(chatId,msg,`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}\n\n📍 Escolha o DDD disponível ou 🎲 DDD ALEATÓRIO`,botoes);
 }
 async function dddsEsimDisponiveis(plano) {
@@ -9679,26 +9668,52 @@ async function planosEsimDisponiveis(revendaId=null) {
   for(const row of rows)if(revendaId)row.preco_revenda=await precoEsimDaRevenda(revendaId,row.id);
   return rows;
 }
+// V32: categoria abre suas ofertas, sem expor todos os planos na tela inicial.
+const {createEsimMenu,variant:esimVariantLabel,icon:esimCategoryIcon,offerName:esimNomeOferta32}=require('./esim-menu');
+const esimMenu=createEsimMenu({run,get,all,filename:DB_PATH});
+async function mostrarCategoriasEsim(from,cliente,message=null){
+ const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id));
+ const text='📱 *COMPRAR eSIM*\n\n'+(groups.length?groups.map((g,i)=>`${i+1}️⃣ ${esimCategoryIcon(g.nome)} ${g.nome}`).join('\n'):'Nenhuma oferta disponível no momento.')+'\n\n0️⃣ Voltar';
+ await salvarSessaoPedido(from,{etapa:'esim_categorias',category_ids:groups.map(g=>g.id)});
+ if(from.startsWith('tg:'))return atualizarCardTelegram(from.slice(3),message,text,[...groups.map(g=>[tgBtn(`${esimCategoryIcon(g.nome)} ${g.nome}`,`esim_cat32_${g.id}`,'primary')]),[tgBtn('Voltar','menu_voltar','danger')]]);
+ return enviarTexto(from,text);
+}
+async function mostrarOfertasCategoriaEsim(from,cliente,categoryId,message=null){
+ const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id)),group=groups.find(g=>Number(g.id)===Number(categoryId));
+ if(!group){await enviarTexto(from,'Esta categoria está sem ofertas disponíveis.');return mostrarCategoriasEsim(from,cliente,message);}
+ const labels=group.plans.map(esimVariantLabel);
+ const label=p=>{const name=esimVariantLabel(p);return labels.filter(v=>v===name).length>1?name+' • '+p.nome_plano:name;};
+ const text=`${esimCategoryIcon(group.nome)} *${group.nome}*\n\n`+group.plans.map((p,i)=>`${i+1}️⃣ ${label(p)} — ${brl(p.preco_revenda)}\n${Number(p.qtd)>0?'📦 Disponíveis: '+p.qtd:esimDeliveryNotice(p)}`).join('\n\n')+'\n\n0️⃣ Voltar';
+ await salvarSessaoPedido(from,{etapa:'esim_ofertas',category_id:group.id,offer_ids:group.plans.map(p=>p.id)});
+ if(from.startsWith('tg:'))return atualizarCardTelegram(from.slice(3),message,text,[...group.plans.map(p=>[tgBtn(`${label(p)} • ${brl(p.preco_revenda)}`,`esim_${p.id}`,'primary')]),[tgBtn('Voltar','menu_esim','danger')]]);
+ return enviarTexto(from,text);
+}
+async function voltarOfertasEsim(from,plano){const cliente=await getRevendaByJidOrNumber(from);const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id));const group=groups.find(g=>g.plans.some(p=>Number(p.id)===Number(plano?.id)));return group?mostrarOfertasCategoriaEsim(from,cliente,group.id):mostrarCategoriasEsim(from,cliente);}
+async function tratarNavegacaoEsim32(from,cliente,texto){
+ const s=await carregarSessaoPedido(from);if(!['esim_categorias','esim_ofertas'].includes(s?.etapa))return false;
+ const input=String(texto||'').trim().toLowerCase();if(['menu','/menu','sair'].includes(input))return false;
+ if(input==='0'||input==='voltar'){
+  if(s.etapa==='esim_ofertas')await mostrarCategoriasEsim(from,cliente);
+  else{await apagarSessaoPedido(from);if(from.startsWith('tg:'))await enviarMenuTelegram(from.slice(3),cliente);else await enviarMenuWhatsApp(from,cliente,false,true);}return true;
+ }
+ if(!/^\d+$/.test(input)){await enviarTexto(from,'Digite uma opção da lista ou 0 para voltar.');return true;}
+ if(s.etapa==='esim_categorias'){const id=s.category_ids?.[Number(input)-1];if(id)await mostrarOfertasCategoriaEsim(from,cliente,id);else await enviarTexto(from,'Escolha uma categoria da lista.');return true;}
+ const id=s.offer_ids?.[Number(input)-1],plan=(await planosEsimDisponiveis(cliente.id)).find(p=>Number(p.id)===Number(id));
+ if(!plan){await enviarTexto(from,'Essa oferta não está disponível.');await mostrarOfertasCategoriaEsim(from,cliente,s.category_id);return true;}
+ await salvarSessaoPedido(from,{etapa:'esim_ddd',plano:plan});if(from.startsWith('tg:'))await mostrarModalidadesEsimTelegram(from.slice(3),null,from,plan);else await enviarEscolhaDddEsim(from,plan,cliente.saldo);return true;
+}
+async function categoriasEstoqueTelegram32(chatId){
+ await esimMenu.init();const plans=await all('SELECT * FROM esim_planos WHERE ativo=1 ORDER BY categoria,nome_plano,id'),groups=await esimMenu.groups(plans);
+ return tgBot.sendMessage(chatId,'📥 ADICIONAR ESTOQUE\n\nEscolha a categoria:',{reply_markup:{inline_keyboard:[...groups.map(g=>[{text:esimCategoryIcon(g.nome)+' '+g.nome,callback_data:`admstockcat32_${g.id}`}]),[{text:'Voltar',callback_data:'admin_estoque'}]]}});
+}
+async function ofertasEstoqueTelegram32(chatId,id){await esimMenu.init();const plans=await all('SELECT * FROM esim_planos WHERE ativo=1 ORDER BY nome_plano,id'),groups=await esimMenu.groups(plans),g=groups.find(g=>Number(g.id)===Number(id));if(!g)return categoriasEstoqueTelegram32(chatId);return tgBot.sendMessage(chatId,`📥 ${g.nome}\n\nEscolha a oferta que receberá os QR Codes:`,{reply_markup:{inline_keyboard:[...g.plans.map(p=>[{text:`${esimVariantLabel(p)} • ${p.nome_plano} • ${brl(p.preco_revenda)}`,callback_data:`admstock_prod_${p.id}`}]),[{text:'Categorias',callback_data:'admstock_escolher'}]]}});}
+
 function textoCatalogoEsimOfertas(planos){
  let categoria=null,txt='📱 *COMPRAR eSIM*\n\n';
  planos.forEach((p,i)=>{const cat=String(p.categoria||'eSIM');if(cat!==categoria){txt+=`📂 *${cat}*\n\n`;categoria=cat;}txt+=`${i+1}️⃣ ${simboloOperadoraEsim(p.nome_plano)} ${p.nome_plano} — ${brl(p.preco_revenda)}\n${esimOfferDetails(p)?esimOfferDetails(p)+'\n':''}${esimDeliveryNotice(p)}\n\n`;});
  return txt;
 }
-async function enviarListaEsim(from) {
-  const revendaLista = await getRevendaByJidOrNumber(from);
-  const planos = await planosEsimDisponiveis(revendaLista?.id || null);
-  if (!planos.length) {
-    await enviarTexto(from, `📱 Comprar eSIM
-
-Nenhum plano disponível no momento.
-
-0️⃣ ⬅️ Voltar`);
-    return;
-  }
-  let txt=textoCatalogoEsimOfertas(planos);
-  txt+='0️⃣ Voltar\n\n💬 Digite a opção desejada.';
-  await enviarTexto(from, txt);
-}
+async function enviarListaEsim(from){return mostrarCategoriasEsim(from,await getRevendaByJidOrNumber(from));}
 
 async function criarPedidoEsimManualRevenda(from, revenda, plano) {
   const valor = await precoEsimDaRevenda(revenda.id, plano.id);
@@ -10725,7 +10740,8 @@ function tecladoQuantidadeEsim(planoId,quantidade,comSaldo=true,postpaid=false){
   return [
     ...(comSaldo?[[tgBtn(postpaid?'COMPRAR PÓS-PAGO':'USAR SALDO',`esim_pay_saldo_${planoId}`,'success','TG_ICON_SALDO','💰')]]:[]),
     [tgBtn('PAGAR COM PIX',`esim_pay_pix_${planoId}`,'primary','TG_ICON_PIX','💠')],
-    [tgBtn('Trocar DDD',`comprar_esim_${planoId}`,'danger','TG_ICON_VOLTAR','⬅️')]
+    [tgBtn('Trocar DDD',`comprar_esim_${planoId}`,'danger','TG_ICON_VOLTAR','⬅️')],
+    [tgBtn('Voltar às ofertas',`esim_return32_${planoId}`,'danger','TG_ICON_VOLTAR','⬅️')]
   ];
 }
 function textoInstalacaoManualEsim(item){
@@ -15045,10 +15061,23 @@ app.post('/admin/esim/pedido/:id/manual',async(req,res)=>{
  try{await esimAfterSales.init();if(req.body.confirm!=='yes')throw Error('Confirme a entrega manual.');const o=await get('SELECT * FROM pedidos WHERE id=?',[Number(req.params.id)]);if(!o||!o.cobrado)throw Error('Pedido sem cobrança confirmada.');await esimAfterSales.owned(o.id,o.revenda_id);const active=await get("SELECT id FROM esim_qr_reviews WHERE order_id=? AND state IN ('approved','sending','failed')",[o.id]);if(active)throw Error('Resolva a substituição em andamento antes de marcar entrega manual.');if(!await esimAfterSales.current(o))throw Error('Cadastre e entregue o QR original no pedido antes de marcar como enviado.');await esimAfterSales.record(o.id,o.revenda_jid,true,'Entrega manual confirmada pelo administrador');await run("UPDATE pedidos SET status='FINALIZADO',finalizado_em=CURRENT_TIMESTAMP WHERE id=? AND status='PENDENTE' AND cobrado=1",[o.id]);voltarAtendimentoEsim(res,'Entrega manual registrada. Nenhum QR foi reenviado.');}catch(e){voltarAtendimentoEsim(res,e.message);}
 });
 
-function camposOfertaEsim(p={}){return `<label>Categoria / aba</label><input name="categoria" value="${safeHtml(p.categoria||'eSIM Pré-pago')}" maxlength="160" required><label>Operadora</label><select name="operadora_slug"><option value="">Outra / não definida</option>${['tim','vivo','claro'].map(x=>`<option value="${x}" ${p.operadora_slug===x?'selected':''}>${x.toUpperCase()}</option>`).join('')}</select><label>Internet incluída (opcional)</label><input name="internet" value="${safeHtml(p.internet||'')}" placeholder="Ex.: 16 GB" maxlength="80"><label>Validade do pacote (opcional)</label><input name="validade" value="${safeHtml(p.validade||'')}" placeholder="Ex.: 30 dias" maxlength="80"><label>Quando a validade começa (conforme a operadora)</label><input name="inicio_validade" value="${safeHtml(p.inicio_validade||'')}" placeholder="Ex.: após a primeira ativação" maxlength="200"><label>Descrição e condições</label><textarea name="descricao" maxlength="1200">${safeHtml(p.descricao||'')}</textarea>`;}
+function camposOfertaEsim(p={},cats=[]){return `<label>Categoria / submenu</label><select name="categoria" required><option value="">Selecione a categoria</option>${cats.map(c=>`<option value="${safeHtml(c.nome)}" ${c.nome===p.categoria?'selected':''}>${safeHtml(c.nome)}</option>`).join('')}${p.categoria&&!cats.some(c=>c.nome===p.categoria)?`<option selected value="${safeHtml(p.categoria)}">${safeHtml(p.categoria)}</option>`:''}</select><label>Operadora</label><select name="operadora_slug"><option value="">Outra / não definida</option>${['tim','vivo','claro'].map(x=>`<option value="${x}" ${p.operadora_slug===x?'selected':''}>${x.toUpperCase()}</option>`).join('')}</select><label>Internet incluída (opcional)</label><input name="internet" value="${safeHtml(p.internet||'')}" placeholder="Ex.: 16 GB" maxlength="80"><label>Validade do pacote (opcional)</label><input name="validade" value="${safeHtml(p.validade||'')}" placeholder="Ex.: 30 dias" maxlength="80"><label>Quando a validade começa (conforme a operadora)</label><input name="inicio_validade" value="${safeHtml(p.inicio_validade||'')}" placeholder="Ex.: após a primeira ativação" maxlength="200"><label>Descrição e condições</label><textarea name="descricao" maxlength="1200">${safeHtml(p.descricao||'')}</textarea>`;}
+
+app.post('/admin/esim/categoria',async(req,res)=>{
+ await esimMenu.init();const nome=String(req.body.nome||'').trim().slice(0,160);if(!nome)return res.status(400).send('Informe o nome da categoria.');await run('INSERT OR IGNORE INTO categorias_produtos(nome) VALUES(?)',[nome]);const c=await get('SELECT id FROM categorias_produtos WHERE nome=?',[nome]);res.redirect('/admin/esim/categoria/'+c.id);
+});
+app.get('/admin/esim/categoria/:id',async(req,res)=>{
+ await esimMenu.init();const c=await get('SELECT * FROM categorias_produtos WHERE id=?',[Number(req.params.id)]);if(!c)return res.status(404).send('Categoria não encontrada.');const ps=await all("SELECT p.*,COUNT(e.id) qtd FROM esim_planos p LEFT JOIN esim_estoque e ON e.plano_id=p.id AND e.status='DISPONIVEL' WHERE p.categoria=? GROUP BY p.id ORDER BY p.nome_plano,p.id",[c.nome]);
+ res.send(page(c.nome,`<h1>${safeHtml(c.nome)}</h1><a class="btn green" href="/admin/esim?categoria_id=${c.id}">Adicionar oferta nesta categoria</a><a class="btn" href="/admin/esim">Categorias / estoque</a>`+ps.map(p=>`<div class="card"><h2>${safeHtml(esimVariantLabel(p))}</h2><p>${safeHtml(p.nome_plano)} • ${brl(p.preco_revenda)}<br>Disponíveis: ${p.qtd}</p><a class="btn" href="/admin/esim/plano/${p.id}/editar">Editar oferta / preço</a><a class="btn green" href="/admin/esim?categoria_id=${c.id}&plano_id=${p.id}#adicionar-qr">Adicionar QR Codes nesta oferta</a></div>`).join('')));
+});
+app.post('/admin/esim/estoque/confirmar',async(req,res)=>{
+ try{const result=await esimMenu.confirm(req.body.token);res.send(page('Estoque confirmado',`<h1>${result.already?'Lote já confirmado':'Estoque adicionado'}</h1><p>${result.count} QR Code(s). Nenhum preço foi alterado.</p><a class="btn" href="/admin/esim">Voltar ao estoque</a>`));}catch(e){res.status(400).send(page('Conferir estoque','<p>'+safeHtml(e.message)+'</p><a class="btn" href="/admin/esim">Voltar</a>'));}
+});
+app.post('/admin/esim/estoque/cancelar',async(req,res)=>{await run("UPDATE esim_stock_drafts SET state='cancelled' WHERE token=? AND state='waiting'",[String(req.body.token||'')]);res.redirect('/admin/esim');});
 
 app.get('/admin/esim', async (req, res) => {
-  await esimFulfillment.init();await esimOffers.init();
+  await esimFulfillment.init();await esimOffers.init();await esimMenu.init();
+  const categorias32=await all('SELECT * FROM categorias_produtos WHERE ativo=1 ORDER BY nome,id');const categoria32=categorias32.find(c=>Number(c.id)===Number(req.query.categoria_id));
   const planos = await all(`
     SELECT p.*,
       COALESCE(SUM(CASE WHEN e.status='DISPONIVEL' THEN 1 ELSE 0 END),0) AS qtd
@@ -15065,7 +15094,8 @@ app.get('/admin/esim', async (req, res) => {
 
   const semVinculo=await all("SELECT * FROM esim_estoque WHERE plano_id IS NULL AND status='DISPONIVEL' ORDER BY id LIMIT 100");
   const vincularHtml=semVinculo.length?'<div class="card"><h2>Conferir QR Codes antigos sem plano definido</h2><p>Estes itens foram preservados e não são vendidos até você escolher a oferta correta.</p>'+semVinculo.map(q=>`<form method="post" action="/admin/esim/${q.id}/vincular-plano"><b>QR #${q.id} • ${safeHtml(q.nome_plano)} • ${brl(q.preco_revenda)}</b><select name="plano_id" required>${planos.map(p=>`<option value="${p.id}">#${p.id} • ${safeHtml(p.nome_plano)} • ${brl(p.preco_revenda)}</option>`).join('')}</select><button class="btn">Vincular à oferta conferida</button></form>`).join('')+'</div>':'';
-  let cards = vincularHtml+'<a class="btn" href="/admin/esim/atendimento">📱 Entregas e análises de QR</a><div class="grid">';
+  const categoriasHtml32='<div class="card"><h2>📂 Categorias de eSIM</h2>'+categorias32.map(c=>`<a class="btn" href="/admin/esim/categoria/${c.id}">${safeHtml(c.nome)}</a>`).join('')+'<form method="post" action="/admin/esim/categoria"><label>Nova categoria</label><input name="nome" placeholder="Ex.: TIM PRÉ" required maxlength="160"><button class="btn green">Criar categoria</button></form></div>';
+  let cards = categoriasHtml32+vincularHtml+'<a class="btn" href="/admin/esim/atendimento">📱 Entregas e análises de QR</a><div class="grid">';
   for (const p of planos) {
     const qtd = Number(p.qtd || 0);
     const status = qtd > 0 ? `🟢 ${qtd} QR disponível${qtd > 1 ? 's' : ''}` : '🔴 Sem QR · venda manual';
@@ -15100,7 +15130,7 @@ app.get('/admin/esim', async (req, res) => {
 
 
   const options = planos.map(p =>
-    `<option value="${p.id}">${safeHtml(p.nome_plano)} - ${brl(p.preco_revenda)} - ${Number(p.qtd || 0)} QR</option>`
+    `<option data-category="${safeHtml(p.categoria)}" value="${p.id}" ${Number(req.query.plano_id)===Number(p.id)?'selected':''}>${safeHtml(p.categoria)} • ${safeHtml(esimVariantLabel(p))} • ${safeHtml(p.nome_plano)} - ${brl(p.preco_revenda)} - ${Number(p.qtd || 0)} QR</option>`
   ).join('');
 
   const formPlano = `<div class="card">
@@ -15110,20 +15140,20 @@ app.get('/admin/esim', async (req, res) => {
         <input name="nome_plano" placeholder="Nome do plano. Ex: TIM 50GB" required>
         <input name="preco_revenda" placeholder="Preço revenda. Ex: 55" required>
       </div>
-<label>Modo de entrega</label><select name="delivery_mode"><option value="STOCK" ${null?.delivery_mode!=='HYBRID'?'selected':''}>Somente estoque</option><option value="HYBRID" ${null?.delivery_mode==='HYBRID'?'selected':''}>Estoque + entrega manual</option></select><label>Prazo manual (minutos)</label><input name="manual_minutes" type="number" min="1" max="10080" value="${Number(null?.manual_minutes||15)}"><label>DDDs manuais (separados por vírgula; vazio permite só aleatório)</label><input name="manual_ddds" value="${safeHtml(null?.manual_ddds||'')}">${camposOfertaEsim()}<button class="btn green">Salvar plano</button>
+<label>Modo de entrega</label><select name="delivery_mode"><option value="STOCK" ${null?.delivery_mode!=='HYBRID'?'selected':''}>Somente estoque</option><option value="HYBRID" ${null?.delivery_mode==='HYBRID'?'selected':''}>Estoque + entrega manual</option></select><label>Prazo manual (minutos)</label><input name="manual_minutes" type="number" min="1" max="10080" value="${Number(null?.manual_minutes||15)}"><label>DDDs manuais (separados por vírgula; vazio permite só aleatório)</label><input name="manual_ddds" value="${safeHtml(null?.manual_ddds||'')}">${camposOfertaEsim(categoria32?{categoria:categoria32.nome}:{},categorias32)}<button class="btn green">Salvar plano</button>
     </form>
     <p class="muted">Escolha se o plano exige estoque ou aceita entrega manual.</p>
   </div>`;
 
-  const formQr = `<div class="card">
+  const formQr = `<div class="card" id="adicionar-qr">
     <h2>📥 Adicionar QR Code ao plano</h2>
     <form method="post" action="/admin/esim/qrcode" enctype="multipart/form-data">
       <div class="grid">
-        <select name="plano_id" required>
-          <option value="">Selecione o plano</option>
+        <label>1. Categoria</label><select id="qr-category32"><option value="">Todas / selecione</option>${categorias32.map(c=>`<option value="${safeHtml(c.nome)}" ${categoria32?.id===c.id?'selected':''}>${safeHtml(c.nome)}</option>`).join('')}</select><label>2. Oferta</label><select id="qr-offer32" name="plano_id" required>
+          <option value="">Selecione a oferta</option>
           ${options}
         </select>
-        <input type="file" name="qr" accept="image/*" required>
+        <label>3. QR Code(s) originais</label><input type="file" name="qr" accept="image/*" multiple required>
         <input name="ddd" placeholder="DDD opcional. Ex: 75" maxlength="2" pattern="[0-9]{2}">
       </div>
       <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-size:14px">
@@ -15131,8 +15161,9 @@ app.get('/admin/esim', async (req, res) => {
         Avisar revendas com mensagem simples
       </label>
       <br>
-      <button class="btn green">Salvar QR no estoque</button>
+      <button class="btn green">Conferir QR Codes antes de salvar</button>
     </form>
+    <script>(()=>{const cat=document.getElementById('qr-category32'),offer=document.getElementById('qr-offer32');function filter(){for(const option of offer.options)option.hidden=!!option.value&&!!cat.value&&option.dataset.category!==cat.value;if(offer.selectedOptions[0]?.hidden)offer.value='';}cat.addEventListener('change',filter);filter();})();</script>
     <p class="muted">Entrega conforme o modo configurado no plano. Sem estoque, somente planos Estoque + entrega manual continuam vendendo.</p>
   </div>`;
 
@@ -15160,7 +15191,7 @@ app.post('/admin/esim/plano', async (req, res) => {
   const entregaModo=req.body.delivery_mode==='HYBRID'?'HYBRID':'STOCK';
   const entregaMin=Math.min(10080,Math.max(1,Number(req.body.manual_minutes)||15));
   const entregaDdds=esimDeliveryConfig({delivery_mode:entregaModo,manual_ddds:req.body.manual_ddds}).ddds.join(',');
-  const nome = String(req.body.nome_plano || '').trim();
+  const nome=esimNomeOferta32(req.body.categoria,req.body.nome_plano);
   const preco = Number(String(req.body.preco_revenda || '0').replace(',', '.'));
   if (nome && preco > 0) {
     await run(`INSERT OR IGNORE INTO esim_planos (nome_plano, preco_revenda, preco_cliente, ativo,delivery_mode,manual_minutes,manual_ddds) VALUES (?, ?, ?, 1,?,?,?)`, [nome, preco, preco,entregaModo,entregaMin,entregaDdds]);
@@ -15173,7 +15204,7 @@ app.post('/admin/esim/plano', async (req, res) => {
 
 
 app.get('/admin/esim/plano/:id/editar', async (req, res) => {
-  await esimOffers.init();
+  await esimOffers.init();await esimMenu.init();const categorias32=await all('SELECT * FROM categorias_produtos WHERE ativo=1 ORDER BY nome,id');
   const plano = await get('SELECT * FROM esim_planos WHERE id=?', [req.params.id]);
   if (!plano) return res.redirect('/admin/esim');
 
@@ -15187,7 +15218,7 @@ app.get('/admin/esim/plano/:id/editar', async (req, res) => {
       <label>Nome do plano</label>
       <input name="nome_plano" value="${safeHtml(plano.nome_plano || '')}" required>
 
-      ${camposOfertaEsim(plano)}
+      ${camposOfertaEsim(plano,categorias32)}
       <label>Preço revenda</label>
       <input name="preco_revenda" value="${Number(plano.preco_revenda || 0).toFixed(2).replace('.', ',')}" required>
 
@@ -15220,7 +15251,7 @@ app.post('/admin/esim/plano/:id/editar', async (req, res) => {
   const plano = await get('SELECT * FROM esim_planos WHERE id=?', [id]);
   if (!plano) return res.redirect('/admin/esim');
 
-  const nomeNovo = String(req.body.nome_plano || '').trim();
+  const nomeNovo=String(req.body.nome_plano||'').trim()===plano.nome_plano?plano.nome_plano:esimNomeOferta32(req.body.categoria||plano.categoria,req.body.nome_plano);
   const precoNovo = Number(String(req.body.preco_revenda || '0').replace(',', '.'));
   const precoClienteNovo = Number(String(req.body.preco_cliente || req.body.preco_revenda || '0').replace(',', '.'));
   const ativo = req.body.ativo === '1' ? 1 : 0;
@@ -15289,44 +15320,14 @@ app.post('/admin/esim/plano/:id/apagar', async (req, res) => {
   res.redirect('/admin/esim');
 });
 
-app.post('/admin/esim/qrcode', uploadEsim.single('qr'), async (req, res) => {
-  await esimOffers.init();
-  const planoId = Number(req.body.plano_id || 0);
-  const plano = await get('SELECT * FROM esim_planos WHERE id=?', [planoId]);
-  const ddd = normalizarDddEsim(req.body.ddd);
-  if (plano && req.file) {
-    try {
-      const dados = await prepararQrEsimParaEstoque(req.file.path);
-      await run(`INSERT INTO esim_estoque
-        (plano_id,nome_plano, preco_revenda, preco_cliente, arquivo_qr, status, ddd, lpa_completo, smdp, codigo_ativacao, codigo_confirmacao, lpa_hash)
-        VALUES (?, ?, ?, ?, ?, 'DISPONIVEL', ?, ?, ?, ?, ?, ?)`,
-        [plano.id,plano.nome_plano, plano.preco_revenda, plano.preco_cliente || plano.preco_revenda, `esim/${req.file.filename}`, ddd,
-         dados.lpaCompleto, dados.smdp, dados.codigoAtivacao, dados.codigoConfirmacao, dados.hash]);
-      notificarPainel('esim', '📱 eSIM lido e adicionado', plano.nome_plano);
-
-      if (req.body.avisar_revendas === '1') {
-        const aviso = `🚀 eSIM disponível
-
-📱 ${plano.nome_plano}
-
-Digite:
-
-menu
-
-3️⃣ Comprar eSIM
-
-🏢 Centralunlocker`;
-        const r = await enviarMensagemRevendas({ texto: aviso });
-        await run('INSERT INTO mensagens_envio (destino, mensagem, total, enviadas, falhas) VALUES (?, ?, ?, ?, ?)', ['TODAS_REVENDAS', aviso, r.total, r.enviadas, r.falhas]);
-      }
-      return res.redirect('/admin/esim?qr_ok=1');
-    } catch (e) {
-      try { if (req.file?.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path); } catch(_) {}
-      console.log('❌ QR eSIM não adicionado:', e.message);
-      return res.redirect(`/admin/esim?qr_erro=${encodeURIComponent(e.message)}`);
-    }
-  }
-  res.redirect('/admin/esim');
+app.post('/admin/esim/qrcode', uploadEsim.array('qr',50), async (req, res) => {
+ try{
+  await esimOffers.init();await esimMenu.init();const plan=await get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[Number(req.body.plano_id)]);if(!plan)throw Error('Selecione uma oferta ativa.');
+  const ddd=normalizarDddEsim(req.body.ddd),files=req.files||[];if(!files.length)throw Error('Envie um ou mais QR Codes originais.');
+  const items=[];for(const file of files){const data=await prepararQrEsimParaEstoque(file.path);items.push({...data,file:'esim/'+file.filename});}
+  const token=crypto.randomBytes(24).toString('hex');await esimMenu.draft(token,plan.id,ddd,items);
+  res.send(page('Confirmar estoque',`<h1>📥 CONFIRMAR ESTOQUE</h1><div class="card"><p>Categoria: <b>${safeHtml(plan.categoria)}</b><br>Oferta: <b>${safeHtml(esimVariantLabel(plan))}</b><br>Plano: ${safeHtml(plan.nome_plano)}<br>DDD: ${safeHtml(ddd||'aleatório')}<br>QR Codes identificados: <b>${items.length}</b><br>Preço padrão da oferta: <b>${brl(plan.preco_revenda)}</b></p><p>Confirme se estes QR Codes pertencem a esta oferta. O preço do plano não será alterado.</p><form method="post" action="/admin/esim/estoque/confirmar"><input type="hidden" name="token" value="${token}"><button class="btn green">Confirmar entrada no estoque</button></form><form method="post" action="/admin/esim/estoque/cancelar"><input type="hidden" name="token" value="${token}"><button class="btn">Cancelar inclusão</button></form></div>`));
+ }catch(e){res.status(400).send(page('Conferir QR Codes','<p>'+safeHtml(e.message)+'</p><a class="btn" href="/admin/esim">Voltar ao estoque</a>'));}
 });
 
 app.post('/admin/esim', uploadEsim.single('qr'), async (req, res) => {
