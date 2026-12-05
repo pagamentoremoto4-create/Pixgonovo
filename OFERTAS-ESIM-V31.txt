@@ -1,0 +1,30 @@
+CENTRALUNLOCKER 10.1.31 — OFERTAS eSIM COM INTERNET
+
+COMO CONFIGURAR
+1. Painel > eSIM > editar o plano padrão. Escolha a categoria desejada (ex.: eSIM Pré-pago).
+2. Na mesma tela, cadastre OUTRO plano com nome próprio, outro preço e a MESMA categoria.
+3. Preencha operadora, internet incluída, validade, início da validade e descrição conforme as regras reais do produto. Campos de pacote são opcionais para planos padrão.
+4. Escolha Somente estoque ou Estoque + entrega manual e salve.
+5. Adicione os QR Codes do produto com internet selecionando a nova oferta. Pelo Telegram admin, use Produtos > plano > Internet, validade e categoria; Adicionar estoque permite uma unidade ou lote, com conferência e escolha do DDD.
+6. Cada oferta tem seu preço padrão, preço personalizado por cliente quando cadastrado e estoque por ID independente. Não foram criados produtos ou preços de demonstração na sua base.
+
+CLIENTE
+WhatsApp e Telegram exibem as ofertas agrupadas na mesma categoria, mantendo numeração/botões. Internet e validade aparecem no catálogo, confirmação, entrega e Meus eSIMs. O início da validade e as condições aparecem antes do pagamento. A forma de pagamento do cliente segue as regras existentes.
+O QR entregue corresponde à oferta e ao DDD escolhido. O sistema não ativa pacote de internet na operadora: os QR Codes devem ser fornecidos com o produto contratado.
+
+HISTÓRICO E TROCA
+Pedidos novos guardam uma cópia das condições da oferta. Alterações futuras de nome, internet ou validade não mudam o que aparece na compra já registrada. Na análise, a substituição de estoque deve ter o mesmo ID de oferta e DDD. Upload manual de substituição deve ser conferido pelo administrador.
+
+MIGRAÇÃO SEGURA
+O estoque ganhou vínculo pelo ID do plano. Correspondências únicas de nome/preço são migradas automaticamente, com alternativa por nome somente quando existe um único plano correspondente. QR Codes ambíguos permanecem preservados e fora da venda até vinculação manual em eSIM > Conferir QR Codes antigos sem plano definido.
+Renomear/reprecificar um plano não mistura as suas unidades com outro plano de nome semelhante. Links curtos por ID não redirecionam mais para outra oferta pelo mesmo nome. A API de estoque compartilhado aceita plan_id e mantém plan por nome quando não há ambiguidade.
+
+CORREÇÕES ADICIONAIS
+A pasta de QR Codes é criada no início, permitindo upload em instalação vazia. O catálogo aguarda o preparo do banco antes de aceitar operações de eSIM. Consulta e edição de estoque/admin utilizam o vínculo por ID.
+
+INSTALAÇÃO
+Faça backup. Substitua o código como nas versões anteriores e preserve /data, banco, QR Codes e sessões. As colunas e os vínculos são criados no início. Confira eventuais itens ambíguos antes de iniciar as vendas. Nenhum pedido histórico é reenviado automaticamente.
+
+VALIDAÇÃO
+398 testes atuais passaram; 84 testes de ofertas, entrega, cobrança, compra direta e avisos foram conferidos após a revisão final. Teste HTTP com servidor e banco isolados passou: criação de duas ofertas, gravação de metadados, leitura de QR original, upload separado por oferta e edição sem afetar a outra.
+A suíte histórica v12-runtime.test.js possui 31 falhas anteriores por funções antigas ausentes; não está na contagem atual. Não foram usados pagamentos reais nem enviados QR Codes a clientes reais nos testes.

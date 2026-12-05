@@ -3,6 +3,7 @@ const {tx}=require('./esim-fulfillment');
 function createEsimAfterSales(d){
  let schema;
  async function init(){if(!schema)schema=(async()=>{
+  if(!(await d.all('PRAGMA table_info(esim_estoque)')).some(x=>x.name==='plano_id'))await d.run('ALTER TABLE esim_estoque ADD COLUMN plano_id INTEGER');
   await d.run(`CREATE TABLE IF NOT EXISTS esim_original_qr_archive(order_id INTEGER PRIMARY KEY,item_json TEXT NOT NULL)`);
   await d.run(`CREATE TABLE IF NOT EXISTS esim_delivery_receipts(order_id INTEGER PRIMARY KEY,state TEXT NOT NULL,channel TEXT,error TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
   await d.run(`CREATE TABLE IF NOT EXISTS esim_qr_reviews(id INTEGER PRIMARY KEY,order_id INTEGER NOT NULL,customer_id INTEGER NOT NULL,jid TEXT NOT NULL,reason TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'requested',original_json TEXT NOT NULL,replacement_json TEXT,stock_id INTEGER,note TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
@@ -33,16 +34,16 @@ function createEsimAfterSales(d){
   if(filePath){const data=await d.decode(filePath);if(!data.hash||!data.smdp||!data.codigoAtivacao||!data.lpaCompleto)throw Error('Envie a imagem original de um QR eSIM válido.');upload={arquivo_qr:filePath,smdp:data.smdp,codigo_ativacao:data.codigoAtivacao,codigo_confirmacao:data.codigoConfirmacao,lpa_completo:data.lpaCompleto,lpa_hash:data.hash};}
   return tx(d.filename,async({get,run})=>{
    const r=await get('SELECT * FROM esim_qr_reviews WHERE id=?',[Number(id)]);if(!r)throw Error('Solicitação não encontrada.');if(['approved','failed'].includes(r.state))return r;if(r.state!=='requested')throw Error('Solicitação já analisada ou envio em andamento.');
-   const order=await get('SELECT * FROM pedidos WHERE id=?',[r.order_id]);if(!order||order.status==='CANCELADO')throw Error('Pedido cancelado.');const old=JSON.parse(r.original_json);
+   const order=await get('SELECT * FROM pedidos WHERE id=?',[r.order_id]);if(!order||order.status==='CANCELADO')throw Error('Pedido cancelado.');const old=JSON.parse(r.original_json);if(!old.plano_id&&old.id){const bound=await get('SELECT plano_id FROM esim_estoque WHERE id=?',[old.id]);if(bound?.plano_id)old.plano_id=bound.plano_id;}
    let item=upload;
-   if(!item){item=await get("SELECT * FROM esim_estoque WHERE id=? AND status='DISPONIVEL' AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) AND COALESCE(ddd,'')=?",[Number(stockId),old.nome_plano,String(old.ddd||'')]);if(!item)throw Error('Escolha uma unidade disponível do mesmo plano e DDD.');if(!item.lpa_hash||!item.smdp||!item.codigo_ativacao)throw Error('QR do estoque sem dados de ativação válidos.');}
+   if(!item){item=await get("SELECT * FROM esim_estoque WHERE id=? AND status='DISPONIVEL' AND (plano_id=? OR (? IS NULL AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)))) AND COALESCE(ddd,'')=?",[Number(stockId),old.plano_id||null,old.plano_id||null,old.nome_plano,String(old.ddd||'')]);if(!item)throw Error('Escolha uma unidade disponível do mesmo plano e DDD.');if(old.plano_id&&Number(item.plano_id)!==Number(old.plano_id))throw Error('Selecione a mesma oferta, com o mesmo pacote de internet.');if(!item.lpa_hash||!item.smdp||!item.codigo_ativacao)throw Error('QR do estoque sem dados de ativação válidos.');}
    if(old.lpa_hash&&old.lpa_hash===item.lpa_hash)throw Error('A substituição precisa ter um QR diferente do original.');
    if(upload&&await get('SELECT id FROM esim_estoque WHERE lpa_hash=?',[upload.lpa_hash]))throw Error('QR já cadastrado no estoque. Selecione a unidade pelo estoque.');
    if(upload&&await get("SELECT order_id FROM esim_original_qr_archive WHERE json_extract(item_json,'$.lpa_hash')=?",[upload.lpa_hash]))throw Error('QR já vinculado a outro pedido.');
    if(upload&&await get('SELECT order_id FROM esim_manual_fulfillment WHERE qr_hash=?',[upload.lpa_hash]))throw Error('QR já vinculado a uma entrega manual.');
    const duplicate=await get("SELECT id FROM esim_qr_reviews WHERE id<>? AND replacement_json IS NOT NULL AND json_extract(replacement_json,'$.lpa_hash')=?",[r.id,item.lpa_hash]);if(duplicate)throw Error('QR já vinculado a outra troca.');
    if(!upload){const claim=await run("UPDATE esim_estoque SET status='RESERVADO',pedido_id=?,revenda_id=? WHERE id=? AND status='DISPONIVEL'",[r.order_id,r.customer_id,item.id]);if(!claim.changes)throw Error('Unidade indisponível.');}
-   item={...item,nome_plano:old.nome_plano,ddd:old.ddd,pedido_id:r.order_id};
+   item={...item,offer:old.offer,plano_id:old.plano_id||item.plano_id,nome_plano:old.nome_plano,ddd:old.ddd,pedido_id:r.order_id};
    await run('INSERT OR IGNORE INTO esim_original_qr_archive(order_id,item_json) VALUES(?,?)',[r.order_id,JSON.stringify(old)]);
    if(old.id)await run("UPDATE esim_estoque SET status='EM_ANALISE' WHERE id=? AND pedido_id=? AND status='VENDIDO'",[old.id,r.order_id]);
    await run("UPDATE esim_qr_reviews SET state='approved',replacement_json=?,stock_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",[JSON.stringify(item),upload?null:item.id,r.id]);return get('SELECT * FROM esim_qr_reviews WHERE id=?',[r.id]);
