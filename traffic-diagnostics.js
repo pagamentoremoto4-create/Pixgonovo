@@ -1,0 +1,19 @@
+'use strict';
+const fs=require('fs'),path=require('path'),net=require('net'),tls=require('tls');
+function createTrafficDiagnostics({dir,now=Date.now,log=console.log,interval=300000}={}){
+ const file=path.join(dir,'traffic-diagnostics.json');let saved={days:{}};try{saved=JSON.parse(fs.readFileSync(file,'utf8'));}catch(_){}if(!saved.days)saved={days:{}};
+ const sockets=new WeakMap();let installed=false,timer;const nativeConnect=net.Socket.prototype.connect,nativeWrite=net.Socket.prototype.write,nativeTlsWrite=tls.TLSSocket.prototype.write;
+ function day(){const key=new Date(now()-10800000).toISOString().slice(0,10);return saved.days[key]||(saved.days[key]={hosts:{},media:{},egressBytes:0});}
+ function host(s){let h=s.servername||sockets.get(s)||'';h=String(h).toLowerCase().replace(/[^a-z0-9.:-]/g,'').slice(0,120);return h||null;}
+ function count(s,chunk,encoding){const h=host(s);if(!h)return;const d=day(),k=Object.hasOwn(d.hosts,h)||Object.keys(d.hosts).length<100?h:'other';const row=d.hosts[k]||(d.hosts[k]={payloadBytes:0,writes:0});row.payloadBytes+=Buffer.isBuffer(chunk)||ArrayBuffer.isView(chunk)?chunk.byteLength:typeof chunk==='string'?Buffer.byteLength(chunk,typeof encoding==='string'?encoding:'utf8'):0;row.writes++;}
+ function network(){try{return fs.readFileSync('/proc/net/dev','utf8').split('\n').slice(2).filter(x=>x.includes(':')&&x.split(':')[0].trim()!=='lo').reduce((a,x)=>a+Number(x.split(':')[1].trim().split(/\s+/)[8]),0);}catch(_){return null}}
+ let lastNetwork=network();
+ function sample(){const n=network();if(n!=null&&lastNetwork!=null&&n>=lastNetwork)day().egressBytes+=n-lastNetwork;lastNetwork=n;}
+ function flush(){sample();const keys=Object.keys(saved.days).sort();while(keys.length>31)delete saved.days[keys.shift()];try{fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(file+'.tmp',JSON.stringify(saved));fs.renameSync(file+'.tmp',file);}catch(e){log('TRAFFIC_DIAGNOSTIC_ERROR',e.code||'WRITE_FAILED');}}
+ function media(channel,sourceBytes,sentBytes,ok=true,cached=false){const d=day(),r=d.media[channel]||(d.media[channel]={attempts:0,success:0,sourceBytes:0,payloadBytes:0,cached:0});r.attempts++;r.success+=ok?1:0;r.sourceBytes+=sourceBytes;r.payloadBytes+=sentBytes;r.cached+=cached?1:0;}
+ function install(){if(installed)return;installed=true;net.Socket.prototype.connect=function(...args){let a=args[0];if(Array.isArray(a))a=a[0];const h=typeof a==='object'?a?.host:typeof args[1]==='string'?args[1]:null;if(h)sockets.set(this,h);return nativeConnect.apply(this,args)};net.Socket.prototype.write=function(c,e,...args){if(!(this instanceof tls.TLSSocket))count(this,c,e);return nativeWrite.call(this,c,e,...args)};tls.TLSSocket.prototype.write=function(c,e,...args){count(this,c,e);return nativeTlsWrite.call(this,c,e,...args)};timer=setInterval(()=>{flush();const d=day();log('TRAFFIC_DIAGNOSTIC',JSON.stringify({date:new Date(now()-10800000).toISOString().slice(0,10),egressBytes:d.egressBytes}));for(const [host,usage]of Object.entries(d.hosts).sort((a,b)=>b[1].payloadBytes-a[1].payloadBytes).slice(0,10))log('TRAFFIC_HOST',JSON.stringify({host,...usage}));for(const [channel,usage]of Object.entries(d.media))log('TRAFFIC_MEDIA',JSON.stringify({channel,...usage}));},interval);timer.unref?.();}
+ function close(){if(timer)clearInterval(timer);if(installed){net.Socket.prototype.connect=nativeConnect;net.Socket.prototype.write=nativeWrite;tls.TLSSocket.prototype.write=nativeTlsWrite;installed=false}flush();}
+ function snapshot(){sample();return {updatedAt:new Date(now()).toISOString(),measurement:'egressBytes: saída observada nas interfaces do contêiner desde a medição. hosts.payloadBytes: bytes de aplicação por destino, sem overhead TLS/TCP; não somar as duas medidas. media: envios de anúncios instrumentados. Sem mensagens, números ou chaves.',days:saved.days};}
+ return {install,close,flush,snapshot,media};
+}
+module.exports={createTrafficDiagnostics};

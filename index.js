@@ -1,6 +1,9 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.32';
+const APP_RELEASE='10.1.33';
+const runtimeReliability=require('./runtime-reliability');
+const {createTrafficDiagnostics}=require('./traffic-diagnostics');
+const {createAnnouncementMedia,createAnnouncementGuard,createMediaUploadCache}=require('./announcement-media');
 let ESIM_OFFERS_READY=false;
 const {createWhatsAppMenu,replyId:whatsAppMenuReplyId}=require('./whatsapp-menu-premium');
 const {createWhatsAppUiTest,testReplyId:whatsAppUiTestReplyId}=require('./whatsapp-ui-test');
@@ -63,6 +66,10 @@ const MISTICPAY_API = 'https://api.misticpay.com/api';
 // Configure DATA_DIR=/data no Render e crie o Disk com mount path /data.
 const DATA_DIR = process.env.DATA_DIR || (fs.existsSync('/data') ? '/data' : __dirname);
 const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'database.db');
+const trafficDiagnostics=createTrafficDiagnostics({dir:DATA_DIR});
+if(process.env.TRAFFIC_DIAGNOSTICS!=='0')trafficDiagnostics.install();
+const announcementMedia=createAnnouncementMedia({sharp,metrics:trafficDiagnostics});
+const announcementGuard=createAnnouncementGuard({run,get});
 const DB_DIR = path.dirname(DB_PATH);
 const BACKUP_DIR = process.env.BACKUP_DIR || path.join(DATA_DIR, 'backups');
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -3096,7 +3103,7 @@ function page(title, body, options={}) {
   const bgMode = ['strong','soft','none'].includes(options.bgModeOverride) ? options.bgModeOverride : PAINEL_BG_MODE;
   const efeitos = typeof options.effectsOverride === 'boolean' ? options.effectsOverride : PAINEL_EFEITOS;
   const isProTheme = ['central-hacker-pro','command-blue','cyber-purple','security-red','gold-premium'].includes(themeId);
-  const sidebarHtml = isProTheme ? `<aside class="side pro-side" id="adminSide"><div class="pro-logo"><div class="pro-lock">🔐</div><div><strong>CENTRAL<br><em>UNLOCKER</em></strong><small>UNLOCK EVERYTHING</small></div></div><nav class="pro-nav"><a href="/admin">⌂ <span>Dashboard</span></a><a href="/admin/pedidos">▣ <span>Pedidos</span></a><a href="/admin/dados-internos-imei">⌕ <span>Base Dados IMEI</span></a><a href="/admin/revendas">♙ <span>Clientes</span></a><a href="/admin/servicos">⚒ <span>Serviços</span></a><a href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a><a href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a><a href="/admin/esim">▤ <span>eSIM</span></a><a href="/admin/esim-compartilhado">⇄ <span>Estoque compartilhado</span></a><a href="/admin/mensagens">◉ <span>Mensagens</span></a><a href="/admin/comunidade">📣 Canais e vendas</a><a href="/admin/anuncios">◈ <span>Anúncios automáticos</span></a><a href="/admin/financeiro">◉ <span>Financeiro</span></a><a href="/admin/pagamentos-config">▣ <span>Formas de pagamento</span></a><a href="/admin/relatorios">▥ <span>Relatórios</span></a><a href="/admin/backup">▤ <span>Backup</span></a><a href="/admin/whatsapp">◉ <span>Conectar WhatsApp</span></a><a href="/admin/destinatarios-avisos">♢ <span>Destinatários de avisos</span></a><a href="/admin/temas">◈ <span>Temas do Painel</span></a><a href="/admin/premium">⭐ Assinaturas Premium</a><a href="/admin/apis">🔌 <span>APIs</span></a><a href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a><a href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a><a href="/admin/config">⚙ <span>Configurações</span></a><a href="/admin/logout">↪ <span>Sair</span></a></nav><div class="pro-quote-card"><img src="/theme-banner/central-hacker-pro-side.jpg?v=106" alt="Hacker CentralUnlocker"><blockquote>“A persistência<br>é o caminho do êxito.”</blockquote><small>— Central Unlocker</small></div></aside>` : `<aside class="side" id="adminSide"><div class="brand"><span class="brand-text">CentralUnlocker</span></div><div class="nav-title">Painel</div><a href="/admin">📊 <span>Dashboard</span></a><a href="/admin/pedidos">📋 <span>Pedidos</span></a><a href="/admin/dados-internos-imei">🔎 <span>Base Dados IMEI</span></a><a href="/admin/revendas">👥 <span>Clientes</span></a><a href="/admin/servicos">🛠 <span>Serviços</span></a><a href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a><a href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a><a href="/admin/esim">📱 <span>eSIM</span></a><a href="/admin/esim-compartilhado">🔗 <span>Estoque compartilhado</span></a><a href="/admin/mensagens">📢 <span>Mensagens</span></a><a href="/admin/comunidade">📣 Canais e vendas</a><a href="/admin/anuncios">📣 <span>Anúncios automáticos</span></a><a href="/admin/financeiro">💰 <span>Financeiro</span></a><a href="/admin/pagamentos-config">💳 <span>Formas de pagamento</span></a><a href="/admin/relatorios">📈 <span>Relatórios</span></a><a href="/admin/backup">💾 <span>Backup</span></a><div class="nav-title">Sistema</div><a href="/admin/whatsapp">📲 <span>Conectar WhatsApp</span></a><a href="/admin/destinatarios-avisos">🔔 <span>Destinatários de avisos</span></a><a href="/admin/temas">🎨 <span>Temas do Painel</span></a><a href="/admin/apis">🔌 <span>APIs</span></a><a href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a><a href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a><a href="/admin/config">⚙️ <span>Configurações</span></a><a href="/admin/logout">🚪 <span>Sair</span></a><div class="side-profile"><b>Admin Master</b></div></aside>`;
+  const sidebarHtml = isProTheme ? `<aside class="side pro-side" id="adminSide"><div class="pro-logo"><div class="pro-lock">🔐</div><div><strong>CENTRAL<br><em>UNLOCKER</em></strong><small>UNLOCK EVERYTHING</small></div></div><nav class="pro-nav"><a href="/admin">⌂ <span>Dashboard</span></a><a href="/admin/pedidos">▣ <span>Pedidos</span></a><a href="/admin/dados-internos-imei">⌕ <span>Base Dados IMEI</span></a><a href="/admin/revendas">♙ <span>Clientes</span></a><a href="/admin/servicos">⚒ <span>Serviços</span></a><a href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a><a href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a><a href="/admin/esim">▤ <span>eSIM</span></a><a href="/admin/esim-compartilhado">⇄ <span>Estoque compartilhado</span></a><a href="/admin/mensagens">◉ <span>Mensagens</span></a><a href="/admin/comunidade">📣 Canais e vendas</a><a href="/admin/anuncios">◈ <span>Anúncios automáticos</span></a> <a href="/admin/diagnostico-trafego">📊 Tráfego</a><a href="/admin/financeiro">◉ <span>Financeiro</span></a><a href="/admin/pagamentos-config">▣ <span>Formas de pagamento</span></a><a href="/admin/relatorios">▥ <span>Relatórios</span></a><a href="/admin/backup">▤ <span>Backup</span></a><a href="/admin/whatsapp">◉ <span>Conectar WhatsApp</span></a><a href="/admin/destinatarios-avisos">♢ <span>Destinatários de avisos</span></a><a href="/admin/temas">◈ <span>Temas do Painel</span></a><a href="/admin/premium">⭐ Assinaturas Premium</a><a href="/admin/apis">🔌 <span>APIs</span></a><a href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a><a href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a><a href="/admin/config">⚙ <span>Configurações</span></a><a href="/admin/logout">↪ <span>Sair</span></a></nav><div class="pro-quote-card"><img src="/theme-banner/central-hacker-pro-side.jpg?v=106" alt="Hacker CentralUnlocker"><blockquote>“A persistência<br>é o caminho do êxito.”</blockquote><small>— Central Unlocker</small></div></aside>` : `<aside class="side" id="adminSide"><div class="brand"><span class="brand-text">CentralUnlocker</span></div><div class="nav-title">Painel</div><a href="/admin">📊 <span>Dashboard</span></a><a href="/admin/pedidos">📋 <span>Pedidos</span></a><a href="/admin/dados-internos-imei">🔎 <span>Base Dados IMEI</span></a><a href="/admin/revendas">👥 <span>Clientes</span></a><a href="/admin/servicos">🛠 <span>Serviços</span></a><a href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a><a href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a><a href="/admin/esim">📱 <span>eSIM</span></a><a href="/admin/esim-compartilhado">🔗 <span>Estoque compartilhado</span></a><a href="/admin/mensagens">📢 <span>Mensagens</span></a><a href="/admin/comunidade">📣 Canais e vendas</a><a href="/admin/anuncios">📣 <span>Anúncios automáticos</span></a><a href="/admin/financeiro">💰 <span>Financeiro</span></a><a href="/admin/pagamentos-config">💳 <span>Formas de pagamento</span></a><a href="/admin/relatorios">📈 <span>Relatórios</span></a><a href="/admin/backup">💾 <span>Backup</span></a><div class="nav-title">Sistema</div><a href="/admin/whatsapp">📲 <span>Conectar WhatsApp</span></a><a href="/admin/destinatarios-avisos">🔔 <span>Destinatários de avisos</span></a><a href="/admin/temas">🎨 <span>Temas do Painel</span></a><a href="/admin/apis">🔌 <span>APIs</span></a><a href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a><a href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a><a href="/admin/config">⚙️ <span>Configurações</span></a><a href="/admin/logout">🚪 <span>Sair</span></a><div class="side-profile"><b>Admin Master</b></div></aside>`;
   const headerHtml = isProTheme ? `<div class="admin-head pro-head"><button type="button" class="menu-toggle" id="menuToggle" aria-label="Abrir ou recolher menu">☰</button><div class="pro-search">⌕ <span>Buscar no sistema...</span></div><div class="pro-head-items"><span>🟢 <b>BOT WHATSAPP</b><small>Conectado</small></span><span>◷ <b class="head-clock" id="headClock"></b></span><span>🔔</span><span class="pro-admin">🧑‍💻 <b>Admin</b><small>MASTER</small></span></div></div>` : `<div class="admin-head"><button type="button" class="menu-toggle" id="menuToggle" aria-label="Abrir ou recolher menu">☰</button><div class="head-brand"><b>CentralUnlocker</b><span>Central de administração</span></div><div class="head-status"><span class="system-dot" id="systemDot"></span><span id="systemText">Sistema online</span><span class="head-clock" id="headClock"></span></div></div>`;
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeHtml(title)}</title>
   <style>
@@ -3765,7 +3772,7 @@ async function heroEditOrderMessage(reference,card){
     // Use the original sending session, never another connected account.
     const sessao=reference.sessionId?whatsappSessoes.get(Number(reference.sessionId)):null;
     const sock=reference.sessionId?(sessao?.conectado?sessao.socket:null):(conectado?whatsappSocket:null);
-    if(!sock)throw new Error('Sessão original do WhatsApp desconectada.');
+    if(!sock){const e=new Error('Sessão original do WhatsApp desconectada.');e.code='HERO_SESSION_OFFLINE';throw e;}
     if(Date.now()-Number(reference.sentAt)>14*60*1000){
       const error=new Error('Prazo de edição do WhatsApp encerrado.');error.cannotEdit=true;throw error;
     }
@@ -4059,6 +4066,7 @@ async function heroFinishOrder(jid,id){await heroPedidosInit();return heroLifecy
 let heroSyncExternalRunning=false;
 async function heroSyncExternal(){await heroPedidosInit();return heroLifecycle().sync();}
 let heroStatusUpdatesRunning=false;
+const heroCardRetryAfter=new Map();
 async function heroStatusUpdates(){
   if(heroStatusUpdatesRunning)return;
   heroStatusUpdatesRunning=true;
@@ -4073,11 +4081,13 @@ async function heroStatusUpdates(){
     for(const notification of legacyPending)await heroQueueExternalUpdate(notification.order_id);
     const orders=await all("SELECT o.id,o.status,e.state AS event_state,e.delivered AS event_delivered FROM hero_sms_orders o LEFT JOIN hero_sms_message_refs r ON r.order_id=o.id LEFT JOIN hero_sms_external_events e ON e.order_id=o.id WHERE o.payment_method!='external' AND (o.activation_id IS NOT NULL OR e.delivered=0) AND o.status IN ('number_received','sms_received','canceled','finished','replace_pending','replace_uncertain','cancel_pending','finish_pending','test_closed') AND (r.order_id IS NOT NULL OR o.status='number_received' OR e.delivered=0) ORDER BY o.id DESC LIMIT 300");
     for(const o of orders){
+      if((heroCardRetryAfter.get(o.id)||0)>Date.now())continue;
       try{
         await heroUpdateOrderCard(o.id,{createIfMissing:o.status==='number_received'||o.event_delivered===0});
         if(o.event_delivered===0)await run('UPDATE hero_sms_external_events SET delivered=1 WHERE order_id=? AND state=?',[o.id,o.event_state]);
         await run('UPDATE hero_sms_notifications SET delivered=1 WHERE order_id=?',[o.id]);
-      }catch(e){console.log('Hero card #'+o.id,String(e.message).slice(0,120));}
+        heroCardRetryAfter.delete(o.id);
+      }catch(e){if(e.code==='HERO_SESSION_OFFLINE')heroCardRetryAfter.set(o.id,Date.now()+300000);else heroCardRetryAfter.delete(o.id);if(heroCardRetryAfter.size>1000)heroCardRetryAfter.delete(heroCardRetryAfter.keys().next().value);console.log('Hero card #'+o.id,String(e.message).slice(0,120));}
     }
   }finally{heroStatusUpdatesRunning=false;}
 }
@@ -5100,7 +5110,7 @@ async function enviarTelegramCentral(campanha, texto, imagemPath) {
     total++;
     try{
       const opts = await opcoesCompraTelegram(campanha);
-      if(imagemPath) await tgBot.sendPhoto(String(r.telegram_id),fs.createReadStream(imagemPath),{caption:texto,...opts});
+      if(imagemPath) await announcementMedia.telegram(tgBot,String(r.telegram_id),imagemPath,{caption:texto,...opts});
       else await tgBot.sendMessage(String(r.telegram_id),texto,opts);
       enviadas++;
     }catch(e){falhas++;console.log('⚠️ V108 TELEGRAM ANÚNCIO:',e.message);}
@@ -5113,7 +5123,8 @@ async function enviarUmGrupoCentral(campanha, grupoId, texto, imagemPath){
   const sessao=await sessaoParaAnuncios();
   if(!sessao?.socket||!sessao.conectado) throw new Error('Nenhum WhatsApp habilitado para Anúncios em Grupos está conectado.');
   const imagemBuffer=imagemPath?fs.readFileSync(imagemPath):null;
-  await sessao.socket.sendMessage(String(grupoId),imagemBuffer?{image:imagemBuffer,caption:texto}:{text:texto});
+  const fingerprint=crypto.createHash('sha256').update(texto).update(imagemBuffer||'').digest('hex');
+  await announcementGuard('wa:'+campanha.id+':'+String(grupoId)+':'+fingerprint,()=>announcementMedia.whatsapp(sessao.socket,String(grupoId),imagemBuffer?{image:imagemBuffer,caption:texto}:{text:texto}));
   return true;
 }
 async function enviarExtrasRodadaCentral(campanha,texto,imagemPath){
@@ -5145,7 +5156,7 @@ async function enviarGruposCentral(campanha,texto,imagemPath){
   // V112: o administrador digita um intervalo FIXO em minutos entre os grupos.
   const intervaloMinutos=Math.max(1,Math.min(1440,Number(campanha.intervalo_grupos_minutos||5)));
   for(let i=0;i<grupos.length;i++){
-    try{ await sessao.socket.sendMessage(grupos[i],imagemBuffer?{image:imagemBuffer,caption:texto}:{text:texto}); enviadas++; }
+    try{ await announcementMedia.whatsapp(sessao.socket,grupos[i],imagemBuffer?{image:imagemBuffer,caption:texto}:{text:texto}); enviadas++; }
     catch(e){falhas++;console.log('❌ V112 GRUPO:',grupos[i],e.message);}
     if(i<grupos.length-1) await dormir(intervaloMinutos*60*1000);
   }
@@ -5281,7 +5292,8 @@ async function processarAnunciosAutomaticos() {
         }
       } catch (e) {
         console.log('❌ V113 ANÚNCIO AUTOMÁTICO:', campanha.id, e.message);
-        await run(`UPDATE campanhas_anuncios SET proximo_envio=datetime('now','+10 minutes'),ultima_falhas=ultima_falhas+1,ultima_detalhes=?,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,[e.message,campanha.id]);
+        const horas=String(campanha.modo_envio||'').toUpperCase()==='RECORRENTE'?Math.max(1,Number(campanha.recorrencia_horas||24)):1;
+        await run(`UPDATE campanhas_anuncios SET proximo_envio=datetime('now',?),ultima_falhas=ultima_falhas+1,ultima_detalhes=?,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,['+'+horas+' hours',String(e.message).slice(0,500),campanha.id]);
       } finally {
         anunciosCentraisEmEnvio.delete(campanha.id);
       }
@@ -11392,7 +11404,7 @@ async function carregarSessoesWhatsApp() {
   const ids = new Set(rows.map(r => Number(r.id)));
   for (const row of rows) criarRuntimeSessaoWhatsApp(row);
   for (const [id, sessao] of whatsappSessoes) {
-    if (!ids.has(id) && !sessao.conectado && !sessao.iniciando) whatsappSessoes.delete(id);
+    if(!ids.has(id)){sessao.ativo=false;if(sessao.timer)clearTimeout(sessao.timer);sessao.timer=null;if(!sessao.iniciando){if(whatsappSocket===sessao.socket){whatsappSocket=null;conectado=false;whatsappStatus='DESCONECTADO';}try{sessao.socket?.end?.(new Error('Sessão desativada no painel'));}catch(_){}sessao.socket=null;sessao.conectado=false;whatsappSessoes.delete(id);}}
   }
   whatsappSessoesCarregadas = true;
   return rows;
@@ -11424,7 +11436,7 @@ async function confirmarCredenciaisRegistradasWhatsApp(state, saveCreds, session
 }
 
 function sessaoWhatsAppPodeTentarAutomatico(sessao) {
-  if (!sessao || sessao.bloqueioVersao) return false;
+  if (!sessao || !sessao.ativo || sessao.bloqueioVersao || runtimeReliability.authRejected(sessao) || sessao.status==='SESSAO_EXPIRADA') return false;
   // V151: reconexão automática só existe para sessão realmente registrada.
   // creds.json parcial/número salvo NÃO autorizam um novo socket de registro.
   // Isso evita dois sockets concorrentes enquanto o QR ainda está aguardando leitura.
@@ -11464,8 +11476,10 @@ function agendarReconexaoSessaoMulti(sessao, atrasoForcado = null) {
 async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
   if (!WHATSAPP_ENABLED || !['baileys','qrcode'].includes(WHATSAPP_PROVIDER)) return;
   const row = await get('SELECT * FROM whatsapp_sessoes WHERE id=? AND ativo=1', [Number(id)]);
-  if (!row) throw new Error('Sessão de WhatsApp não encontrada.');
+  if (!row) {const stale=whatsappSessoes.get(Number(id));if(stale){stale.ativo=false;if(stale.timer)clearTimeout(stale.timer);stale.timer=null;}throw new Error('Sessão de WhatsApp não encontrada ou desativada.');}
   const sessao = criarRuntimeSessaoWhatsApp(row);
+  if(opcoes.automatico&&!sessaoWhatsAppPodeTentarAutomatico(sessao))return;
+  if(opcoes.modo==='qr')runtimeReliability.clearAuthBlock(sessao);
   if (sessao.iniciando) return;
   // V151: enquanto existir um socket vivo, nenhuma outra rotina (watchdog, timer
   // ou novo clique) pode criar outro socket para a mesma sessão.
@@ -11500,7 +11514,7 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
       auth: state, logger: v237LoggerBaileys(pino, sessao.nome), printQRInTerminal: false,
       ...(versaoWeb ? { version: versaoWeb } : {}),
       browser: baileys.Browsers?.ubuntu ? baileys.Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04.4'],
-      markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false,
+      mediaCache:createMediaUploadCache(), markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false,
       connectTimeoutMs: 30000, defaultQueryTimeoutMs: 30000, keepAliveIntervalMs: 20000, retryRequestDelayMs: 500
     });
     sessao.socket = socketAtual;
@@ -11529,6 +11543,8 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
           // que o WhatsApp confirma a autenticação. Evita sessão conectada apenas
           // em memória e perdida após restart/deploy.
           try { await v237SalvarCredenciaisWA(sessao.sessionDir, saveCreds, sessao.nome); } catch (e) { console.log(`⚠️ V94 SAVE CREDS #${sessao.id}:`, e.message); }
+          runtimeReliability.clearAuthBlock(sessao);
+          heroCardRetryAfter.clear();
           marcarSessaoWhatsAppConectada(sessao.sessionDir);
           sessao.bloqueioVersao = false; sessao.qrReinicios = 0; sessao.reconexaoTentativas = 0; sessao.ultimaConexaoEm = Date.now(); sessao.conectado = true; sessao.qr = null; sessao.status = 'CONECTADO'; sessao.erro = '';
           await atualizarNumeroSessaoMulti(sessao, jidToNumber(socketAtual?.user?.id || ''));
@@ -11553,6 +11569,7 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
           try { registradaAgora = !!(state?.creds?.registered || sessaoWhatsAppTemCredenciaisRestauraveis(sessao.sessionDir)); } catch (_) { registradaAgora = !!state?.creds?.registered; }
           console.log(`🔎 V151 CLOSE ${sessao.nome}: socket=#${socketGeneration} code=${code ?? 'sem-codigo'} registered=${registradaAgora} mode=${sessao.connectionMode} msg=${motivo}`);
 
+          if(Number(code)===401||loggedOut){runtimeReliability.rejectAuth(sessao,code||401);emitirStatusSessaoMulti(sessao);return;}
           if(Number(code)===405){
             whatsappVersionResolver.reject(versaoWeb);
             sessao.erro='WhatsApp recusou a versão de conexão (405). As credenciais foram preservadas.';
@@ -11791,6 +11808,7 @@ async function destinatariosStatusConhecidos() {
 }
 
 async function publicarStatusWhatsApp({ texto='', imagemBuffer=null }) {
+  if(imagemBuffer)imagemBuffer=await announcementMedia.prepare(imagemBuffer);
   const sessoes = await obterSessoesStatusConectadas();
   if (!sessoes.length) throw new Error('Nenhum WhatsApp com a função Anúncios no Status está conectado.');
   const statusJidList = await destinatariosStatusConhecidos();
@@ -11854,7 +11872,7 @@ async function iniciarWhatsAppExtra(key, opcoes = {}) {
     const socketAtual = makeWASocket({ auth: state, logger: v237LoggerBaileys(pino, sessao.label), printQRInTerminal: false,
       ...(versaoWeb ? { version: versaoWeb } : {}),
       browser: baileys.Browsers?.ubuntu ? baileys.Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04.4'],
-      markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false, connectTimeoutMs: 30000, defaultQueryTimeoutMs: 30000, keepAliveIntervalMs: 20000 });
+      mediaCache:createMediaUploadCache(), markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false, connectTimeoutMs: 30000, defaultQueryTimeoutMs: 30000, keepAliveIntervalMs: 20000 });
     sessao.socket = socketAtual;
     socketAtual.ev.on('creds.update', async () => { try { await v237SalvarCredenciaisWA(sessao.sessionDir, saveCreds, sessao.label); } catch (e) { console.log(`⚠️ V150 SAVE CREDS ${sessao.label}:`, e.message); } });
     socketAtual.ev.on('connection.update', async update => {
@@ -11995,7 +12013,7 @@ async function executarCampanhaAds({ grupoIds, texto, imagemBuffer, intervaloSeg
     for (let i=0; i<grupoIds.length; i++) {
       if (cancelarCampanhaAds) { progressoCampanhaAds.status = 'CANCELADA'; break; }
       const id = grupoIds[i]; progressoCampanhaAds.grupoAtual = nomes.get(id) || id;
-      try { const payload = imagemBuffer ? { image: imagemBuffer, caption: texto || '' } : { text: texto || '' }; await sessao.socket.sendMessage(id, payload); progressoCampanhaAds.enviados++; }
+      try { const payload = imagemBuffer ? { image: imagemBuffer, caption: texto || '' } : { text: texto || '' }; await announcementMedia.whatsapp(sessao.socket,id,payload); progressoCampanhaAds.enviados++; }
       catch (e) { progressoCampanhaAds.falhas++; console.log('❌ CAMPANHA GRUPO:', id, e.message); }
       io.emit('campanha-ads-progresso', progressoCampanhaAds);
       if (i < grupoIds.length - 1 && !cancelarCampanhaAds) await dormir(intervaloSegundos * 1000);
@@ -12063,7 +12081,7 @@ async function executarCampanhaAdsAvancada(campanha, origem='agendada') {
     for(let i=0;i<grupos.length;i++){
       if(cancelarCampanhaAds){progressoCampanhaAds.status='CANCELADA';break;}
       const id=grupos[i]; progressoCampanhaAds.grupoAtual=nomes.get(id)||id;
-      try { await sessao.socket.sendMessage(id, imagemBuffer?{image:imagemBuffer,caption:campanha.mensagem||''}:{text:campanha.mensagem||''}); progressoCampanhaAds.enviados++; }
+      try { await announcementMedia.whatsapp(sessao.socket,id,imagemBuffer?{image:imagemBuffer,caption:campanha.mensagem||''}:{text:campanha.mensagem||''}); progressoCampanhaAds.enviados++; }
       catch(e){ progressoCampanhaAds.falhas++; console.log('❌ CAMPANHA AUTOMÁTICA GRUPO:',id,e.message); }
       io.emit('campanha-ads-progresso',progressoCampanhaAds);
       if(i<grupos.length-1&&!cancelarCampanhaAds) await dormir(intervaloAleatorio(campanha.intervalo_min,campanha.intervalo_max)*1000);
@@ -13815,6 +13833,8 @@ function consultaLoginStatus(){
 
 // Todas as rotas administrativas, inclusive os dados internos e downloads, exigem login.
 app.use('/admin', basicAuth);
+app.get('/admin/diagnostico-trafego.json',(req,res)=>res.set('Cache-Control','no-store').json(trafficDiagnostics.snapshot()));
+app.get('/admin/diagnostico-trafego',(req,res)=>res.type('html').send('<!doctype html><html lang="pt-BR"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Diagnóstico de tráfego</title><body style="font:16px system-ui;padding:24px;background:#102033;color:white"><h1>Diagnóstico de tráfego</h1><p>Saída do contêiner e volume de aplicação por destino. Não somar as duas medidas. Somente dados após esta atualização.</p><p><a style="color:#8fe1cd" href="/admin/diagnostico-trafego.json">Baixar dados JSON</a></p><pre id="data" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><script>fetch("/admin/diagnostico-trafego.json").then(r=>r.json()).then(j=>document.getElementById("data").textContent=JSON.stringify(j,null,2))</script></body></html>'));
 app.use('/admin/esim',(req,res,next)=>ESIM_OFFERS_READY?next():res.status(503).send('O catálogo está sendo preparado. Atualize em alguns segundos.'));
 async function whatsappMenuConnection(phone){
  const preferredId=whatsappSessaoPorNumeroCliente.get(normalizarNumeroWhatsApp(phone));
@@ -17695,10 +17715,12 @@ async function conciliarPagamentosDepixPendentes(){
   if(conciliacaoDepixEmAndamento)return;
   conciliacaoDepixEmAndamento=true;
   try{
-    const pendentes=await all(`SELECT * FROM pix_pedidos WHERE gateway='depixpay' AND status IN ('pending','expired') ORDER BY criado_em DESC LIMIT 100`);
+    await addColumnIfMissing('pix_pedidos','conciliado_em','TEXT');
+    const pendentes=await all(`SELECT * FROM pix_pedidos WHERE gateway='depixpay' AND status IN ('pending','expired') AND (conciliado_em IS NULL OR datetime(conciliado_em)<=datetime('now',CASE WHEN status='pending' THEN '-1 minutes' WHEN datetime(criado_em)>=datetime('now','-1 days') THEN '-15 minutes' WHEN datetime(criado_em)>=datetime('now','-7 days') THEN '-6 hours' ELSE '-7 days' END)) ORDER BY COALESCE(conciliado_em,''),criado_em DESC LIMIT 100`);
     for(const p of pendentes){
       const id=String(p.payment_id||'');
-      if(!id)continue;
+      if(!id||!runtimeReliability.depixDue(p))continue;
+      await run("UPDATE pix_pedidos SET conciliado_em=CURRENT_TIMESTAMP WHERE payment_id=? AND gateway='depixpay'",[id]);
       try{
         const resultado=await consultarStatusDepixPay(id);
         if(!resultado){console.log('⚠️ DEPIX CONCILIAÇÃO: consulta sem status validado',id.slice(0,24));continue;}
@@ -17710,7 +17732,7 @@ async function conciliarPagamentosDepixPendentes(){
         }else if(estado==='expired'||estado==='cancelled'||estado==='refunded'){
           // Registra devolução confirmada mesmo se o QR já estava expirado localmente.
           if(estado==='refunded') await run("UPDATE pix_pedidos SET status='refunded' WHERE payment_id=? AND gateway=? AND status IN ('pending','expired')",[id,'depixpay']);
-          else if(estado!=='expired') await run('UPDATE pix_pedidos SET status=? WHERE payment_id=? AND gateway=? AND status=?',[estado,id,'depixpay','pending']);
+          else await run('UPDATE pix_pedidos SET status=? WHERE payment_id=? AND gateway=? AND status=?',[estado,id,'depixpay','pending']);
         }
       }catch(e){console.error('⚠️ DEPIX CONCILIAÇÃO:',id.slice(0,24),e.response?.status||'',e.response?.data?.error||e.message);}
     }

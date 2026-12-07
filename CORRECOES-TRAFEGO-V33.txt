@@ -1,0 +1,66 @@
+CENTRALUNLOCKER 10.1.33 — ESTABILIDADE E TRÁFEGO
+
+INSTALAÇÃO
+Substitua os arquivos do projeto pelos deste pacote e publique no Render.
+Preserve as variáveis de ambiente, o disco /data, o banco e as sessões.
+Execute npm install --no-audit --no-fund no build e npm start no início.
+Esta atualização não foi aplicada automaticamente ao seu serviço Render.
+
+CORREÇÕES
+1. Multissessão WhatsApp: erro 401/loggedOut bloqueia restauração automática,
+   inclusive após restart. Credenciais preservadas. Novo QR Code solicitado
+   explicitamente pelo administrador libera a nova tentativa. Conexão bem
+   sucedida limpa o bloqueio. Quedas transitórias continuam com reconexão.
+2. Sessões removidas/desativadas: runtime e timers são interrompidos; a leitura
+   do banco prevalece antes de restaurar uma conexão.
+3. Hero SMS: histórico dividido em janelas de 13 dias, abaixo do limite de duas
+   semanas; conserva associação de ativação, confirmação e crédito único.
+4. Cartões Hero em sessão offline aguardam cinco minutos entre falhas;
+   reconectar libera a fila imediatamente para a próxima execução. O sistema
+   preserva o pedido e não troca automaticamente a conta remetente.
+5. DePix: estado expired é gravado localmente; novas verificações respeitam
+   intervalos progressivos. Pending: 1 minuto. Expired com menos de 24 horas:
+   15 minutos. Entre 1 e 7 dias: 6 horas. Mais antigo: 7 dias. Webhooks e
+   recuperação de pagamento confirmado continuam funcionando. Nenhum saldo
+   é creditado apenas porque uma cobrança expirou.
+6. Anúncios: falha geral usa a recorrência configurada, substituindo retry fixo
+   de dez minutos. Intervalo normal entre grupos permanece configurável.
+7. Proteção persistente contra envio repetido ao mesmo grupo/campanha/conteúdo
+   em dez minutos. Resultado incerto fica em verificação nesse intervalo;
+   não é reenviado imediatamente. Proteção não equivale a garantia de entrega
+   única em todas as falhas de rede e de armazenamento.
+8. Imagens de anúncios acima de 180 KB: redução a até 1280 px, JPEG qualidade 82,
+   somente quando o resultado é menor. Imagens animadas e QR Codes de pedidos,
+   eSIM e Pix não são comprimidos por esta rotina.
+9. Cache de mídia Baileys por socket, limitado a 12 MB e cinco minutos. Reutiliza
+   metadados de upload quando suportado pela biblioteca, sem cruzar contas.
+10. Anúncios do Telegram reutilizam file_id da foto após o primeiro envio.
+
+DIAGNÓSTICO
+Abra /admin/diagnostico-trafego ou /admin/diagnostico-trafego.json com o login
+normal do painel. Existe também o link Tráfego no menu administrativo.
+Os dados começam a ser medidos depois de instalar a versão 33.
+São guardados em /data/traffic-diagnostics.json por até 31 dias.
+A cada cinco minutos aparecem TRAFFIC_DIAGNOSTIC, TRAFFIC_HOST e TRAFFIC_MEDIA.
+Os valores são acumulados no dia; não some várias linhas do mesmo dia.
+
+- egressBytes: diferença observada nas interfaces do contêiner; não substitui
+  a cobrança oficial e pode incluir outros processos do mesmo contêiner.
+- hosts.payloadBytes: bytes de aplicação observados por destino; não inclui
+  overhead TLS/TCP nem retransmissões. NÃO somar com egressBytes.
+- media: tamanho das mídias e tentativas instrumentadas de anúncios; não é
+  uma contagem completa de todos os tipos de entrega do aplicativo.
+Não registra mensagens, chaves, destinatários de anúncios nem códigos SMS.
+TRAFFIC_DIAGNOSTICS=0 desliga a instrumentação de sockets, se necessário.
+
+VALIDAÇÃO
+415 testes de regressão passaram na suíte atual; testes específicos de
+confiabilidade e teste HTTP de inicialização isolada também passaram.
+A suíte histórica v12-runtime.test.js não integra esta validação: já possuía
+expectativas incompatíveis com as versões anteriores à 33.
+Não foram feitas compras, envios a clientes ou alterações no banco de produção.
+
+ACOMPANHAMENTO
+Depois da instalação, comparar horas equivalentes e o volume de anúncios.
+O consumo histórico não identifica sozinho qual integração enviou cada byte.
+Não há percentual de economia garantido antes de medir a operação real.

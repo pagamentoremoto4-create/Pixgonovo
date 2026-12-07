@@ -104,8 +104,11 @@ function createHeroLifecycle({run,get,all,api,compat,credit,notify=async()=>{},n
    const dates=orders.map(o=>Date.parse(isoTime(o.created_at)||'')).filter(Number.isFinite);
    const from=new Date((dates.length?Math.min(...dates):now())-86400000).toISOString().replace(/\.\d{3}Z$/,'Z');
    const to=new Date(now()).toISOString().replace(/\.\d{3}Z$/,'Z');let found=new Set();
+   const historyStart=Date.parse(from),historyEnd=Date.parse(to);
+   historyWindows: for(let windowStart=historyStart;windowStart<=historyEnd;windowStart+=13*86400000){
+    const windowFrom=new Date(windowStart).toISOString().replace(/\.\d{3}Z$/,'Z'),windowTo=new Date(Math.min(historyEnd,windowStart+13*86400000)).toISOString().replace(/\.\d{3}Z$/,'Z');
    for(let page=1;page<=100;page++){
-    const r=await api('GET','/activations/history?'+new URLSearchParams({from,to,page:String(page),size:'25'}));if(!Array.isArray(r?.data))throw new Error('Histórico Hero inválido.');
+    const r=await api('GET','/activations/history?'+new URLSearchParams({from:windowFrom,to:windowTo,page:String(page),size:'25'}));if(!Array.isArray(r?.data))throw new Error('Histórico Hero inválido.');
     for(const row of r.data){const o=map.get(String(row.id));if(!o)continue;found.add(String(row.id));
      if(row.moreCodes)await sms(o,{text:row.moreCodes,code:(String(row.moreCodes).match(/(?:^|\D)(\d{4,8})(?!\d)/)||[])[1]||null,type:'sms'});
      await run('UPDATE hero_sms_orders SET provider_status=? WHERE id=? AND activation_id=?',[row.status,o.id,String(row.id)]);
@@ -113,8 +116,9 @@ function createHeroLifecycle({run,get,all,api,compat,credit,notify=async()=>{},n
      else if(Number(row.status)===8)await markCanceled(o.id,o.activation_id);
      else if(Number(row.status)===6){await run("UPDATE hero_sms_orders SET status='finished',last_error=NULL WHERE id=? AND activation_id=? AND status NOT IN ('canceled','test_closed')",[o.id,String(row.id)]);await notify(o.id);}
     }
-    if(r.meta?.hasMore===false||(!r.meta?.hasMore&&r.data.length<25)||found.size===map.size)break;
-   }
+    if(found.size===map.size)break historyWindows;
+    if(r.meta?.hasMore===false||(!r.meta?.hasMore&&r.data.length<25))break;
+   }}
   }finally{syncing=false;}
  }
  async function poll(){

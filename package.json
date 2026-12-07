@@ -1,6 +1,6 @@
 {
   "name": "centralunlocker-revendas",
-  "version": "10.1.32",
+  "version": "10.1.33",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
@@ -19,7 +19,8 @@
     "test:ddd": "node --test tests/hero-ddd-test.test.js",
     "test:esim-flow": "node --test tests/esim-after-sales.test.js tests/esim-pix-delivery.test.js",
     "test:esim-offers": "node --test tests/esim-offers.test.js tests/esim-after-sales.test.js tests/esim-pix-delivery.test.js",
-    "test:esim-menu": "node --test tests/esim-menu.test.js"
+    "test:esim-menu": "node --test tests/esim-menu.test.js",
+    "test:reliability": "node --test tests/runtime-reliability.test.js"
   },
   "dependencies": {
     "axios": "^1.7.9",
