@@ -165,3 +165,4 @@ test('history pagination respects maximum 25 and finds a refund beyond the first
  };
  await createHeroLifecycle(f.options).sync();assert.equal((await f.order()).refund_status,'credited');assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,50);
 });
+test('old pending orders query history in windows under two weeks without losing refund checks',async t=>{const f=await fixture(t);await f.run("UPDATE hero_sms_orders SET created_at='2026-01-01 00:00:00' WHERE id=1");f.options.now=()=>Date.parse('2026-03-02T00:00:00Z');const lifecycle=createHeroLifecycle(f.options);await lifecycle.sync();const queries=f.calls.filter(c=>c.url.startsWith('/activations/history?'));assert(queries.length>1);for(const q of queries){const u=new URL(q.url,'https://hero.invalid');assert(new Date(u.searchParams.get('to'))-new Date(u.searchParams.get('from'))<14*86400000)}assert.equal((await f.get('SELECT saldo FROM revendas WHERE id=1')).saldo,25);});
