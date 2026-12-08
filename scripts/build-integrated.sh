@@ -7,4 +7,4 @@ if ! command -v python3 >/dev/null; then
 fi
 python3 -m venv .python-env
 .python-env/bin/python -m pip install --no-cache-dir -r integrated-bot/requirements.txt
-.python-env/bin/python -m py_compile integrated-bot/bot.py integrated-bot/pixgo_mirror.py integrated-bot/sales_notices.py
+.python-env/bin/python -m py_compile integrated-bot/bot.py integrated-bot/pixgo_mirror.py integrated-bot/sales_notices.py integrated-bot/campaign_creatives.py
