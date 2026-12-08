@@ -96,24 +96,62 @@ class Mirror:
         item=json.loads(r['body'])
         return item.get('stock') if item.get('stock') is not None else 1
 
+    def section(self,p):
+        key=p['key'];cat=str(p.get('category','')).upper()
+        if key.startswith('esim:'):return 'ESIM GLOBAL' if any(t in str(p.get('subcategory','')).upper() for t in ('GLOBAL','INTERNACIONAL')) else 'COMPRA ESIM'
+        if key.startswith('hero:'):return 'WHATSAPP SMS'
+        if key.startswith('consulta'):return 'ALUGAR BOT'
+        if 'IPTV' in cat:return 'COMPRA IPTV'
+        if 'RECARGA' in cat:return 'RECARGA'
+        if 'COMPATIBILIDADE' in cat:return 'COMPATIBILIDADE'
+        if cat.startswith('PRODUTOS DIGITAIS') or 'PREMIUM' in cat:return 'ASSINATURA PREMIUM'
+        return 'PRODUTOS'
+
     def markup(self,uid,page=0):
-        products=self.products()
-        categories=sorted({p['category'] for p in products if not p['key'].startswith('hero:')},key=str.casefold)
+        # Keep the original store categories, icons, order and row arrangement.
         kb=types.InlineKeyboardMarkup(row_width=2)
         kb.row(self.s._btn_inline('📲 COMPRA ESIM','mx_esim','primary','btn_icon_esim'))
-        kb.row(self.s._btn_inline('📱 NÚMEROS SMS','mx_sms','primary','btn_icon_whatsapp_sms'))
-        categories=[c for c in categories if c!='COMPRA ESIM']
-        for cat in categories[page*8:(page+1)*8]:
-            code=hashlib.sha256(cat.encode()).hexdigest()[:12]
-            kb.add(types.InlineKeyboardButton(cat[:48],callback_data='mx_cat_'+code+'_0'))
-        nav=[]
-        if page>0:nav.append(types.InlineKeyboardButton('Anterior',callback_data='mx_home_'+str(page-1)))
-        if (page+1)*8<len(categories):nav.append(types.InlineKeyboardButton('Próxima',callback_data='mx_home_'+str(page+1)))
-        if nav:kb.row(*nav)
+        kb.row(self.s._btn_inline('📱 WHATSAPP SMS','mx_sms','primary','btn_icon_whatsapp_sms'))
+        with self.s.db() as c:cats=c.execute("SELECT * FROM categorias WHERE ativo=1 ORDER BY ordem,id").fetchall()
+        seen={'ESIM','COMPRA ESIM','WHATSAPP SMS'};line=[]
+        for c in cats:
+            text=' '.join((c['nome'] or '').split());name=text.upper()
+            if not name or name in seen:continue
+            seen.add(name);emoji=(c['emoji'] or '📦').strip();icon=c['icon_custom_emoji_id'] or '';style=c['estilo'] or 'primary'
+            kwargs={'text':text if icon else emoji+' '+text,'callback_data':'mx_section_'+str(c['id'])}
+            if style in ('primary','success','danger'):kwargs['style']=style
+            if icon:kwargs['icon_custom_emoji_id']=icon
+            try:button=types.InlineKeyboardButton(**kwargs)
+            except (TypeError,ValueError):button=types.InlineKeyboardButton(emoji+' '+text,callback_data=kwargs['callback_data'])
+            if len(text)>=16:
+                if line:kb.row(*line);line=[]
+                kb.row(button)
+            else:
+                line.append(button)
+                if len(line)==2:kb.row(*line);line=[]
+        if line:kb.row(*line)
         kb.row(self.s._btn_inline('💰 Conta / Saldo','mx_wallet','success','btn_icon_carteira'),self.s._btn_inline('📦 Meus pedidos','mx_orders','success','btn_icon_pedidos'))
         kb.row(self.s._btn_inline('👨‍💻 SUPORTE','mx_support','danger','btn_icon_suporte'),self.s._btn_inline('📋 TERMOS','mx_terms','danger','btn_icon_conta'))
         if str(uid)==self.admin:kb.row(self.s._btn_inline('🔐 ADMINISTRAÇÃO','menu_admin','success','btn_icon_admin'))
         return kb
+
+    def section_menu(self,call,name,page=0):
+        items=[p for p in self.products() if self.section(p)==name or str(p.get('category','')).upper()==name]
+        # Keep supplier categories inside the submenu, with short labels and paging.
+        cats=sorted({p['category'] for p in items},key=str.casefold)
+        if len(cats)<=1:return self.category(call,cats[0] if cats else name,0,items=items)
+        page=max(0,min(page,(len(cats)-1)//10));kb=types.InlineKeyboardMarkup()
+        with self.s.db() as c:r=c.execute('SELECT id FROM categorias WHERE UPPER(TRIM(nome))=?',(name.upper(),)).fetchone()
+        sid=r[0] if r else 0
+        for cat in cats[page*10:(page+1)*10]:
+            code=hashlib.sha256(cat.encode()).hexdigest()[:12];label=cat.removeprefix('Produtos digitais / ').strip()
+            kb.add(types.InlineKeyboardButton(label[:48],callback_data='mx_cat_'+code+'_0'))
+        nav=[]
+        if page>0:nav.append(types.InlineKeyboardButton('Anterior',callback_data=f'mx_sectionpage_{sid}_{page-1}'))
+        if (page+1)*10<len(cats):nav.append(types.InlineKeyboardButton('Próxima',callback_data=f'mx_sectionpage_{sid}_{page+1}'))
+        if nav:kb.row(*nav)
+        kb.add(types.InlineKeyboardButton('⬅️ Voltar ao início',callback_data='mx_home_0'))
+        self.s.bot.send_message(call.message.chat.id,'📂 '+name+'\nEscolha uma categoria:',reply_markup=kb)
 
     def home(self,msg,page=0):
         self.ensure_local(msg.from_user)
@@ -124,8 +162,8 @@ class Mirror:
         self.s.menu_cliente=lambda uid=None:self.markup(uid or msg.from_user.id,page)
         self.s.enviar_start(msg.chat.id,msg.from_user.id)
 
-    def category(self,call,category,page=0):
-        items=[p for p in self.products() if p['category']==category]
+    def category(self,call,category,page=0,items=None):
+        if items is None:items=[p for p in self.products() if p['category']==category]
         page=max(0,min(page,max(0,(len(items)-1)//10)))
         kb=types.InlineKeyboardMarkup(row_width=1)
         for p in items[page*10:(page+1)*10]:kb.add(types.InlineKeyboardButton(p['name'][:45]+' • '+self.s.dinheiro(p['price']),callback_data='mx_product_'+str(p['local_id'])))
@@ -163,6 +201,7 @@ class Mirror:
         return self.request('POST','event',payload)
 
     def consume(self,obj):
+        if self.s.campaign_creatives.handle(obj):return True
         callback=hasattr(obj,'data');user=obj.from_user
         msg=obj.message if callback else obj
         if getattr(msg.chat,'type','private')!='private':return False
@@ -192,7 +231,13 @@ class Mirror:
                     except (ValueError,RuntimeError):self.home(msg)
                 else:self.home(msg)
                 return True
-            if callback and data=='mx_esim':self.s.bot.answer_callback_query(obj.id);self.category(obj,'COMPRA ESIM');return True
+            if callback and data.startswith(('mx_section_','mx_sectionpage_')):
+                parts=data.split('_');sid=int(parts[2]);page=int(parts[3]) if len(parts)>3 else 0
+                with self.s.db() as c:row=c.execute('SELECT nome FROM categorias WHERE id=? AND ativo=1',(sid,)).fetchone()
+                self.s.bot.answer_callback_query(obj.id)
+                if row:self.section_menu(obj,' '.join(row[0].upper().split()),page)
+                return True
+            if callback and data=='mx_esim':self.s.bot.answer_callback_query(obj.id);self.section_menu(obj,'COMPRA ESIM');return True
             if callback and data=='mx_sms':self.forward(obj,'callback','hero_sms_apps');return True
             if callback and data.startswith('mx_cat_'):
                 code,page=data[len('mx_cat_'):].rsplit('_',1);cat=next((p['category'] for p in self.products() if hashlib.sha256(p['category'].encode()).hexdigest()[:12]==code),None)

@@ -28,7 +28,7 @@ from telebot import types
 # =========================
 # CONFIGURAÇÕES
 # =========================
-APP_RELEASE = "24.0-INTEGRADO-PIXGO"
+APP_RELEASE = "25.0-MENU-CAMPANHAS"
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 PIXGO_API_KEY = os.getenv("PIXGO_API_KEY", "")
 BASE_URL = os.getenv("BASE_URL", "").rstrip("/")
@@ -631,6 +631,7 @@ def init_db():
         pass
     conn.commit()
     corrigir_categorias_duplicadas(conn)
+    cur.execute("CREATE TABLE IF NOT EXISTS campaign_creatives(product_id INTEGER PRIMARY KEY,photo TEXT NOT NULL DEFAULT '',caption TEXT NOT NULL DEFAULT '')")
     # Categorias são persistentes e totalmente editáveis.
     cur.execute("UPDATE produtos SET categoria='COMPRA ESIM' WHERE UPPER(categoria)='ESIM'")
     cur.execute("UPDATE produtos SET categoria='COMPRA IPTV' WHERE UPPER(categoria)='IPTV'")
@@ -639,6 +640,7 @@ def init_db():
     # Categorias-base do novo layout; continuam totalmente editáveis/desativáveis no painel.
     cur.execute("INSERT OR IGNORE INTO categorias (nome, ativo, emoji, ordem) VALUES ('ESIM GLOBAL',1,'🌐',30)")
     cur.execute("INSERT OR IGNORE INTO categorias (nome, ativo, emoji, ordem) VALUES ('ALUGAR BOT',1,'🤖',40)")
+    cur.execute("INSERT OR IGNORE INTO categorias (nome, ativo, emoji, ordem) VALUES ('ASSINATURA PREMIUM',1,'🛍️',45)")
     cur.execute("INSERT OR IGNORE INTO categorias (nome, ativo, emoji, ordem) VALUES ('COMPATIBILIDADE',1,'📱',50)")
     cur.execute("INSERT OR IGNORE INTO categorias (nome, ativo, emoji, ordem) VALUES ('RECARGA',1,'🔴',60)")
     cur.execute("INSERT OR IGNORE INTO categorias (nome, ativo, emoji, ordem) VALUES ('PRODUTOS',1,'🛒',70)")
@@ -3128,12 +3130,14 @@ def detalhe_anuncio_auto(chat_id, produto_id):
     parar = bool(camp and camp['parar_sem_estoque']) if camp else True
     prox = camp['proximo_envio'] if camp and camp['proximo_envio'] else '-'
     enviados = camp['enviados'] if camp else 0
+    creative=campaign_creatives.get(produto_id)
     destinos = []
     if clientes: destinos.append('clientes privados')
     if grupo: destinos.append('grupo/canal')
     texto = (
         f"📣 *Campanha automática*\n\n📦 {p['nome']}\n📥 Estoque: {qtd}\n"
         f"⏱ Intervalo: {intervalo:g} hora(s)\n📍 Destino: {', '.join(destinos) or 'nenhum'}\n"
+        f"📷 Foto: {'cadastrada' if creative['photo'] else 'foto do produto ou sem foto'}\n📝 Legenda: {'personalizada' if creative['caption'] else 'automática'}\n"
         f"🔄 Alternar texto: {'sim' if variar else 'não'}\n"
         f"⛔ Parar sem estoque: {'sim' if parar else 'não'}\n"
         f"📊 Status: {'🟢 Ativa' if ativo else '⚪ Pausada'}\n📨 Ciclos enviados: {enviados}\n🕒 Próximo: {prox}"
@@ -3150,6 +3154,9 @@ def detalhe_anuncio_auto(chat_id, produto_id):
            types.InlineKeyboardButton(('✅ ' if parar else '')+'⛔ Parar zerado', callback_data=f"autoad_parar_{produto_id}"))
     if ativo: kb.add(types.InlineKeyboardButton("⏸ Pausar", callback_data=f"autoad_pausar_{produto_id}"))
     else: kb.add(types.InlineKeyboardButton("▶️ Ativar", callback_data=f"autoad_ativar_{produto_id}"))
+    kb.add(types.InlineKeyboardButton("📷 Adicionar / trocar foto",callback_data=f"autoad_foto_{produto_id}"),types.InlineKeyboardButton("📝 Editar legenda",callback_data=f"autoad_legenda_{produto_id}"))
+    kb.add(types.InlineKeyboardButton("👁 Pré-visualizar",callback_data=f"autoad_preview_{produto_id}"),types.InlineKeyboardButton("📩 Enviar teste",callback_data=f"autoad_teste_{produto_id}"))
+    kb.add(types.InlineKeyboardButton("Remover foto da campanha",callback_data=f"autoad_semfoto_{produto_id}"),types.InlineKeyboardButton("Usar legenda automática",callback_data=f"autoad_padrao_{produto_id}"))
     kb.add(types.InlineKeyboardButton("📤 Anunciar agora", callback_data=f"autoad_agora_{produto_id}"))
     kb.add(types.InlineKeyboardButton("⬅️ Lista de campanhas", callback_data="autoad_menu"))
     bot.send_message(chat_id, texto, parse_mode="Markdown", reply_markup=kb)
@@ -3165,6 +3172,7 @@ autoad_destino_state = set()
 def anuncios_auto_callbacks(call):
     if call.from_user.id != ADMIN_ID: return
     bot.answer_callback_query(call.id)
+    if campaign_creatives.handle(call):return
     data=call.data; chat_id=call.message.chat.id; aid=call.from_user.id
     if data == "autoad_menu": menu_anuncios_auto(chat_id,autoad_current_pages.get(chat_id,0),autoad_search_queries.get(chat_id,'')); return
     if data.startswith('autoad_page_'):
@@ -3924,7 +3932,7 @@ BASE_HTML = """
 <title>Painel Admin</title><style>
 body{font-family:Arial;background:#0f172a;color:#e5e7eb;margin:0}.top{background:#020617;padding:16px}.wrap{padding:16px;max-width:1100px;margin:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.card{background:#111827;border:1px solid #334155;border-radius:14px;padding:16px;margin:10px 0}.btn{display:inline-block;background:#2563eb;color:white;padding:10px 14px;border-radius:10px;text-decoration:none;border:0;margin:4px}.danger{background:#dc2626}.ok{background:#16a34a}.warn{background:#ca8a04}input,select,textarea{width:100%;padding:10px;border-radius:8px;border:1px solid #475569;background:#020617;color:white;margin:6px 0}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #334155;padding:8px;text-align:left}.nav a{margin-right:8px}.small{color:#94a3b8;font-size:13px}</style></head>
 <body><div class='top'><b>⚙️ Painel Admin - Loja Digital</b><div class='nav'>
-<a class='btn' href='/admin?senha={{senha}}'>Dashboard</a><a class='btn' href='/admin/produtos?senha={{senha}}'>Produtos</a><a class='btn' href='/admin/categorias?senha={{senha}}'>Categorias</a><a class='btn' href='/admin/estoque?senha={{senha}}'>Estoque</a><a class='btn ok' href='/admin/estoque-compartilhado?senha={{senha}}'>Estoque compartilhado</a><a class='btn ok' href='/admin/ggsoma?senha={{senha}}'>GGSOMA API</a><a class='btn ok' href='/admin/herosms?senha={{senha}}'>WhatsApp SMS</a><a class='btn' href='/admin/pedidos?senha={{senha}}'>Pedidos</a><a class='btn' href='/admin/clientes?senha={{senha}}'>Clientes</a><a class='btn' href='/admin/mensagens?senha={{senha}}'>Mensagens</a><a class='btn' href='/admin/backup?senha={{senha}}'>Backup</a><a class='btn ok' href='/admin/pagamentos?senha={{senha}}'>Pagamentos</a><a class='btn warn' href='/admin/config?senha={{senha}}'>Config</a><a class='btn danger' href='/admin/logout'>Sair</a></div></div>
+<a class='btn' href='/admin?senha={{senha}}'>Dashboard</a><a class='btn' href='/admin/produtos?senha={{senha}}'>Produtos</a><a class='btn' href='/admin/categorias?senha={{senha}}'>Categorias</a><a class='btn' href='/admin/estoque?senha={{senha}}'>Estoque</a><a class='btn ok' href='/admin/estoque-compartilhado?senha={{senha}}'>Estoque compartilhado</a><a class='btn ok' href='/admin/ggsoma?senha={{senha}}'>GGSOMA API</a><a class='btn ok' href='/admin/herosms?senha={{senha}}'>WhatsApp SMS</a><a class='btn' href='/admin/pedidos?senha={{senha}}'>Pedidos</a><a class='btn' href='/admin/clientes?senha={{senha}}'>Clientes</a><a class='btn' href='/admin/campanhas?senha={{senha}}'>Fotos das campanhas</a><a class='btn' href='/admin/mensagens?senha={{senha}}'>Mensagens</a><a class='btn' href='/admin/backup?senha={{senha}}'>Backup</a><a class='btn ok' href='/admin/pagamentos?senha={{senha}}'>Pagamentos</a><a class='btn warn' href='/admin/config?senha={{senha}}'>Config</a><a class='btn danger' href='/admin/logout'>Sair</a></div></div>
 <div class='wrap'>{{content|safe}}</div></body></html>
 """
 LOGIN_HTML = """
@@ -4403,6 +4411,9 @@ def web_hero_sms():
     cards=''.join(f"<tr><td>{html.escape(str(r['nome']))}</td><td>{dinheiro(r['preco'])}</td><td>{r['stock'] or 0}</td><td><a href='/admin/produtos/editar/{r['id']}?senha={senha_painel()}'>Editar preço no cadastro de produtos</a></td></tr>" for r in rows)
     reviews=''.join(f"<p>#{r['pedido_id']} — {html.escape(str(r['state']))}: {html.escape(str(r['error'] or 'Em acompanhamento'))}</p>" for r in pending)
     return page(f"<h2>📱 WhatsApp SMS — via CENTRALUNLOCKER</h2><p>{html.escape(notice)}</p><div class='card'><p>Usa a URL/chave de Estoque compartilhado. A chave Hero fica somente no Central. Preço inicial R$ 25 por país; ajuste em Produtos. Pagamentos e devoluções usam a carteira deste bot.</p><form method='post'><input type='hidden' name='senha' value='{senha_painel()}'><input type='hidden' name='token' value='{token}'><label><input type='checkbox' name='enabled' value='1' {'checked' if enabled else ''}> Exibir WhatsApp SMS no bot</label><button name='acao' value='salvar'>Salvar</button><button name='acao' value='testar'>Testar conexão</button><button name='acao' value='sincronizar'>Sincronizar países</button></form></div><table><tr><th>País</th><th>Preço</th><th>Estoque</th><th>Cadastro</th></tr>{cards}</table><h3>Pedidos em acompanhamento</h3>{reviews}")
+
+from campaign_creatives import CampaignCreatives
+campaign_creatives=CampaignCreatives(__import__(__name__,fromlist=["*"]))
 
 if __name__ == "__main__":
     if os.getenv("PIXGO_MIRROR_URL"):
