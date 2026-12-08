@@ -3,7 +3,7 @@ services:
     name: centralunlocker-v14-ia
     runtime: node
     plan: free
-    buildCommand: npm install --no-audit --no-fund --verbose
+    buildCommand: bash scripts/build-integrated.sh
     startCommand: npm start
     healthCheckPath: /health
     autoDeploy: true

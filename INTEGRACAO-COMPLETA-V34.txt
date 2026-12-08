@@ -1,0 +1,100 @@
+CENTRALUNLOCKER 10.1.34 — PIX GO + SEGUNDO BOT TELEGRAM
+
+ESTE É UM PACOTE ÚNICO PARA O REPOSITÓRIO DO PIX GO.
+Não substitua o banco principal pelo banco do Telegram eSIM.
+A instalação começa com a integração desligada; baixar não altera o Render.
+
+O QUE FOI IMPLEMENTADO
+- Node/Pix Go inicia e supervisiona o bot Python na mesma instância.
+- Painel /admin/bot-telegram-integrado: token criptografado, administrador,
+  desligado/teste/todos, iniciar/parar/reiniciar, backup, carteiras, campanhas.
+- Catálogo central: serviços próprios, Dhru, produtos digitais, eSIM, aplicativos
+  Hero SMS e planos ConsultaVIP habilitados no Pix Go.
+- Novas compras, preços confirmados, estoque, gateway Pix padrão, confirmação,
+  entrega, cancelamento e devolução usam os fluxos nativos do Pix Go.
+- O segundo bot conserva o banner, ícones e navegação próprios na entrada;
+  os cartões de compra/entrega usam o processamento nativo.
+- Cada cliente tem uma carteira da loja integrada, separada da carteira principal.
+  Um mesmo ID Telegram em dois bots não compartilha saldo.
+- Atualizações de pedidos, QR Codes e SMS são enviadas pelo SEGUNDO token.
+- Histórico anterior fica no banco Python; novos pedidos também ficam registrados
+  no Pix Go e espelhados no histórico do segundo bot.
+- Anúncios com busca/paginação e destino próprio. Campanhas antigas são vinculadas
+  manualmente ao produto central correspondente, preservando intervalo/destinos.
+- Avisos de compras entregues: nome oculto, sem preço, botão para o segundo bot,
+  controle persistente contra repetição. Depósitos e cancelamentos não anunciam.
+
+INSTALAÇÃO NA HOSPEDAGEM DO PIX GO
+1. Faça backup atual do Pix Go, do segundo bot e das variáveis das duas hospedagens.
+   Preserve /data inteiro, incluindo database.db, imagens, sessões e a chave
+   dhru-reseller-secret.key. Não recrie o disco nem troque DATA_DIR.
+2. Envie os arquivos deste ZIP ao repositório do PIX GO. Mantenha os arquivos
+   existentes do banco e as variáveis do Render. Não envie .env ou backups ao Git.
+3. No serviço Node do Pix Go, Build Command:
+   bash scripts/build-integrated.sh
+   Start Command: npm start
+   DATA_DIR=/data deve continuar apontando para o disco existente.
+   O build instala as dependências Python no ambiente .python-env.
+   Se o runtime não oferecer Python/venv, use o Dockerfile incluído: será preciso
+   preparar um serviço Docker com cópia validada de TODO o /data e variáveis.
+   Não desligue a hospedagem atual nem apague seu disco para testar essa opção.
+   Não foi feita migração do seu serviço Render nesta entrega.
+4. Depois do deploy, abra /admin/bot-telegram-integrado no painel Pix Go.
+5. Pare/SUSPENDA o segundo serviço antigo. Um token não pode ter dois pollers.
+   Exporte o backup FINAL após parar novas vendas. Não use backup antigo para
+   substituir saldos atuais.
+6. Cadastre o token ORIGINAL do segundo bot e seu ID Telegram, modo Desativado.
+   O token do segundo bot deve ser diferente do token principal.
+7. Importe esse backup .db no painel integrado; digite ANTIGO_BOT_PARADO.
+   A importação confere integridade, preserva histórico e cria carteiras isoladas.
+   Repetir o mesmo backup não duplica saldo; backup com saldo divergente é recusado.
+8. Escolha Teste — apenas administrador. Salve e inicie. Os demais clientes veem
+   manutenção. Campanhas automáticas não disparam neste modo.
+9. Confira banner, catálogo, preços, saldo e uma compra pequena com seu usuário.
+   Faça um teste Pix real com o gateway configurado no Pix Go e confira entrega.
+   Pagamentos reais/Telegram real não foram executados nos testes locais.
+10. Vincule cada campanha antiga ao produto central no painel integrado.
+    Essa vinculação não recria nem redefine seus intervalos e destinos.
+    Produtos antigos sem vínculo ficam preservados, mas não são vendidos/anunciados.
+11. Pare o segundo bot pelo painel antes da importação de estoque.
+    Para estoque legado, selecione o produto antigo → plano Pix Go → DDD do lote.
+    O sistema baixa os QR Codes com o segundo token e valida duplicidade/LPA.
+    Conteúdo em texto exige revisão manual. Confira o estoque antes de liberar.
+12. No painel próprio (/loja-telegram/admin), configure layout e destinos de
+    anúncios/vendas. O segundo bot precisa de permissão para publicar nos destinos.
+13. Após conferir tudo, selecione Ativo para todos. Mantenha o serviço antigo parado.
+    Só cancele a cobrança antiga após validar a operação e salvar seus backups.
+
+ONDE ADMINISTRAR
+Produtos, preços, estoques, gateway e novos pedidos: painel Pix Go.
+Carteiras da segunda loja: Bot Telegram integrado → Carteiras desta loja.
+Layout, anúncios, avisos e histórico antigo: painel próprio da loja integrada.
+Entregas manuais e trocas dos pedidos NOVOS: fluxos nativos do Pix Go.
+O cliente encontra pedidos/eSIMs/números no menu Meus pedidos do segundo bot.
+
+COMPATIBILIDADE DE PEDIDOS ANTERIORES
+As APIs antigas não participam de novas vendas. Os pedidos antigos pendentes não
+são automaticamente refeitos no fornecedor nem creditados outra vez.
+Preserve as credenciais legadas necessárias para concluir/reconciliar pendências:
+MIRROR_LEGACY_PIXGO_API_KEY e MIRROR_LEGACY_MERCADO_PAGO_ACCESS_TOKEN.
+Os avisos/webhooks antigos podem usar /loja-telegram/webhook/pixgo ou
+/loja-telegram/webhook/mercadopago. Confira o cadastro dos provedores antigos.
+Créditos confirmados no saldo legado após a importação são transferidos uma vez
+à carteira isolada; divergências para menos exigem conferência manual.
+Nunca ajuste saldo pelo banco Python: use o painel integrado.
+Não retome o serviço antigo para vender com o mesmo banco após importar.
+
+VALIDAÇÃO
+420 testes Node (incluem integração de identidades, débito isolado, retorno pelo
+segundo token, importação/repetição e crédito legado), 45 testes Python.
+Inicialização real sem credenciais externas; painel protegido por autenticação.
+Compra nativa simulada com Telegram falso: pedido criado, saldo isolado debitado,
+mesma atualização repetida sem nova compra. Consulta de catálogo via HTTP local.
+Cópia do backup fornecido preservou 116 clientes, R$791 de saldos, 264 pedidos,
+47 itens de estoque e 19 campanhas. O arquivo original não foi alterado.
+
+CAPACIDADE
+Dois processos passam a usar CPU/memória do MESMO plano. Isso não garante economia
+em banda; o tráfego dos dois continua sendo cobrado. Observe memória e desempenho
+antes de reduzir a hospedagem. Um único npm start inicia os dois processos;
+Python/Flask fica restrito a 127.0.0.1, com a ponte autenticada internamente.
