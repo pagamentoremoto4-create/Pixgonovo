@@ -1,0 +1,50 @@
+CENTRALUNLOCKER 10.1.35 — MENU ORIGINAL E FOTOS NAS CAMPANHAS
+
+COMO ATUALIZAR A V34 JÁ INSTALADA
+1. Faça backup. Atualize os arquivos do repositório Pix Go com este pacote.
+2. Mantenha o Build Command: bash scripts/build-integrated.sh
+   Start Command: npm start
+3. Faça deploy e aguarde Live. O segundo bot usa as configurações já salvas.
+4. No Telegram do segundo bot, envie /start para receber a nova tela inicial.
+NÃO reimporte o backup, não troque tokens e não substitua o disco /data.
+
+MENU INICIAL
+Volta a usar as categorias originais, sua ordem, cores e ícones configurados.
+Banner, nome, ID e saldo continuam no cartão original de entrada.
+COMPRA ESIM e WHATSAPP SMS mantêm os atalhos principais.
+IPTV, ESIM GLOBAL, ALUGAR BOT, ASSINATURA PREMIUM, COMPATIBILIDADE, RECARGA
+ e PRODUTOS ficam organizados como antes. As categorias dos fornecedores só
+aparecem DENTRO dos submenus, com paginação de até 10 opções.
+Catálogo central: assinaturas digitais em ASSINATURA PREMIUM; ConsultaVIP em
+ALUGAR BOT; demais serviços em PRODUTOS. Produtos desativados não são ofertados.
+Uma seção sem ofertas mostra que não há opções ativas, mantendo o botão Voltar.
+O saldo continua separado por loja; não há migração financeira nesta atualização.
+
+FOTO E LEGENDA DE CAMPANHA PELO TELEGRAM
+Administração → Anúncios automáticos → selecione o produto.
+📷 Adicionar / trocar foto → envie uma FOTO pelo Telegram.
+📝 Editar legenda → envie texto com até 800 caracteres.
+Use {produto}, {preco} e {estoque} para inserir os dados centrais atualizados.
+👁 Pré-visualizar ou 📩 Enviar teste → envia a prévia SOMENTE ao administrador,
+com a foto salva e botão Comprar deste segundo bot. Não altera os agendamentos.
+Configure destinos, intervalo (24 significa 24 HORAS) e ative a campanha.
+Remover foto da campanha volta a usar a foto do produto, se existir.
+Usar legenda automática restaura o texto automático padrão.
+/cancelar sai da edição sem substituir o criativo salvo.
+
+PELO PAINEL
+Pix Go → Bot Telegram integrado → Abrir painel próprio → Fotos das campanhas.
+Ou /loja-telegram/admin/campanhas no domínio do seu Pix Go.
+Selecione o produto/campanha, clique Selecionar, envie JPG ou PNG de até 10 MB,
+edite a legenda e clique Salvar foto e legenda. O botão de teste envia a PRÉVIA
+JÁ SALVA ao Telegram do administrador; salve antes de testar.
+Intervalo, destinos e ativação continuam em Anúncios automáticos no Telegram.
+As fotos do painel ficam em /data/integrated-bot/campaign-media; preserve a pasta
+nos backups completos. As fotos recebidas no Telegram usam o file_id do próprio bot.
+
+PERSISTÊNCIA
+Foto e legenda ficam em tabela própria da campanha, por produto, no banco Python.
+Sincronizar nomes, preços e estoques do Pix Go não apaga esse material.
+Os testes verificam envio com foto, atualização dinâmica do preço na legenda,
+permanência após sincronizar, permissões, menu compacto e preservação de horários,
+contadores, saldos e dados do produto. Não foram disparados anúncios reais.
