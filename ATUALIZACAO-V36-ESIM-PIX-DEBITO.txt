@@ -1,0 +1,49 @@
+CENTRALUNLOCKER 10.1.36 — eSIM POR PIX COM QUITAÇÃO DO DÉBITO
+
+ATUALIZAÇÃO PARA QUEM JÁ INSTALOU V34/V35
+Faça backup e atualize os arquivos no repositório do Pix Go.
+Mantenha Build Command: bash scripts/build-integrated.sh
+Start Command: npm start
+Faça deploy. Não reimporte banco, não troque tokens e preserve /data.
+As melhorias de menu e fotos nas campanhas da V35 estão incluídas.
+
+REGRA NO WHATSAPP
+Sem saldo negativo: o Pix continua cobrando somente o preço do eSIM.
+Saldo positivo também permanece como estava; não há novo uso automático desse saldo.
+Se o saldo estiver negativo, a confirmação mostra:
+  eSIM: R$ 50,00
+  Débito anterior: R$ 20,00
+  Total ao pagar com Pix: R$ 70,00
+A cobrança usa o gateway que já estiver configurado para o cliente.
+A regra atende compra unitária, compra em quantidade e eSIM com entrega manual.
+A dívida entra uma única vez no total da compra, não em cada unidade.
+Compra com saldo/pós-pago e compras no Telegram mantêm suas regras anteriores.
+
+CONFIRMAÇÃO
+O contexto do Pix guarda separadamente o preço do pedido e o débito da carteira.
+Somente após a confirmação do pagamento, credita à carteira a parcela do débito
+uma única vez, com registro financeiro por gateway/identificador do Pix.
+A compra eSIM usa a parcela própria: não debita novamente o valor da carteira.
+Ex.: saldo -20 + quitação de 20 = 0; pedido eSIM registrado por 50, Pix recebido 70.
+Se houver outras movimentações entre geração e pagamento, elas são preservadas:
+o sistema soma o valor quitado, não redefine arbitrariamente o saldo para zero.
+Confirmações simultâneas/repetidas/reinício não repetem a quitação.
+O registro da quitação e o crédito usam a mesma transação no banco.
+
+ENTREGA / CANCELAMENTO
+O QR continua pelo fluxo de entrega atual.
+Se o envio ou estoque falhar depois do pagamento, o pedido fica para atendimento;
+o débito anterior já pago não reaparece. A parcela da compra fica vinculada ao Pix.
+Um cancelamento elegível de pedido devolve só o valor do eSIM à carteira.
+Ex.: Pix70 = eSIM50 + débito20; cancelamento devolve50, não70.
+Não foi criado estorno automático ao banco nem reembolso automático para toda
+falta de estoque; a conferência/atendimento de entrega pendente continua no painel.
+Não serão recalculados nem cobrados débitos em Pix antigos já gerados antes da
+atualização. Esses pagamentos continuam valendo pelo valor originalmente emitido.
+
+VALIDAÇÃO
+Testes cobrem saldo negativo/zero/positivo, pagamento não confirmado, dono,
+gateway e valor divergentes, simultaneidade, repetição após reiniciar, rollback,
+compra em quantidade, entrega com estoque, entrega manual e devolução só do eSIM.
+Os testes usam banco isolado, sem cobrar Pix real ou enviar QR a clientes reais.
+Após instalar, valide uma compra pequena com seu usuário antes do uso normal.

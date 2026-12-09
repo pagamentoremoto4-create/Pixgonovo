@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.35';
+const APP_RELEASE='10.1.36';
 const {createIntegratedTelegram,realId:mirrorRealId}=require('./integrated-telegram');
 const {mountIntegratedAdmin}=require('./integrated-telegram-admin');
 let integratedTelegram=null;
@@ -4659,18 +4659,21 @@ function simboloOperadoraEsim(nome) {
   const n=String(nome||'').toUpperCase();
   return /TIM/.test(n)?'🔵':/CLARO/.test(n)?'🔴':/VIVO/.test(n)?'🟣':'📱';
 }
-function textoConfirmacaoEsimWhatsApp(plano, ddd, saldo, unidades,modalidade='PRE_PAGO') {
+function textoConfirmacaoEsimWhatsApp(plano, ddd, saldo, unidades,modalidade='PRE_PAGO',cobrarDebitoPix=true) {
   const preco=Number(plano.preco_revenda||0);
   const comSaldo=modalidade==='POS_PAGO'||Number(saldo||0)>=preco;
-  return `🛒 *CONFIRMAR eSIM*\n📱 ${simboloOperadoraEsim(plano.nome_plano)} ${plano.nome_plano} • ${ddd?`DDD ${ddd}`:'DDD ALEATÓRIO'}\n${esimOfferDetails(plano,true)?esimOfferDetails(plano,true)+'\n':''}${esimDeliveryNotice(plano,unidades)}${Number(unidades)>0?(modalidade==='POS_PAGO'?'\n⚡ Entrega após confirmar a compra.':'\n⚡ Entrega após a confirmação do pagamento.'):''}\n💰 ${brl(preco)}\n💳 Saldo: ${brl(saldo||0)}\n\n*PAGAMENTO*\n${comSaldo?(modalidade==='POS_PAGO'?'1️⃣ Comprar pós-pago\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar':'1️⃣ Usar saldo\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar'):'1️⃣ Pagar PIX\n2️⃣ Trocar DDD\n0️⃣ Voltar'}`;
+  const debt=esimPixDebtQuote(preco,saldo||0),debtText=cobrarDebitoPix&&debt.debt>0?'\n📌 Débito anterior: '+brl(debt.debt)+'\n💵 Total ao pagar com Pix: '+brl(debt.total):'';
+  return `🛒 *CONFIRMAR eSIM*\n📱 ${simboloOperadoraEsim(plano.nome_plano)} ${plano.nome_plano} • ${ddd?`DDD ${ddd}`:'DDD ALEATÓRIO'}\n${esimOfferDetails(plano,true)?esimOfferDetails(plano,true)+'\n':''}${esimDeliveryNotice(plano,unidades)}${Number(unidades)>0?(modalidade==='POS_PAGO'?'\n⚡ Entrega após confirmar a compra.':'\n⚡ Entrega após a confirmação do pagamento.'):''}\n💰 ${brl(preco)}${debtText}\n💳 Saldo: ${brl(saldo||0)}\n\n*PAGAMENTO*\n${comSaldo?(modalidade==='POS_PAGO'?'1️⃣ Comprar pós-pago\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar':'1️⃣ Usar saldo\n2️⃣ Pagar PIX\n3️⃣ Trocar DDD\n0️⃣ Voltar'):'1️⃣ Pagar PIX\n2️⃣ Trocar DDD\n0️⃣ Voltar'}`;
 }
 async function confirmarEsimTexto(from, plano, ddd, revenda) {
   const r=await get('SELECT saldo FROM revendas WHERE id=?',[revenda.id]);
   const qtd=await contarEsimPorDdd(plano,ddd);
   const state=await carregarSessaoPedido(from),quantity=Math.max(1,Number(state?.quantidade||1));
-  if(quantity>1){const total=Number(plano.preco_revenda)*quantity,canPay=await modalidadeEsimRevenda(revenda)==='POS_PAGO'||Number(r?.saldo||0)>=total;await enviarTexto(from,`📱 ${plano.nome_plano}\n📍 DDD: ${ddd||'Aleatório'}\n📦 Quantidade: ${quantity}\n💰 Unitário: ${brl(plano.preco_revenda)}\n💵 Total: ${brl(total)}\n💳 Saldo: ${brl(r?.saldo||0)}\n\n${canPay?'1️⃣ '+(await modalidadeEsimRevenda(revenda)==='POS_PAGO'?'Confirmar pós-pago':'Pagar com saldo')+'\n2️⃣ Pagar Pix\n3️⃣ Trocar DDD':'1️⃣ Pagar Pix\n2️⃣ Trocar DDD'}\n0️⃣ Voltar`);return;}
-  await enviarTexto(from,textoConfirmacaoEsimWhatsApp(plano,ddd,r?.saldo||0,qtd,await modalidadeEsimRevenda(revenda)));
+  if(quantity>1){const total=Number(plano.preco_revenda)*quantity,canPay=await modalidadeEsimRevenda(revenda)==='POS_PAGO'||Number(r?.saldo||0)>=total;await enviarTexto(from,`📱 ${plano.nome_plano}\n📍 DDD: ${ddd||'Aleatório'}\n📦 Quantidade: ${quantity}\n💰 Unitário: ${brl(plano.preco_revenda)}\n💵 Total: ${brl(total)}${String(from).startsWith('wa:')&&Number(r?.saldo||0)<0?'\n📌 Débito anterior: '+brl(-Number(r.saldo))+'\n💵 Total ao pagar com Pix: '+brl(esimPixDebtQuote(total,r.saldo).total):''}\n💳 Saldo: ${brl(r?.saldo||0)}\n\n${canPay?'1️⃣ '+(await modalidadeEsimRevenda(revenda)==='POS_PAGO'?'Confirmar pós-pago':'Pagar com saldo')+'\n2️⃣ Pagar Pix\n3️⃣ Trocar DDD':'1️⃣ Pagar Pix\n2️⃣ Trocar DDD'}\n0️⃣ Voltar`);return;}
+  await enviarTexto(from,textoConfirmacaoEsimWhatsApp(plano,ddd,r?.saldo||0,qtd,await modalidadeEsimRevenda(revenda),String(from).startsWith('wa:')));
 }
+const {quote:esimPixDebtQuote,createEsimPixDebt}=require('./esim-pix-debt');
+const esimPixDebt=createEsimPixDebt({run,get,filename:DB_PATH});
 async function pagarEsimDiretoPix(from, revenda, plano, ddd) {
   const atual=await get('SELECT * FROM esim_planos WHERE id=?',[plano.id]);
   if(!atual) return enviarTexto(from,'❌ Plano indisponível.');
@@ -10603,7 +10606,7 @@ async function finalizarGeracaoPix(chave, sess, cliente, enviarMensagem, codigoM
   if (paymentId) {
     const tipoPagamento = sess.tipo_pix === 'SERVICO' ? 'SERVICO' : (sess.tipo_pix === 'ASSINATURA' ? 'ASSINATURA' : 'SALDO');
     const contextoJson = tipoPagamento === 'SERVICO'
-      ? JSON.stringify({ tipoCompra: sess.tipo_compra || 'SERVICO', servicoId: sess.servicoId, ggsomaToken: sess.ggsomaToken, premiumId:sess.premiumId, premiumToken:sess.premiumToken, entradas: sess.entradas || [], plano: sess.plano || null, dispositivo: sess.dispositivo || null, ddd: sess.ddd || '', quantidade: Math.max(1, Number(sess.quantidade || 1)), totalPedido: sess.totalPedido, saldoUsado: Number(sess.saldo_usado || 0) })
+      ? JSON.stringify({ tipoCompra: sess.tipo_compra || 'SERVICO', servicoId: sess.servicoId, ggsomaToken: sess.ggsomaToken, premiumId:sess.premiumId, premiumToken:sess.premiumToken, entradas: sess.entradas || [], plano: sess.plano || null, dispositivo: sess.dispositivo || null, ddd: sess.ddd || '', quantidade: Math.max(1, Number(sess.quantidade || 1)), totalPedido: sess.totalPedido, saldoUsado: Number(sess.saldo_usado || 0), ...(sess.esimPixDebt?{esimPixDebt:sess.esimPixDebt}:{}) })
       : (tipoPagamento === 'ASSINATURA' ? JSON.stringify(sess.contexto_assinatura || {}) : null);
     await run('INSERT OR REPLACE INTO pix_pedidos (payment_id, revenda_id, revenda_jid, cliente_jid, valor, status, tipo_pagamento, contexto_json, gateway) VALUES (?, ?, ?, ?, ?, "pending", ?, ?, ?)',
       [paymentId, cliente.id, chave, chave, valor, tipoPagamento, contextoJson, gateway]);
@@ -10682,6 +10685,7 @@ async function finalizarGeracaoPix(chave, sess, cliente, enviarMensagem, codigoM
 }
 
 async function iniciarFluxoPagamento(chave, sess, cliente, enviarMensagem, codigoMonoespacado=false) {
+  if(String(chave).startsWith('wa:')&&sess.tipo_compra==='ESIM'&&!sess.esimPixDebt){const wallet=await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]);const debt=esimPixDebtQuote(sess.totalPedido,wallet?.saldo||0);if(debt.debt>0){sess={...sess,valor_pix:debt.total,esimPixDebt:debt};await enviarMensagem('🧾 eSIM: '+brl(debt.purchase)+'\n📌 Débito anterior: '+brl(debt.debt)+'\n💵 Total do Pix: '+brl(debt.total));}}
   const cfg = await gatewaysPagamentoAtivos();
   if (!cfg.lista.length) {
     await apagarSessaoPedido(chave);
@@ -10780,6 +10784,7 @@ async function entregarCompraEsimAtual(revendaId,jid,ctx,pix=null){
   const rev=await get('SELECT * FROM revendas WHERE id=?',[revendaId]),plano=ctx?.plano||{},quantidade=Number(ctx.quantidade||1),ddd=normalizarDddEsim(ctx.ddd||'');
   await esimOffers.init();
   const total=Number(ctx.totalPedido||Number(plano.preco_revenda)*quantidade);if(!rev||!plano.nome_plano||!Number.isSafeInteger(quantidade)||quantidade<1||quantidade>100||!Number.isFinite(total)||total<=0)throw Error('Compra inválida.');
+  if(pix)await esimPixDebt.settle({paymentId:pix.paymentId,gateway:pix.gateway,customerId:revendaId,jid,total});
   const session=await carregarSessaoPedido(jid);
   const key=pix?'pix:'+pix.gateway+':'+pix.paymentId:(ctx.key||session?.esimCheckoutToken||crypto.randomUUID());
   if(!pix)await salvarSessaoPedido(jid,{...session,esimCheckoutToken:key});

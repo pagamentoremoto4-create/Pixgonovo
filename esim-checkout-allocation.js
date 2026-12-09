@@ -9,7 +9,7 @@ function createEsimAllocation(d){
    const prior=await get('SELECT * FROM esim_purchase_batches WHERE checkout_key=?',[key]);
    if(prior){if(prior.customer_id!==Number(customerId)||prior.jid!==jid||Math.abs(prior.total-total)>.001)throw Error('Compra já vinculada a outro contexto.');return JSON.parse(prior.orders_json);}
    const rev=await get('SELECT * FROM revendas WHERE id=?',[Number(customerId)]);if(!rev)throw Error('Cliente indisponível.');
-   if(paymentId){const p=await get('SELECT * FROM pix_pedidos WHERE payment_id=? AND gateway=?',[String(paymentId),gateway]);if(!p||p.revenda_id!==Number(customerId)||(p.cliente_jid||p.revenda_jid)!==jid||!['completed','delivery_pending'].includes(p.status)||Math.abs(Number(p.valor)-total)>.001)throw Error('Pix não confirmado para esta compra.');}
+   if(paymentId){const p=await get('SELECT * FROM pix_pedidos WHERE payment_id=? AND gateway=?',[String(paymentId),gateway]);if(!p||p.revenda_id!==Number(customerId)||(p.cliente_jid||p.revenda_jid)!==jid||!['completed','delivery_pending'].includes(p.status))throw Error('Pix não confirmado para esta compra.');await require('./esim-pix-debt').validatePurchase(get,p,total);}
    else {const debit=await run('UPDATE revendas SET saldo=saldo-?,atualizado_em=CURRENT_TIMESTAMP WHERE id=? AND (?=1 OR saldo>=?)',[total,Number(customerId),postpaid?1:0,total]);if(!debit.changes)throw Error('Saldo insuficiente.');}
    const orders=[];
    for(const item of items){
