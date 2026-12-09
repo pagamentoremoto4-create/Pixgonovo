@@ -13,15 +13,17 @@ module.exports=function createPremium(d){
   await run(`CREATE TABLE IF NOT EXISTS premium_translation_cache(source TEXT PRIMARY KEY, translated TEXT NOT NULL, updated_at TEXT NOT NULL)`);
  }
  async function products(activeOnly=false){
-  return all(`SELECT g.slug,g.catalogo_id,g.json,g.present,g.custom_title,g.custom_description,g.image_path,s.id,s.nome,s.preco_padrao,s.descricao,s.ativo,s.api_cost,s.api_service_id
+  const rows=await all(`SELECT 'GGSOMA' api_provider,g.slug,g.catalogo_id,g.json,g.present,g.custom_title,g.custom_description,g.image_path,s.id,s.nome,s.preco_padrao,s.descricao,s.ativo,s.api_cost,s.api_service_id
               FROM ggsoma_products g JOIN servicos_catalogo s ON s.id=g.catalogo_id
               WHERE s.api_provider='GGSOMA' ${activeOnly?'AND s.ativo=1 AND g.present=1':''}
               ORDER BY s.nome COLLATE NOCASE`);
+  if(!d.renqis)return rows;const ren=await all(`SELECT 'RENQIS' api_provider,g.slug,g.catalogo_id,g.json,g.present,g.custom_title,g.custom_description,g.image_path,s.id,s.nome,s.preco_padrao,s.descricao,s.ativo,s.api_cost,s.api_service_id FROM renqis_products g JOIN servicos_catalogo s ON s.id=g.catalogo_id WHERE s.api_provider='RENQIS' ${activeOnly?'AND s.ativo=1 AND g.present=1':''}`);return [...(activeOnly&&await d.getConfig('ggsoma_enabled','0')!=='1'?[]:rows),...(activeOnly&&await d.getConfig('renqis_enabled','0')!=='1'?[]:ren)];
  }
  async function product(id){
-  return get(`SELECT g.slug,g.catalogo_id,g.json,g.present,g.custom_title,g.custom_description,g.image_path,s.id,s.nome,s.preco_padrao,s.descricao,s.ativo,s.api_cost,s.api_service_id
+  const row=await get(`SELECT 'GGSOMA' api_provider,g.slug,g.catalogo_id,g.json,g.present,g.custom_title,g.custom_description,g.image_path,s.id,s.nome,s.preco_padrao,s.descricao,s.ativo,s.api_cost,s.api_service_id
               FROM ggsoma_products g JOIN servicos_catalogo s ON s.id=g.catalogo_id
               WHERE s.api_provider='GGSOMA' AND s.id=?`,[id]);
+  if(row||!d.renqis)return row;return get(`SELECT 'RENQIS' api_provider,g.slug,g.catalogo_id,g.json,g.present,g.custom_title,g.custom_description,g.image_path,s.id,s.nome,s.preco_padrao,s.descricao,s.ativo,s.api_cost,s.api_service_id FROM renqis_products g JOIN servicos_catalogo s ON s.id=g.catalogo_id WHERE s.api_provider='RENQIS' AND s.id=?`,[id]);
  }
  function meta(p){try{return JSON.parse(p.json||'{}')}catch(_){return {}}}
  function builtinImage(p){
@@ -51,7 +53,7 @@ module.exports=function createPremium(d){
   return `${days} ${days===1?'dia':'dias'}`;
  }
  function cleanCustomerText(value){
-  return String(value||'').replace(/GGSOMA/gi,'').replace(/\r/g,'').replace(/\n{3,}/g,'\n\n').trim();
+  return String(value||'').replace(/GGSOMA|RENQIS/gi,'').replace(/\r/g,'').replace(/\n{3,}/g,'\n\n').trim();
  }
  function apiText(m){
   // GGSOMA can place the commercial copy in different/nested fields depending on the product/provider.
@@ -103,13 +105,14 @@ module.exports=function createPremium(d){
   return translateToPortuguese(apiText(m));
  }
  async function card(p,client){
-  const price=await d.precoDaRevenda(client.id,p.id),qty=stock(p),description=await customerDescription(p);
+  const price=p._frozenPrice??await d.precoDaRevenda(client.id,p.id),qty=stock(p),description=await customerDescription(p);
   const title=customerTitle(p);
   let text=`⭐ *${title}*\n\n💰 *${d.brl(price)}* • 📦 *${qty} ${qty===1?'disponível':'disponíveis'}*\n⚡ *Entrega instantânea — ${deliveryLabel(p)}*`;
   if(description)text+=`\n\n📝 *Descrição*\n${description}`;
   return text;
  }
  async function list(from,client,telegram=false){
+  if(catalogs)return catalogs.screen(from,client);
   const rows=await products(true);await d.salvarSessaoPedido(from,{etapa:'premium_list',ids:rows.map(x=>x.id)});
   if(telegram)return d.bot().sendMessage(d.tgId(from),'⭐ Assinaturas Premium\n\nEscolha um produto:',{reply_markup:{inline_keyboard:[...rows.map(p=>[{text:`${customerTitle(p)} · ${stock(p)>0?'Disponível':'Esgotado'}`,callback_data:'prem_show_'+p.id}]),[{text:'⬅️ Voltar',callback_data:'menu_voltar'}]]}});
   let text='⭐ *Assinaturas Premium*\n\n';
@@ -118,35 +121,44 @@ module.exports=function createPremium(d){
  }
  async function show(from,client,id,telegram=false){
   const p=await product(id);if(!p?.ativo||!p.present){await d.enviarTexto(from,'Produto indisponível.');return;}
-  const token=crypto.randomUUID();await d.salvarSessaoPedido(from,{etapa:'premium_product',productId:p.id,token});const text=await card(p,client),available=stock(p)>0;
-  if(telegram){const image=productImage(p);if(image)await d.enviarImagem(from,image,'');return d.bot().sendMessage(d.tgId(from),text,{reply_markup:{inline_keyboard:[...(available?[[{text:'🛒 Comprar',callback_data:`prem_buy_${p.id}_${token}`}]]:[]),[{text:'⬅️ Voltar',callback_data:'menu_premium'}]]}});}
-  const image=productImage(p);if(d.visual&&await d.visual(from,text+(available?'\n\n1️⃣ Comprar\n0️⃣ Voltar':'\n\n⛔ Esgotado\n0️⃣ Voltar'),image))return;
+  if(d.getConfig&&await d.getConfig(p.api_provider==='RENQIS'?'renqis_enabled':'ggsoma_enabled','0')!=='1')return d.enviarTexto(from,'Catálogo indisponível.');
+  const token=crypto.randomUUID();if(p.api_provider==='RENQIS')p._frozenPrice=await d.renqis.quote(client,p,from,token);await d.salvarSessaoPedido(from,{etapa:'premium_product',productId:p.id,token});const text=await card(p,client),available=stock(p)>0;
+  if(telegram){const image=productImage(p),buttons=[...(available?[[{text:'🛒 Confirmar compra',callback_data:`prem_buy_${p.id}_${token}`}],...(p.api_provider==='RENQIS'?[[{text:'💠 Pagar com Pix',callback_data:`prem_pix_${p.id}_${token}`}]]:[])]:[]),[{text:'⬅️ Voltar',callback_data:'menu_premium'}]],plain=text.replace(/\*/g,'');if(image&&plain.length<=1024)return d.bot().sendPhoto(d.tgId(from),fs.createReadStream(image),{caption:plain,reply_markup:{inline_keyboard:buttons}});if(image)await d.enviarImagem(from,image,'');return d.bot().sendMessage(d.tgId(from),plain.slice(0,4000),{reply_markup:{inline_keyboard:buttons}});}
+  const image=productImage(p);if(d.visual&&await d.visual(from,text+(available?(p.api_provider==='RENQIS'?'\n\n1️⃣ Confirmar compra\n2️⃣ Pagar com Pix\n0️⃣ Voltar':'\n\n1️⃣ Comprar\n0️⃣ Voltar'):'\n\n⛔ Esgotado\n0️⃣ Voltar'),image))return;
   if(image)await d.enviarImagem(from,image,'');
-  await d.enviarTexto(from,text+(available?'\n\n1️⃣ Comprar\n0️⃣ Voltar':'\n\n⛔ Esgotado\n0️⃣ Voltar'));
+  await d.enviarTexto(from,text+(available?(p.api_provider==='RENQIS'?'\n\n1️⃣ Confirmar compra\n2️⃣ Pagar com Pix\n0️⃣ Voltar':'\n\n1️⃣ Comprar\n0️⃣ Voltar'):'\n\n⛔ Esgotado\n0️⃣ Voltar'));
  }
  async function confirm(from,client,id,token){
   await d.apagarSessaoPedido(from);const p=await product(id);if(!p?.ativo||!p.present)return d.enviarTexto(from,'Produto indisponível.');
-  try{await d.ggsoma.purchase(client,p,from,token);}catch(e){
-   const error=String(e.message||e);if(error.includes('GGSOMA_CUSTOMER_BALANCE')){
-    const total=await d.precoDaRevenda(client.id,p.id);await d.salvarSessaoPedido(from,{etapa:'saldo_insuficiente_servico',servicoId:p.id,entradas:['Assinatura Premium'],totalPedido:total,ggsomaToken:token});
+  try{await (p.api_provider==='RENQIS'?d.renqis:d.ggsoma).purchase(client,p,from,token);}catch(e){
+   const error=String(e.message||e);if(error.includes('_CUSTOMER_BALANCE')){
+    const total=p.api_provider==='RENQIS'?await d.renqis.quotePrice(token,client.id,p.id):await d.precoDaRevenda(client.id,p.id);await d.salvarSessaoPedido(from,{etapa:'saldo_insuficiente_servico',servicoId:p.id,entradas:['Assinatura Premium'],totalPedido:total,ggsomaToken:token});
     await d.enviarTexto(from,d.textoSaldoInsuficiente(client,total,p.nome,['Assinatura Premium']));
-   }else await d.enviarTexto(from,error);
+   }else await d.enviarTexto(from,error,{telegramMarkup:{inline_keyboard:[[{text:'⬅️ Produtos',callback_data:'menu_premium'},{text:'🏠 Menu principal',callback_data:'menu_voltar'}]]}});
   }
  }
  async function waMessage(from,client,sess,text){
+  if(catalogs&&await catalogs.message(from,client,sess,text))return true;
   if(sess?.etapa==='premium_list'){if(text==='0'){await d.apagarSessaoPedido(from);await d.voltarWhatsApp(from,client);return true;}const id=sess.ids?.[Number(text)-1];if(id)await show(from,client,id);else await d.enviarTexto(from,'Escolha um produto pelo número ou 0 para voltar.');return true;}
-  if(sess?.etapa==='premium_product'){if(text==='0')await list(from,client);else if(text==='1')await confirm(from,client,sess.productId,sess.token);else await d.enviarTexto(from,'Digite 1 para comprar ou 0 para voltar.');return true;}return false;
+  if(sess?.etapa==='premium_product'){if(text==='0')await list(from,client);else if(text==='1')await confirm(from,client,sess.productId,sess.token);else if(text==='2'&&d.renqis)await pix(from,client,sess.productId,sess.token);else await d.enviarTexto(from,'Digite 1 para comprar ou 0 para voltar.');return true;}return false;
  }
+ async function pix(from,client,id,token){const p=await product(id),ss=await d.carregarSessaoPedido(from);if(!p||p.api_provider!=='RENQIS'||ss?.productId!==id||ss.token!==token)return d.enviarTexto(from,'Oferta expirada. Abra o produto novamente.');const price=await d.renqis.quotePrice(token,client.id,id);const wallet=await get('SELECT saldo FROM revendas WHERE id=?',[client.id]);const debt=Math.max(0,-Number(wallet?.saldo||0));return d.startPayment(from,{tipo_pix:'SERVICO',servicoId:id,entradas:['Compra digital'],totalPedido:price,valor_pix:Math.round((price+debt)*100)/100,saldo_usado:-debt,ggsomaToken:token},client,m=>d.enviarTexto(from,m));}
  async function clientCallback(from,client,data){
+  const delivery=data.match(/^prem_delivery_(\d+)$/);if(delivery){const o=await get("SELECT p.*,s.api_provider FROM pedidos p JOIN servicos_catalogo s ON s.id=p.servico_id WHERE p.id=? AND p.revenda_id=? AND p.status='FINALIZADO'",[Number(delivery[1]),client.id]);if(!o||!['GGSOMA','RENQIS'].includes(o.api_provider)){await d.enviarTexto(from,'Pedido indisponível.');return true;}const provider=o.api_provider==='RENQIS'?d.renqis:d.ggsoma,table=o.api_provider==='RENQIS'?'renqis_orders':'ggsoma_orders',receipt=await get('SELECT delivery_enc FROM '+table+" WHERE pedido_id=? AND state='COMPLETED'",[o.id]);if(receipt?.delivery_enc)await d.enviarTexto(from,'📦 Pedido #'+o.id+'\n\n'+provider.decrypt(receipt.delivery_enc),{telegramMarkup:{inline_keyboard:[[{text:'📦 Meus pedidos',callback_data:'menu_historico'},{text:'🏠 Menu',callback_data:'menu_voltar'}]]}});return true;}
+  if(catalogs&&await catalogs.action(from,client,data))return true;
   if(data==='menu_premium'){await list(from,client,true);return true;}
+  const pm=data.match(/^prem_pix_(\d+)_([a-f0-9-]{36})$/);if(pm){await pix(from,client,Number(pm[1]),pm[2]);return true;}
   let m=data.match(/^prem_show_(\d+)$/);if(m){await show(from,client,Number(m[1]),true);return true;}
   m=data.match(/^prem_buy_(\d+)_([a-f0-9-]{36})$/);if(m){const sess=await d.carregarSessaoPedido(from);if(sess?.productId!==Number(m[1])||sess.token!==m[2]){await d.enviarTexto(from,'Esta confirmação expirou. Escolha o produto novamente.');return true;}await confirm(from,client,Number(m[1]),m[2]);return true;}return false;
  }
- async function adminMenu(chat){return d.bot().sendMessage(chat,'⭐ Assinaturas Premium\n\nAgora esta área usa somente os produtos da API GGSOMA. Ative/desative os produtos e edite o preço em reais no painel GGSOMA. O estoque vem da API e nenhuma ativação gera aviso aos clientes.',{reply_markup:{inline_keyboard:[[{text:'⬅️ Painel',callback_data:'admin_inicio'}]]}});}
+ async function adminMenu(chat){return d.bot().sendMessage(chat,'⭐ Assinaturas Premium\n\nCatálogo 1: Renqis, com dólar automático + R$ 50 por unidade. Catálogo 2: GGSOMA. Configure os fornecedores e as imagens no painel. Uma fonte ativa abre direto as categorias; com duas, o cliente escolhe o catálogo.',{reply_markup:{inline_keyboard:[[{text:'⬅️ Painel',callback_data:'admin_inicio'}]]}});}
  async function adminCallback(chat,user,data){if(!data.startsWith('admpr_'))return false;if(String(user)!==String(d.adminId())||String(chat)!==String(user))throw new Error('Acesso somente pelo administrador no privado.');await adminMenu(chat);return true;}
  async function adminMessage(){return false;}
  function routes(app){
-  app.get('/admin/premium',(req,res)=>res.redirect('/admin/ggsoma'));
+  if(d.renqis){const token=crypto.randomBytes(24).toString('hex');app.get('/admin/premium-catalogs',async(req,res)=>{let icons={};try{icons=JSON.parse(await d.getConfig('premium37_icons','{}'))}catch(_){}const groups=require('./premium-catalogs').GROUPS;res.send(d.page('Catálogos Premium',`<h1>Assinaturas Premium</h1><p>Catálogo 1: Renqis. Catálogo 2: GGSOMA. Os fornecedores ficam separados no painel; somente os nomes de catálogo aparecem ao cliente.</p><a href="/admin/renqis">Configurar Renqis</a> · <a href="/admin/ggsoma">Configurar GGSOMA</a><h2>Ícones das categorias</h2><p>Informe o ID do Custom Emoji do Telegram. Em branco, usa o emoji comum. O mesmo ícone aparece nos dois bots.</p><form method="post"><input type="hidden" name="csrf" value="${token}">${groups.map((g,i)=>`<label>${d.safeHtml(g[0])}</label><input name="icon_${i}" value="${d.safeHtml(icons[i]||'')}" inputmode="numeric">`).join('')}<button>Salvar ícones</button></form>`));});app.post('/admin/premium-catalogs',async(req,res)=>{if(req.body.csrf!==token)return res.sendStatus(403);const values={};for(let i=0;i<require('./premium-catalogs').GROUPS.length;i++){const value=String(req.body['icon_'+i]||'').trim();if(value&&!/^\d{5,30}$/.test(value))return res.status(400).send('ID de emoji inválido.');if(value)values[i]=value;}await d.setConfig('premium37_icons',JSON.stringify(values));res.redirect('/admin/premium-catalogs');});}
+
+  app.get('/admin/premium',(req,res)=>res.redirect(d.renqis?'/admin/premium-catalogs':'/admin/ggsoma'));
  }
+ const catalogs=d.renqis?require('./premium-catalogs').createCatalogs(d,{products,show}):null;
  return {init,routes,products,product,productImage,customerTitle,stock,card,list,show,confirm,waMessage,clientCallback,adminCallback,adminMessage};
 };

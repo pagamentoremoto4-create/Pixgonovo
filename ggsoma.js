@@ -116,7 +116,7 @@ module.exports = function createGgsoma(d) {
       const old=await get('SELECT * FROM ggsoma_products WHERE slug=?',[p.slug]); const before=Number(old?.stock_count||0), after=Number(p.stock?.count||0), inStock=!!p.stock?.inStock&&after>0;
       await run(`INSERT INTO ggsoma_products(slug,json,present,stock_count) VALUES(?,?,1,?) ON CONFLICT(slug) DO UPDATE SET json=excluded.json,present=1,stock_count=excluded.stock_count`,[p.slug,JSON.stringify(p),after]);
       const row=await get('SELECT * FROM ggsoma_products WHERE slug=?',[p.slug]);
-      const price=await salePrice(p,row); const enabled=auto&&inStock&&!Number(row.blocked_auto)&&price>0;
+      const price=await salePrice(p,row); const enabled=await getConfig('ggsoma_enabled','0')==='1'&&auto&&inStock&&!Number(row.blocked_auto)&&price>0;
       if(price>0)await ensureCatalogProduct(row,p,enabled,price); else if(row.catalogo_id)await run(`UPDATE servicos_catalogo SET api_cost=?,ativo=0 WHERE id=?`,[Number(p.yourPrice),row.catalogo_id]);
       if(!old && inStock){await queueAd(p.slug,'NEW',0,after);await run('UPDATE ggsoma_products SET announced_new=1 WHERE slug=?',[p.slug]);}
       else if(old && before===0 && after>0)await queueAd(p.slug,'RETURN',before,after);
@@ -235,7 +235,7 @@ module.exports = function createGgsoma(d) {
         o=await get('SELECT * FROM ggsoma_orders WHERE pedido_id=?',[id]);
       }
       if(o.state==='COMPLETED'){await complete(p,o);return;}
-      if(await getConfig('ggsoma_enabled','0')!=='1'||o.next_try>Date.now())return;
+      if((await getConfig('ggsoma_enabled','0')!=='1'&&!o.attempts)||o.next_try>Date.now())return;
       // All paths reserve payment before buying. This includes postpaid resellers.
       if(!Number(p.cobrado)&&p.billing_mode!=='POS_PAGO'){
         const balance=await get('SELECT saldo FROM revendas WHERE id=?',[p.revenda_id]);
@@ -295,14 +295,15 @@ module.exports = function createGgsoma(d) {
   async function sharedOrder(slug,externalId){
     slug=String(slug||'').trim();externalId=String(externalId||'').trim().slice(0,180);
     if(!slug||!externalId)throw Object.assign(new Error('VALIDATION_ERROR'),{code:'VALIDATION_ERROR'});
-    if(await getConfig('ggsoma_enabled','0')!=='1')throw Object.assign(new Error('GGSOMA_DISABLED'),{code:'GGSOMA_DISABLED'});
     let saved=await get('SELECT * FROM shared_ggsoma_orders WHERE external_id=?',[externalId]);
+    if(saved&&saved.slug!==slug)throw Object.assign(Error('VALIDATION_ERROR'),{code:'VALIDATION_ERROR'});
+    if(await getConfig('ggsoma_enabled','0')!=='1'&&!saved)throw Object.assign(new Error('GGSOMA_DISABLED'),{code:'GGSOMA_DISABLED'});
     if(saved?.state==='COMPLETED')return {status:'COMPLETED',orderCode:saved.order_code,delivery:decrypt(saved.delivery_enc)};
     if(saved?.state==='FAILED')throw Object.assign(new Error(saved.error||'FAILED'),{code:saved.error||'FAILED'});
     const gp=await get('SELECT * FROM ggsoma_products WHERE slug=? AND present=1',[slug]);
     if(!gp)throw Object.assign(new Error('PRODUCT_NOT_FOUND'),{code:'PRODUCT_NOT_FOUND'});
     const svc=await get(`SELECT ativo FROM servicos_catalogo WHERE api_provider='GGSOMA' AND api_service_id=? ORDER BY id DESC LIMIT 1`,[slug]);
-    if(!svc||!Number(svc.ativo))throw Object.assign(new Error('PRODUCT_NOT_ALLOWED'),{code:'PRODUCT_NOT_ALLOWED'});
+    if((!svc||!Number(svc.ativo))&&!saved)throw Object.assign(new Error('PRODUCT_NOT_ALLOWED'),{code:'PRODUCT_NOT_ALLOWED'});
     if(!saved){await run(`INSERT OR IGNORE INTO shared_ggsoma_orders(external_id,slug,state) VALUES(?,?,'NEW')`,[externalId,slug]);saved=await get('SELECT * FROM shared_ggsoma_orders WHERE external_id=?',[externalId]);}
     try{
       const product=await request('get','/catalog/products/'+encodeURIComponent(slug));
@@ -341,7 +342,7 @@ module.exports = function createGgsoma(d) {
     }));
     app.post('/admin/ggsoma/automation',protect,wrap(async(req,res)=>{await setConfig('ggsoma_profit_default',String(Math.max(0,Number(String(req.body.profit||'25').replace(',','.'))||25)));await setConfig('ggsoma_usd_brl',String(Math.max(0,Number(String(req.body.usd_brl||'0').replace(',','.'))||0)));await setConfig('ggsoma_auto_stock',req.body.auto_stock==='1'?'1':'0');await setConfig('ggsoma_ads_enabled','0');await sync();res.redirect('/admin/ggsoma?ok=Automação+de+estoque+e+preço+salva');}));
     app.post('/admin/ggsoma/ad-test',protect,wrap(async(req,res)=>{await setConfig('ggsoma_ads_enabled','0');res.redirect('/admin/anuncios');}));
-    app.post('/admin/ggsoma/config',protect,wrap(async(req,res)=>{const token=String(req.body.key||'').trim();if(token&&!/^sk_live_[A-Za-z0-9]+$/.test(token))throw new Error('Formato de chave inválido.');if(token)await setConfig('ggsoma_key',encrypt(token));await setConfig('ggsoma_enabled',req.body.enabled==='1'?'1':'0');res.redirect('/admin/ggsoma?ok=Configuração+salva');}));
+    app.post('/admin/ggsoma/config',protect,wrap(async(req,res)=>{const token=String(req.body.key||'').trim();if(token&&!/^sk_live_[A-Za-z0-9]+$/.test(token))throw new Error('Formato de chave inválido.');if(token)await setConfig('ggsoma_key',encrypt(token));await setConfig('ggsoma_enabled',req.body.enabled==='1'?'1':'0');if(req.body.enabled!=='1')await run("UPDATE servicos_catalogo SET ativo=0 WHERE api_provider='GGSOMA'");res.redirect('/admin/ggsoma?ok=Configuração+salva');}));
     app.post('/admin/ggsoma/test',protect,wrap(async(req,res)=>{const b=await request('get','/balance');await setConfig('ggsoma_balance',String(b.balance));res.redirect('/admin/ggsoma?ok=Conectado');}));
     app.post('/admin/ggsoma/sync',protect,wrap(async(req,res)=>{const n=await sync();res.redirect('/admin/ggsoma?ok='+n+'+produtos+sincronizados');}));
     app.post('/admin/ggsoma/product',uploadPremium.single('image'),protect,wrap(async(req,res)=>{const cp=String(req.body.custom_profit||'').trim();await run('UPDATE ggsoma_products SET custom_profit=?,blocked_auto=? WHERE slug=?',[cp===''?null:Math.max(0,Number(cp.replace(',','.'))||0),req.body.blocked_auto==='1'?1:0,req.body.slug]);await saveProduct(req.body.slug,req.body.price,req.body.blocked_auto==='1'?false:req.body.enabled==='1');const row=await get('SELECT image_path FROM ggsoma_products WHERE slug=?',[req.body.slug]);let imagePath=row?.image_path||'';if(req.body.remove_image==='1'&&imagePath){try{fs.unlinkSync(imagePath)}catch(_){}imagePath='';}if(req.file?.path){if(imagePath&&imagePath!==req.file.path){try{fs.unlinkSync(imagePath)}catch(_){}}imagePath=req.file.path;}await run('UPDATE ggsoma_products SET custom_title=?,custom_description=?,image_path=? WHERE slug=?',[String(req.body.custom_title||'').trim().slice(0,160),String(req.body.custom_description||'').trim().slice(0,5000),imagePath,req.body.slug]);res.redirect('/admin/ggsoma?ok=Produto+salvo');}));

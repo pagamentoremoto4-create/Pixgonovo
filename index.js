@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.36';
+const APP_RELEASE='10.1.37';
 const {createIntegratedTelegram,realId:mirrorRealId}=require('./integrated-telegram');
 const {mountIntegratedAdmin}=require('./integrated-telegram-admin');
 let integratedTelegram=null;
@@ -1415,7 +1415,7 @@ async function dhruEnviarPedidoOficial(productUuid, camposEntrada, referenceId){
 
 async function executarPedidoDhru(pedidoId){
   const gs=await get('SELECT s.api_provider FROM pedidos p JOIN servicos_catalogo s ON s.id=p.servico_id WHERE p.id=?',[pedidoId]);
-  if(gs?.api_provider==='GGSOMA')return ggsoma.execute(pedidoId);
+  if(gs?.api_provider==='GGSOMA')return ggsoma.execute(pedidoId);if(gs?.api_provider==='RENQIS')return renqis.execute(pedidoId);
   const pedido=await get(`SELECT p.*,s.api_provider,s.api_service_id FROM pedidos p LEFT JOIN servicos_catalogo s ON s.id=p.servico_id WHERE p.id=?`,[pedidoId]);
   if(!pedido||pedido.api_provider!=='DHRU'||!pedido.api_service_id) return {executado:false};
   const ja=await get(`SELECT * FROM dhru_orders WHERE pedido_id=? AND status NOT IN ('ERRO_ENVIO','REJEITADO') ORDER BY id DESC LIMIT 1`,[pedido.id]);
@@ -2929,7 +2929,7 @@ async function initDB() {
   await run(`INSERT OR IGNORE INTO categorias_produtos (nome) SELECT DISTINCT COALESCE(NULLIF(TRIM(categoria),''),'eSIM') FROM esim_planos`);
 
   await customerBilling.init();
-  await ggsoma.init();
+  await ggsoma.init();await renqis.init();await migrateCatalog37();
   await premium.init();
   PAINEL_TEMA = await getConfig('painel_tema', 'central-hacker-pro');
   if (!TEMAS_PAINEL[PAINEL_TEMA]) { PAINEL_TEMA = 'central-hacker-pro'; await setConfig('painel_tema', PAINEL_TEMA); }
@@ -3089,7 +3089,7 @@ function clientePage(title, body, cliente=null) {
 
 function clienteEntradaHtml(s) {
   if(s.api_provider==='PREMIUM')return '<input type="hidden" name="entrada" value="1"><input type="hidden" name="premiumToken" value="'+crypto.randomUUID()+'"><p>Compra de 1 unidade. Entrega em texto no privado e no histórico.</p>';
-  if(s.api_provider==='GGSOMA')return '<input type="hidden" name="entrada" value="1"><input type="hidden" name="ggsomaToken" value="'+crypto.randomUUID()+'"><p>Compra de 1 unidade. A entrega ficará disponível no histórico.</p>';
+  if(['GGSOMA','RENQIS'].includes(s.api_provider))return '<input type="hidden" name="entrada" value="1"><input type="hidden" name="ggsomaToken" value="'+(s.renqisQuoteToken||crypto.randomUUID())+'"><p>Compra de 1 unidade. A entrega ficará disponível no histórico.</p>';
   const tipo = normalizarTipoEntrada(s.tipo_entrada);
   const label = safeHtml(labelEntradaServico(s));
   if (tipo === 'IMEI') {
@@ -3251,6 +3251,7 @@ body.theme-command-blue .pro-hero:after,body.theme-cyber-purple .pro-hero:after,
 </script></body></html>`;
 }
 async function precoDaRevenda(revendaId, servicoId) {
+  const dynamic=await get("SELECT preco_padrao FROM servicos_catalogo WHERE id=? AND api_provider='RENQIS'",[servicoId]);if(dynamic)return Number(dynamic.preco_padrao);
   const pr = await get('SELECT preco FROM precos_revenda WHERE revenda_id=? AND servico_id=?', [revendaId, servicoId]);
   if (pr && Number(pr.preco) > 0) return Number(pr.preco);
   const s = await get('SELECT preco_padrao FROM servicos_catalogo WHERE id=?', [servicoId]);
@@ -4113,7 +4114,7 @@ async function listarServicosOnlineTexto(){
 async function buscarServicosOnlineWhatsApp(termo){
   const q=String(termo||'').trim().toLowerCase();
   if(!q)return [];
-  const rows=await all(`SELECT * FROM servicos_catalogo WHERE ativo=1 AND COALESCE(api_provider,'') IN ('DHRU','GGSOMA') ORDER BY COALESCE(NULLIF(nome_exibicao,''),nome) COLLATE NOCASE`);
+  const rows=await all(`SELECT * FROM servicos_catalogo WHERE ativo=1 AND COALESCE(api_provider,'') IN ('DHRU','GGSOMA','RENQIS') ORDER BY COALESCE(NULLIF(nome_exibicao,''),nome) COLLATE NOCASE`);
   const achados=[];
   for(const r of rows){
     const nome=nomeServicoWhatsApp(r);
@@ -4150,7 +4151,7 @@ async function confirmarCompraGgsoma(from,cliente,servico,texto){
 async function iniciarServicoWhatsApp(from,cliente,servico){
   if(!servico)return false;
   // Produtos digitais GGSOMA e Premium continuam usando seus checkouts originais.
-  if(['GGSOMA','PREMIUM'].includes(String(servico.api_provider||'').toUpperCase()))
+  if(['GGSOMA','RENQIS','PREMIUM'].includes(String(servico.api_provider||'').toUpperCase()))
     return iniciarColetaServicoWhatsApp(from,cliente,servico);
   const sessAnterior=await carregarSessaoPedido(from);
   const origem=['servicos_desbloqueios','desbloqueios_categoria','blacklist_submenu','blacklist_servicos','servico_categoria','online_busca','servico_escolha'].includes(String(sessAnterior?.etapa||''))?String(sessAnterior.etapa):'link_direto';
@@ -4170,6 +4171,7 @@ async function iniciarServicoWhatsApp(from,cliente,servico){
 }
 async function iniciarColetaServicoWhatsApp(from,cliente,servico){
   if(!servico)return false;
+  if(servico.api_provider==='RENQIS'){await premium.show(from,cliente,servico.id);return true;}
   if(servico.api_provider==='PREMIUM'){const p=await get('SELECT id FROM premium_products WHERE catalogo_id=?',[servico.id]);if(p)await premium.show(from,cliente,p.id);return true;}
   if(servico.api_provider==='GGSOMA'){
     await salvarSessaoPedido(from,{etapa:'entrada',servicoId:servico.id});
@@ -5026,7 +5028,7 @@ function fraseCompraServicoAnuncio(servico){
 async function resolverFraseCompraServicoAnuncio(texto){
   const alvo=normalizarFraseComercialAnuncio(texto).toLowerCase();
   if(!alvo.startsWith('comprar '))return null;
-  const rows=await all(`SELECT * FROM servicos_catalogo WHERE ativo=1 AND COALESCE(api_provider,'') NOT IN ('GGSOMA','PREMIUM') ORDER BY id`);
+  const rows=await all(`SELECT * FROM servicos_catalogo WHERE ativo=1 AND COALESCE(api_provider,'') NOT IN ('GGSOMA','RENQIS','PREMIUM') ORDER BY id`);
   const achados=rows.filter(r=>fraseCompraServicoAnuncio(r).toLowerCase()===alvo);
   return achados.length===1?achados[0]:null;
 }
@@ -5658,7 +5660,7 @@ async function tecladoTelegramMenu(cliente) {
     linhas.push([tgBtn(String(c.nome||'CATEGORIA').toUpperCase(), c.callback_data||`homecat_${c.id}`, c.estilo||'primary', c.icon_key||'', c.fallback_emoji||'📂')]);
   }
   // V271: acesso direto ao catálogo Hero SMS no menu principal Telegram.
-  linhas.unshift([tgBtn('Números SMS', 'hero_sms_apps', 'primary', 'TG_ICON_WHATSAPP_SMS', '📱')]);
+  linhas.splice(Math.min(2,linhas.length),0,[tgBtn('RECEBER SMS', 'hero_sms_apps', 'primary', 'TG_ICON_WHATSAPP_SMS', '📱')]);
   linhas.push([tgBtn('Conta / Saldo', 'menu_conta', 'success', 'TG_ICON_CARTEIRA', '💰'), tgBtn('Meus pedidos', 'menu_historico', 'success', 'TG_ICON_PEDIDOS', '📦')]);
   linhas.push([tgBtn('ADICIONAR SALDO', 'menu_pagar', 'success', 'TG_ICON_PAGAR', '💵')]);
   linhas.push([tgBtn('CADASTRAR PIX', 'menu_cadastrar_pix', 'primary', 'TG_ICON_PIX', '💠'), tgBtn('SUPORTE', 'menu_suporte', 'danger', 'TG_ICON_SUPORTE', '👨‍💻')]);
@@ -6076,6 +6078,7 @@ Envie este código para o WhatsApp da CentralUnlocker:
     if(Date.now()-Number(sess.confirmacaoEmMs||0)>30*60*1000){await apagarSessaoPedido(from);return enviarTexto(from,'Confirmação expirada. Reabra o serviço.');}
     return processarEntradaDhruColetadaWhatsApp(from,cliente,service,sess.confirmacaoEntradas?.[0]||'',true);
   }
+  const catalogSession37=await carregarSessaoPedido(from);if(['premium_search37','premium_catalog37'].includes(catalogSession37?.etapa)){if(await premium.waMessage(from,cliente,catalogSession37,textoOriginal))return;}
   const sessHeroTelegram=await carregarSessaoPedido(from);
   if(await heroHandlePixDocument(from,cliente,sessHeroTelegram,textoOriginal))return;
   if(sessHeroTelegram?.etapa==='hero_tg_country_search'){
@@ -6435,13 +6438,13 @@ function extrairMensagemWhatsApp(body) {
 // As chaves são fixas para que renomear/reordenar não altere a função acionada.
 const MENU_WHATSAPP_PADRAO = Object.freeze([
   {id:'consultas',nome:'REALIZAR CONSULTA',emoji:'🔍',ordem:10,ativo:1},
-  {id:'servicos',nome:'SERVIÇOS & DESBLOQUEIOS',emoji:'🛠️',ordem:20,ativo:1},
-  {id:'hero_whatsapp',nome:'NÚMEROS SMS',emoji:'💬',ordem:25,ativo:1},
-  {id:'esim',nome:'COMPRAR ESIM',emoji:'📱',ordem:30,ativo:1},
-  {id:'premium',nome:'ASSINATURAS PREMIUM',emoji:'⭐',ordem:40,ativo:1},
-  {id:'conta',nome:'MINHA CONTA',emoji:'👤',ordem:50,ativo:1},
-  {id:'cancelamento',nome:'CANCELAMENTO',emoji:'❌',ordem:60,ativo:1},
-  {id:'suporte',nome:'SUPORTE',emoji:'🆘',ordem:70,ativo:1}
+  {id:'servicos',nome:'SERVIÇOS & DESBLOQUEIOS',emoji:'🛠️',ordem:30,ativo:1},
+  {id:'hero_whatsapp',nome:'RECEBER SMS',emoji:'💬',ordem:40,ativo:1},
+  {id:'esim',nome:'COMPRAR ESIM',emoji:'📱',ordem:20,ativo:1},
+  {id:'premium',nome:'ASSINATURAS PREMIUM',emoji:'⭐',ordem:50,ativo:1},
+  {id:'conta',nome:'MINHA CONTA',emoji:'👤',ordem:60,ativo:1},
+  {id:'cancelamento',nome:'CANCELAMENTO',emoji:'❌',ordem:70,ativo:1},
+  {id:'suporte',nome:'SUPORTE',emoji:'🆘',ordem:80,ativo:1}
 ]);
 async function menuWhatsAppItens(){
   let gravado=[];
@@ -8611,9 +8614,9 @@ async function configuracoesTG(chatId){const ai=await getConfig('ia_ativa','0');
 
 // V232: editor de ofertas unificado no Telegram administrativo.
 async function ofertasTelegramLista(chatId,pagina=0){
- const total=(await get(`SELECT COUNT(*) n FROM servicos_catalogo WHERE COALESCE(api_provider,'') NOT IN ('GGSOMA','PREMIUM')`))?.n||0;
+ const total=(await get(`SELECT COUNT(*) n FROM servicos_catalogo WHERE COALESCE(api_provider,'') NOT IN ('GGSOMA','RENQIS','PREMIUM')`))?.n||0;
  const pg=Math.max(0,Math.min(Math.floor((total-1)/12)||0,Number(pagina)||0));
- const rows=await all(`SELECT id,nome,nome_exibicao,api_provider,ativo FROM servicos_catalogo WHERE COALESCE(api_provider,'') NOT IN ('GGSOMA','PREMIUM') ORDER BY nome COLLATE NOCASE LIMIT 12 OFFSET ?`,[pg*12]);
+ const rows=await all(`SELECT id,nome,nome_exibicao,api_provider,ativo FROM servicos_catalogo WHERE COALESCE(api_provider,'') NOT IN ('GGSOMA','RENQIS','PREMIUM') ORDER BY nome COLLATE NOCASE LIMIT 12 OFFSET ?`,[pg*12]);
  const kb=rows.map(r=>[{text:`${r.ativo?'🟢':'🔴'} ${String(r.api_provider||'').toUpperCase()==='DHRU'?'⚡':'🛠'} ${String(r.nome_exibicao||r.nome).slice(0,45)}`,callback_data:`admof_ver_${r.id}`}]);
  const nav=[];if(pg>0)nav.push({text:'⬅️ Anterior',callback_data:`admof_lista_${pg-1}`});if((pg+1)*12<total)nav.push({text:'Próxima ➡️',callback_data:`admof_lista_${pg+1}`});if(nav.length)kb.push(nav);
  kb.push([{text:'⬅️ Administração',callback_data:'admin_inicio'}]);
@@ -8762,6 +8765,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         return;
       }
       if(data==='community_verify'){await tgBot.answerCallbackQuery(q.id);if(String(chatId)!==String(q.from.id))return;return communityResume({from:q.from,chat:q.message.chat},await communityHub.takeIntent(q.from.id)||'menu');}
+      if(await telegramClickMenu.handle(q))return;
       const ehBotaoAdmin = data.startsWith('admin_') || data.startsWith('adm');
       if (ehBotaoAdmin) {
         if (String(q.from?.id) !== String(ADMIN_TELEGRAM_ID || '')) {
@@ -8885,7 +8889,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         return;
       }
       // Botões do cliente no Telegram
-      const ehBotaoCliente = data.startsWith('esim_return32_') || data.startsWith('esim_cat32_') || data.startsWith('esim_after_') || data.startsWith('hero_sms_') || data.startsWith('homecat_') || data.startsWith('svc_cat_') || data.startsWith('prem_') || data.startsWith('menu_') || data.startsWith('servico_') || data.startsWith('pagar_') || data.startsWith('saldo_') || data.startsWith('gateway_') || data.startsWith('comprar_') || data.startsWith('pixdoc_') || data.startsWith('esim_op_') || /^esim_(\d+|confirmar_\d+|cancelar_compra|ddd_\d+_\d{2}|aleatorio_\d+|device_(?:iphone|android)_\d+|qty_(?:minus|plus)_\d+|pay_(?:saldo|pix)_\d+|manual_\d+)$/.test(data);
+      const ehBotaoCliente = data.startsWith('cat37_') || data.startsWith('esim_return32_') || data.startsWith('esim_cat32_') || data.startsWith('esim_after_') || data.startsWith('hero_sms_') || data.startsWith('homecat_') || data.startsWith('svc_cat_') || data.startsWith('prem_') || data.startsWith('menu_') || data.startsWith('servico_') || data.startsWith('pagar_') || data.startsWith('saldo_') || data.startsWith('gateway_') || data.startsWith('comprar_') || data.startsWith('pixdoc_') || data.startsWith('esim_op_') || /^esim_(\d+|confirmar_\d+|cancelar_compra|ddd_\d+_\d{2}|aleatorio_\d+|device_(?:iphone|android)_\d+|qty_(?:minus|plus)_\d+|pay_(?:saldo|pix)_\d+|manual_\d+)$/.test(data);
       if (ehBotaoCliente) {
         if(String(chatId)!==String(q.from.id)){await tgBot.answerCallbackQuery(q.id,{text:'Abra o serviço no privado do bot.'});return;}
         if(!data.startsWith('esim_after_')&&!communityAllowedCallback(data)&&!await communityHub.access(q.from.id,communityIntentForCallback(data))){await tgBot.answerCallbackQuery(q.id);return;}
@@ -8906,7 +8910,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         if(data.startsWith('homecat_custom_')){
           return atualizarCardTelegram(chatId,q.message,'📂 *CATEGORIA*\n\nNenhum produto foi vinculado a esta categoria ainda.',[[tgBtn('Voltar','menu_voltar','danger','TG_ICON_VOLTAR','⬅️')]]);
         }
-        if (data === 'menu_assinatura_premium') { pedidoSessao.set(from,{etapa:'premium_ggsoma'}); return menuAssinaturaPremiumTelegram(chatId,cliente,q.message); }
+        if (data === 'menu_assinatura_premium') return premium.list(from,cliente,true);
         if(data==='hero_sms_apps')return heroTelegramApps(chatId,q.message,from,cliente);
         if(data==='hero_sms_country_search'){
           const ss=await carregarSessaoPedido(from);if(!ss?.heroApp)return heroTelegramApps(chatId,q.message,from,cliente);
@@ -9081,11 +9085,9 @@ Exemplo: 50`);
         }
         if (data === 'menu_pagar') {
           await salvarSessaoPedido(from, { etapa: 'menu_pagamento' });
-          return tgBot.sendMessage(chatId, `💳 Para gerar PIX, digite:
+          return tgBot.sendMessage(chatId, `💳 ADICIONAR SALDO
 
-pagar 50
-
-Ou escolha um valor:`, {
+Escolha um valor abaixo:`, {
             reply_markup: { inline_keyboard: [
               [tgBtn('R$ 20', 'pagar_20', 'success', 'TG_ICON_PAGAR'), tgBtn('R$ 50', 'pagar_50', 'success', 'TG_ICON_PAGAR')],
               [tgBtn('R$ 100', 'pagar_100', 'success', 'TG_ICON_PAGAR'), tgBtn('Outro valor', 'pagar_outro', 'primary', 'TG_ICON_PAGAR')],
@@ -9165,6 +9167,7 @@ Exemplo: 50`);
         if (servMatch) {
           const servico=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[Number(servMatch[1])]);
           if(!servico)return tgBot.sendMessage(chatId,'❌ Serviço indisponível.');
+          if(servico.api_provider==='RENQIS')return premium.show(from,cliente,servico.id,true);
           if(servico.api_provider==='PREMIUM')return tgBot.sendMessage(chatId,'❌ Esta categoria antiga foi desativada.');
           const preco=await precoDaRevenda(cliente.id,servico.id);
           // V225: descricoes externas DHRU podem ter Markdown invalido ou legenda longa.
@@ -9187,6 +9190,7 @@ Exemplo: 50`);
         const comprarServMatch=data.match(/^comprar_servico_(\d+)$/);
         if(comprarServMatch){
           const servico=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[Number(comprarServMatch[1])]);if(!servico)return tgBot.sendMessage(chatId,'❌ Serviço indisponível.');
+          if(servico.api_provider==='RENQIS')return premium.show(from,cliente,servico.id,true);
           if(servico.api_provider==='GGSOMA')return iniciarServicoWhatsApp(from,cliente,servico);
           await salvarSessaoPedido(from, { etapa: 'entrada', servicoId: servico.id });
           if (servico.api_provider === 'DHRU') {
@@ -9911,9 +9915,7 @@ async function enviarHistoricoRevenda(from, revenda) {
   if (!rows.length) {
     await enviarTexto(from, `📋 Histórico
 
-Nenhum pedido encontrado.
-
-0️⃣ ⬅️ Voltar`);
+Nenhum pedido encontrado.`,{telegramMarkup:{inline_keyboard:[[{text:'⬅️ Menu principal',callback_data:'menu_voltar'}]]}});
     return;
   }
   let txt = `📋 Histórico
@@ -9930,12 +9932,12 @@ Nenhum pedido encontrado.
 `;
   }
   txt += `0️⃣ ⬅️ Voltar`;
-  if(String(from).startsWith('tg:'))await tgBot.sendMessage(String(from).slice(3),txt.trim(),{reply_markup:{inline_keyboard:[[{text:'📱 Meus eSIMs / Ver QR',callback_data:'esim_after_list_0'}]]}});else await enviarTexto(from,txt.trim()+'\nDigite meus esims para consultar seus QR Codes.');
+  if(String(from).startsWith('tg:')){const buttons=[];for(const row of rows){if(row.status!=='FINALIZADO'||!row.servico_id)continue;const service=await get('SELECT api_provider FROM servicos_catalogo WHERE id=?',[row.servico_id]);if(['GGSOMA','RENQIS'].includes(service?.api_provider))buttons.push([{text:'📦 Ver entrega #'+row.id,callback_data:'prem_delivery_'+row.id}]);}buttons.push([{text:'📱 Meus eSIMs / Ver QR',callback_data:'esim_after_list_0'}],[{text:'⬅️ Menu principal',callback_data:'menu_voltar'}]);await tgBot.sendMessage(String(from).slice(3),txt.trim(),{reply_markup:{inline_keyboard:buttons}});}else await enviarTexto(from,txt.trim()+'\nDigite meus esims para consultar seus QR Codes.');
 }
 async function enviarContaRevenda(from, revenda) {
   const atual = await get('SELECT * FROM revendas WHERE id=?', [revenda.id]) || revenda;
   const p = await get('SELECT COUNT(*) qtd FROM pedidos WHERE revenda_id=? AND status IN ("PENDENTE", "EM PROCESSO")', [atual.id]);
-  await enviarTexto(from, `👤 Minha Conta
+  const text= `👤 Minha Conta
 
 👤 Nome: ${atual.nome}
 💰 Saldo: ${brl(atual.saldo)}
@@ -9944,7 +9946,9 @@ async function enviarContaRevenda(from, revenda) {
 ⚙️ Cobrança: definida por serviço e para eSIM
 
 5️⃣ 💳 Adicionar saldo
-0️⃣ ⬅️ Voltar`);
+0️⃣ ⬅️ Voltar`;
+  if(String(from).startsWith('tg:'))return tgBot.sendMessage(String(from).slice(3),text,{reply_markup:{inline_keyboard:[[{text:'💵 Adicionar saldo',callback_data:'menu_pagar'},{text:'📦 Meus pedidos',callback_data:'menu_historico'}],[{text:'⬅️ Menu principal',callback_data:'menu_voltar'}]]}});
+  return enviarTexto(from,text);
 }
 
 
@@ -10207,7 +10211,7 @@ async function cancelarPedidoComEstorno(id, motivo = 'Não informado') {
   }
   const prov=await get('SELECT api_provider FROM servicos_catalogo WHERE id=?',[pedido.servico_id]);
   if(prov?.api_provider==='PREMIUM')return {ok:false,erro:'Assinaturas entregues automaticamente não podem ser canceladas por este fluxo.'};
-  if(prov?.api_provider==='GGSOMA')return {ok:false,erro:'Pedidos digitais são conciliados automaticamente pela GGSOMA.'};
+  if(['GGSOMA','RENQIS'].includes(prov?.api_provider))return {ok:false,erro:'Pedidos digitais são conciliados automaticamente pelo fornecedor.'};
 
   if (pedido.status === 'CANCELADO') {
     return { ok:true, pedido, jaCancelado:true, estornou:false };
@@ -10829,6 +10833,7 @@ async function criarPedidoPagoDireto(revendaId, jid, contextoJson, pixPresentati
   if(servico.api_provider==='PREMIUM'){
     try{await premium.purchase(cliente,contexto.premiumId,jid,contexto.premiumToken);}catch(e){await enviarTexto(jid,String(e.message).includes('PREMIUM_OUT_OF_STOCK')?'⛔ A assinatura esgotou. O valor pago permanece na sua carteira.':String(e.message).includes('PREMIUM_INSUFFICIENT_BALANCE')?'Saldo insuficiente para concluir. O valor pago permanece na sua carteira.':'Não foi possível concluir a assinatura. O valor pago permanece na carteira.');}return true;
   }
+  if(servico.api_provider==='RENQIS'){try{await renqis.purchase(cliente,servico,jid,contexto.ggsomaToken,pixPresentation);}catch(e){await enviarTexto(jid,'⚠️ Não foi possível concluir a compra. O pagamento permanece na carteira. Abra o produto novamente ou contate o suporte.');}return true;}
   if(servico.api_provider==='GGSOMA'){await ggsoma.purchase(cliente,servico,jid,contexto.ggsomaToken||('pix-'+crypto.createHash('sha256').update(String(contextoJson)).digest('hex')),pixPresentation);return true;}
   const tipoEntrada = normalizarTipoEntrada(servico.tipo_entrada);
   const invalidos=tipoEntrada==='IMEI'?contexto.entradas.filter(i=>!imeiLuhnValido(i)):[];
@@ -11039,7 +11044,7 @@ async function finalizarPedido(pedido, opcoes = {}) {
     // finalizar seja acionado duas vezes, o saldo será debitado apenas uma vez.
     const cobranca = await run('UPDATE pedidos SET cobrado=1 WHERE id=? AND COALESCE(cobrado,0)=0', [pedido.id]);
     const billingService=await get('SELECT api_provider FROM servicos_catalogo WHERE id=?',[pedido.servico_id]);
-    if (Number(cobranca?.changes || 0) > 0 && billingService?.api_provider!=='GGSOMA') {
+    if (Number(cobranca?.changes || 0) > 0 && !['GGSOMA','RENQIS'].includes(billingService?.api_provider)) {
       await run('UPDATE revendas SET saldo=saldo-?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [Number(pedido.valor || 0), pedido.revenda_id]);
     }
   }
@@ -13844,7 +13849,7 @@ function consultaLoginStatus(){
 
 // Todas as rotas administrativas, inclusive os dados internos e downloads, exigem login.
 app.use('/admin', basicAuth);
-integratedTelegram=createIntegratedTelegram({run,get,all,filename:DB_PATH,dataDir:DATA_DIR,codeDir:__dirname,port:PORT,TelegramBot,primaryToken:TELEGRAM_BOT_TOKEN,getConfig,setConfig,encrypt:dhruEncrypt,decrypt:dhruDecrypt,publicUrl:()=>BASE_URL||process.env.RENDER_EXTERNAL_URL||'',ensureCustomer:mirrorEnsureCustomer,catalog:mirrorCatalog,sales:mirrorSales,message:processarMensagemTelegram,subscribe:mirrorSubscribe,open:mirrorOpenProduct});
+integratedTelegram=createIntegratedTelegram({run,get,all,filename:DB_PATH,dataDir:DATA_DIR,codeDir:__dirname,port:PORT,TelegramBot,primaryToken:TELEGRAM_BOT_TOKEN,getConfig,setConfig,encrypt:dhruEncrypt,decrypt:dhruDecrypt,publicUrl:()=>BASE_URL||process.env.RENDER_EXTERNAL_URL||'',ensureCustomer:mirrorEnsureCustomer,catalog:mirrorCatalog,sales:mirrorSales,message:processarMensagemTelegram,decorateMessage:(chat,text)=>telegramClickMenu.decorate(chat,text),subscribe:mirrorSubscribe,open:mirrorOpenProduct});
 integratedTelegram.mountApi(app);
 const mirrorUploadDir=path.join(DATA_DIR,'integrated-imports');fs.mkdirSync(mirrorUploadDir,{recursive:true});
 mountIntegratedAdmin(app,{run,get,all,page,getConfig,basicAuth,upload:multer({dest:mirrorUploadDir,limits:{fileSize:32*1024*1024}}),importStock:mirrorImportStock},integratedTelegram);
@@ -13872,6 +13877,8 @@ const whatsappMenu=createWhatsAppMenu({run,get,all,getConfig,setConfig,brl,html:
   if(/^eSIM /i.test(order.servico_nome||'')){
    const item=await get("SELECT * FROM esim_estoque WHERE pedido_id=? AND revenda_id=? AND status='VENDIDO'",[order.id,customer.id]);
    if(item){const prepared=await garantirDadosAtivacaoEsim(item);await entregarQrComInstrucoesEBotao('wa:'+phone,prepared,item.nome_plano,1,1);}
+  }else if(order.api_provider==='RENQIS'){
+   const delivered=await get("SELECT delivery_enc FROM renqis_orders WHERE pedido_id=? AND state='COMPLETED'",[order.id]);if(delivered?.delivery_enc)await enviarTexto('wa:'+phone,'📦 Entrega do pedido #'+order.id+'\n\n'+renqis.decrypt(delivered.delivery_enc));
   }else if(order.api_provider==='GGSOMA'){
    const delivered=await get("SELECT delivery_enc FROM ggsoma_orders WHERE pedido_id=? AND state='COMPLETED'",[order.id]);if(delivered?.delivery_enc)await enviarTexto('wa:'+phone,'📦 Entrega do pedido #'+order.id+'\n\n'+ggsoma.decrypt(delivered.delivery_enc));
   }else if(order.api_provider==='DHRU'){
@@ -13904,7 +13911,7 @@ const communityHub=createHub({run,get,all,adminId:ADMIN_TELEGRAM_ID,bot:()=>tgBo
 const originalCommunityAccess=communityHub.access;communityHub.access=async(uid,...args)=>mirrorRealId(uid)?true:originalCommunityAccess(uid,...args);
 communityHub.mount(app,page);
 async function communityOrderPayload(order){
- if(order.servico_id){const service=await get('SELECT api_provider FROM servicos_catalogo WHERE id=?',[order.servico_id]);return (service?.api_provider==='GGSOMA'?'premium_':'servico_')+order.servico_id;}
+ if(order.servico_id){const service=await get('SELECT api_provider FROM servicos_catalogo WHERE id=?',[order.servico_id]);return (['GGSOMA','RENQIS'].includes(service?.api_provider)?'premium_':'servico_')+order.servico_id;}
  if(/^eSIM\s/i.test(order.servico_nome||'')){const name=String(order.servico_nome).replace(/^eSIM\s+/i,'');const snap=esimOfferFromOrder(order);if(snap?.plano_id){const plan=await get('SELECT id FROM esim_planos WHERE id=? AND ativo=1',[snap.plano_id]);if(plan)return 'esim_'+plan.id;}else{const plans=await all('SELECT id FROM esim_planos WHERE nome_plano=? AND ativo=1',[name]);if(plans.length===1)return 'esim_'+plans[0].id;}}
  return 'menu';
 }
@@ -13933,6 +13940,9 @@ async function communityResume(msg,payload){
 
 const ggsoma = require('./ggsoma')({run,get,all,DB_PATH,onPresentationOrder:async(orderId,jid,presentation)=>{if(presentation&&String(jid).startsWith('wa:'))await whatsappMenu.pixLinkOrder?.(String(jid).slice(3),orderId,presentation.gateway,presentation.paymentId);},billingMode:(customer,service)=>customerBilling.catalogMode(customer,{...service,api_provider:'GGSOMA'}),getConfig,setConfig,axios,DATA_DIR,addColumnIfMissing,precoDaRevenda,safeHtml,page,clienteAuth,clientePage,finalizarPedido,cancelarPedidoComEstorno,enviarParaCanaisCliente,listWhatsAppGroups:consultaListarGruposWhatsApp,getWhatsAppSalesNumber:async()=>{const s=await sessaoParaAnuncios();return normalizarNumeroWhatsApp(s?.numero||whatsappNumeroConectado||'');},sendWhatsAppGroup:async(grupo,texto,imagePath='')=>{const sock=await consultaObterSocketWhatsApp(grupo);if(!sock)throw new Error('Nenhuma sessão WhatsApp conectada possui o grupo selecionado.');if(imagePath&&fs.existsSync(imagePath))return sock.sendMessage(grupo,{image:fs.readFileSync(imagePath),caption:String(texto)});return sock.sendMessage(grupo,{text:String(texto)});}});
 ggsoma.routes(app);
+const renqis = require('./renqis')({run,get,all,DB_PATH,onPresentationOrder:async(orderId,jid,presentation)=>{if(presentation&&String(jid).startsWith('wa:'))await whatsappMenu.pixLinkOrder?.(String(jid).slice(3),orderId,presentation.gateway,presentation.paymentId);},billingMode:(customer,service)=>customerBilling.catalogMode(customer,{...service,api_provider:'RENQIS'}),getConfig,setConfig,axios,DATA_DIR,addColumnIfMissing,precoDaRevenda,safeHtml,page,clienteAuth,clientePage,finalizarPedido,cancelarPedidoComEstorno,enviarParaCanaisCliente,listWhatsAppGroups:consultaListarGruposWhatsApp,getWhatsAppSalesNumber:async()=>{const s=await sessaoParaAnuncios();return normalizarNumeroWhatsApp(s?.numero||whatsappNumeroConectado||'');},sendWhatsAppGroup:async(grupo,texto,imagePath='')=>{const sock=await consultaObterSocketWhatsApp(grupo);if(!sock)throw new Error('Nenhuma sessão WhatsApp conectada possui o grupo selecionado.');if(imagePath&&fs.existsSync(imagePath))return sock.sendMessage(grupo,{image:fs.readFileSync(imagePath),caption:String(texto)});return sock.sendMessage(grupo,{text:String(texto)});}});
+renqis.routes(app);
+
 
 // Hero SMS compartilhada: mesma URL/chave do estoque eSIM; habilitação independente.
 mountSharedHeroRoutes(app,{service:heroSharedService(),authorized:async req=>await sharedEsimAuthorized(req)&&((await getConfig('hero_sms_shared_enabled','0'))==='1'||req.path.startsWith('/api/shared-herosms/orders/')),catalog:async()=>await heroSmsVisivel('whatsapp')?heroSmsVitrine('WhatsApp'):[]});
@@ -13952,7 +13962,7 @@ app.post('/api/shared-ggsoma/order', async (req,res)=>{
   try { const out=await ggsoma.sharedOrder(req.body?.slug,req.body?.external_order_id); res.json({ok:true,...out}); }
   catch(e){const code=e.code||e.message||'TEMPORARY';const definite=['OUT_OF_STOCK','INSUFFICIENT_BALANCE','PRODUCT_NOT_FOUND','PRODUCT_NOT_ALLOWED','PRODUCT_UNAVAILABLE','UNSUPPORTED_DELIVERY_TYPE','INVALID_QUANTITY','VALIDATION_ERROR','GGSOMA_DISABLED'].includes(code);res.status(definite?409:503).json({ok:false,error:code,request_id:e.requestId||''});}
 });
-const premium = require('./premium')({run,get,all,axios,ggsoma,visual:async(from,text,imagePath)=>{if(!String(from).startsWith('wa:'))return false;try{return (await whatsappMenu.text(String(from).slice(3),text,{imagePath})).handled;}catch(_){return false;}},precoDaRevenda,brl,enviarTexto,enviarImagem,salvarSessaoPedido,carregarSessaoPedido,apagarSessaoPedido,textoSaldoInsuficiente,bot:()=>tgBot,adminId:()=>ADMIN_TELEGRAM_ID,tgId:tgIdFromJid,voltarWhatsApp:async(from,cliente)=>{await salvarSessaoPedido(from,{etapa:'hub_menu'});await enviarMenuWhatsApp(from,cliente,false,true);}});
+const premium = require('./premium')({run,get,all,axios,ggsoma,renqis,getConfig,setConfig,page,safeHtml,startPayment:iniciarFluxoPagamento,visual:async(from,text,imagePath)=>{if(!String(from).startsWith('wa:'))return false;try{return (await whatsappMenu.text(String(from).slice(3),text,{imagePath})).handled;}catch(_){return false;}},precoDaRevenda,brl,enviarTexto,enviarImagem,salvarSessaoPedido,carregarSessaoPedido,apagarSessaoPedido,textoSaldoInsuficiente,bot:()=>tgBot,adminId:()=>ADMIN_TELEGRAM_ID,tgId:tgIdFromJid,voltarWhatsApp:async(from,cliente)=>{await salvarSessaoPedido(from,{etapa:'hub_menu'});await enviarMenuWhatsApp(from,cliente,false,true);}});
 premium.routes(app);
 
 
@@ -14420,7 +14430,7 @@ app.get('/cliente/servicos', clienteAuth, async (req,res)=>{
   res.send(clientePage('Serviços',`<h1>Serviços disponíveis</h1><p class="cu-muted">Os preços e modalidades são os mesmos configurados para sua conta no bot.</p><div class="cu-services">${cards}</div>`,req.cliente));
 });
 app.get('/cliente/servico/:id', clienteAuth, async (req,res)=>{
-  const s=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[req.params.id]);if(!s)return clienteRedirect(res,'/cliente/servicos','erro','Serviço indisponível.');const preco=await precoDaRevenda(req.cliente.id,s.id);
+  const s=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[req.params.id]);if(!s)return clienteRedirect(res,'/cliente/servicos','erro','Serviço indisponível.');let preco=await precoDaRevenda(req.cliente.id,s.id);if(s.api_provider==='RENQIS'){try{s.renqisQuoteToken=crypto.randomUUID();preco=await renqis.quote(req.cliente,s,clienteDestinoPrincipal(req.cliente),s.renqisQuoteToken);}catch(_){return clienteRedirect(res,'/cliente/servicos','erro','Produto temporariamente indisponível.');}}
   res.send(clientePage(s.nome,`<a href="/cliente/servicos">← Voltar</a><div class="cu-card"><small class="cu-muted">${safeHtml(s.categoria||'SERVIÇO')}</small><h1>${safeHtml(s.nome_exibicao||s.nome)}</h1>${clienteAviso(req)}<p>${safeHtml(s.descricao||'')}</p><h2 style="color:var(--green)">${brl(preco)} <small class="cu-muted">por item</small></h2><form method="post" action="/cliente/servico/${s.id}"><input type="hidden" name="_csrf" value="${req.clienteCsrf}">${clienteEntradaHtml(s)}<button class="cu-btn primary" style="margin-top:16px">Confirmar solicitação</button></form></div>`,req.cliente));
 });
 app.post('/cliente/servico/:id', clienteAuth, clienteCsrf, async (req,res)=>{
@@ -14430,9 +14440,9 @@ app.post('/cliente/servico/:id', clienteAuth, clienteCsrf, async (req,res)=>{
     const pr=await get('SELECT id FROM premium_products WHERE catalogo_id=?',[s.id]);
     try{const id=await premium.purchase(req.cliente,pr.id,clienteDestinoPrincipal(req.cliente),token);return clienteRedirect(res,'/cliente/historico','ok',`Assinatura registrada: #${id}.`);}catch(e){return clienteRedirect(res,`/cliente/servico/${s.id}`,'erro',String(e.message).includes('PREMIUM_OUT_OF_STOCK')?'Produto esgotado.':String(e.message).includes('PREMIUM_INSUFFICIENT_BALANCE')?'Saldo insuficiente. Adicione saldo para comprar.':e.message);}
   }
-  if(s.api_provider==='GGSOMA'){
+  if(['GGSOMA','RENQIS'].includes(s.api_provider)){
     const token=String(req.body.ggsomaToken||'');if(!/^[a-f0-9-]{36}$/.test(token))return res.sendStatus(400);
-    try{const id=await ggsoma.purchase(req.cliente,s,clienteDestinoPrincipal(req.cliente),token);return clienteRedirect(res,'/cliente/historico','ok',`Pedido #${id} registrado.`);}catch(e){return clienteRedirect(res,`/cliente/servico/${s.id}`,'erro',String(e.message).includes('GGSOMA_CUSTOMER_BALANCE')?'Saldo insuficiente. Adicione saldo para comprar.':e.message);}
+    try{const id=await (s.api_provider==='RENQIS'?renqis:ggsoma).purchase(req.cliente,s,clienteDestinoPrincipal(req.cliente),token);return clienteRedirect(res,'/cliente/historico','ok',`Pedido #${id} registrado.`);}catch(e){return clienteRedirect(res,`/cliente/servico/${s.id}`,'erro',String(e.message).includes('GGSOMA_CUSTOMER_BALANCE')?'Saldo insuficiente. Adicione saldo para comprar.':e.message);}
   }
   const val=validarEntradaServico(s,req.body.entrada);if(!val.ok)return clienteRedirect(res,`/cliente/servico/${s.id}`,'erro',val.erro);
   const erroDhru=await dhruErroImeiAntesPedido(s,val.entradas);if(erroDhru)return clienteRedirect(res,`/cliente/servico/${s.id}`,'erro',erroDhru);
@@ -14486,7 +14496,7 @@ app.get('/cliente/historico', clienteAuth, async (req,res)=>{
   const cr=await all('SELECT UPPER(status) status,COUNT(*) qtd FROM pedidos WHERE revenda_id=? GROUP BY UPPER(status)',[req.cliente.id]);const cont={TODOS:0,PENDENTE:0,'EM PROCESSO':0,FINALIZADO:0,CANCELADO:0};for(const x of cr){cont.TODOS+=Number(x.qtd||0);if(cont[x.status]!==undefined)cont[x.status]=Number(x.qtd||0)}
   const baseQ=new URLSearchParams();if(filtros.busca)baseQ.set('busca',filtros.busca);if(filtros.periodo&&filtros.periodo!=='todos')baseQ.set('periodo',filtros.periodo);const href=st=>{const q=new URLSearchParams(baseQ);if(st)q.set('status',st);return '/cliente/historico?'+q.toString()};
   const tabs=[['','Todos'],['PENDENTE','Pendentes'],['EM PROCESSO','Em processo'],['FINALIZADO','Finalizados'],['CANCELADO','Cancelados']].map(([st,n])=>`<a class="cu-tab ${(filtros.status||'')===st?'active':''}" href="${href(st)}">${n} (${cont[st||'TODOS']})</a>`).join('');
-  const linhas=pedidos.map(p=>{const valor=safeHtml(p.imei||p.entrada_valor||'-'),st=String(p.status||'').toUpperCase(),cancel=st==='PENDENTE'&&Number(p.cancelamento_permitido)?`<form method="post" action="/cliente/pedido/${p.id}/cancelar" style="display:inline"><input type="hidden" name="_csrf" value="${req.clienteCsrf}"><button class="cu-btn danger small" data-confirm="Deseja cancelar o pedido #${p.id}?">Cancelar</button></form>`:'';return `<tr><td><b>#${p.id}</b></td><td>${safeHtml(p.servico_nome||'-')}</td><td><span class="cu-code">${valor}</span></td><td>${brl(p.valor||0)}</td><td><span class="cu-badge ${st.replace(/ /g,'-')}">${safeHtml(st)}</span></td><td>${dateBR(p.criado_em)}</td><td>${p.api_provider==='PREMIUM'&&st==='FINALIZADO'?`<a class="cu-btn small" href="/cliente/premium/${p.id}">Ver entrega</a>`:p.api_provider==='GGSOMA'&&st==='FINALIZADO'?`<a class="cu-btn small" href="/cliente/ggsoma/${p.id}">Ver entrega</a>`:`<a class="cu-btn small" href="/cliente/pedido/${p.id}/resultado">Baixar</a>`} ${cancel}</td></tr>`}).join('')||'<tr><td colspan="7" class="cu-empty">Nenhum pedido encontrado.</td></tr>';
+  const linhas=pedidos.map(p=>{const valor=safeHtml(p.imei||p.entrada_valor||'-'),st=String(p.status||'').toUpperCase(),cancel=st==='PENDENTE'&&Number(p.cancelamento_permitido)?`<form method="post" action="/cliente/pedido/${p.id}/cancelar" style="display:inline"><input type="hidden" name="_csrf" value="${req.clienteCsrf}"><button class="cu-btn danger small" data-confirm="Deseja cancelar o pedido #${p.id}?">Cancelar</button></form>`:'';return `<tr><td><b>#${p.id}</b></td><td>${safeHtml(p.servico_nome||'-')}</td><td><span class="cu-code">${valor}</span></td><td>${brl(p.valor||0)}</td><td><span class="cu-badge ${st.replace(/ /g,'-')}">${safeHtml(st)}</span></td><td>${dateBR(p.criado_em)}</td><td>${p.api_provider==='PREMIUM'&&st==='FINALIZADO'?`<a class="cu-btn small" href="/cliente/premium/${p.id}">Ver entrega</a>`:p.api_provider==='RENQIS'&&st==='FINALIZADO'?`<a class="cu-btn small" href="/cliente/renqis/${p.id}">Ver entrega</a>`:p.api_provider==='GGSOMA'&&st==='FINALIZADO'?`<a class="cu-btn small" href="/cliente/ggsoma/${p.id}">Ver entrega</a>`:`<a class="cu-btn small" href="/cliente/pedido/${p.id}/resultado">Baixar</a>`} ${cancel}</td></tr>`}).join('')||'<tr><td colspan="7" class="cu-empty">Nenhum pedido encontrado.</td></tr>';
   const exportQ=new URLSearchParams(req.query);exportQ.delete('formato');const copiar=pedidos.map(p=>String(p.imei||p.entrada_valor||'').trim()).filter(Boolean).join('\n');
   res.send(clientePage('Histórico',`<h1>Histórico de pedidos</h1>${clienteAviso(req)}<div class="cu-tabs">${tabs}</div><div class="cu-card"><form class="cu-filter"><div><label>Buscar pedido, IMEI ou serviço</label><input name="busca" value="${safeHtml(filtros.busca)}"></div><div><label>Período</label><select name="periodo"><option value="todos">Todos</option><option value="hoje" ${filtros.periodo==='hoje'?'selected':''}>Hoje</option><option value="7" ${filtros.periodo==='7'?'selected':''}>7 dias</option><option value="30" ${filtros.periodo==='30'?'selected':''}>30 dias</option></select></div>${filtros.status?`<input type="hidden" name="status" value="${safeHtml(filtros.status)}">`:''}<button class="cu-btn primary">Filtrar</button></form><div class="cu-actions" style="margin-top:14px"><button type="button" class="cu-btn" data-copy="#cuImeis">Copiar IMEIs</button><a class="cu-btn" href="/cliente/historico/export?formato=txt&${exportQ}">Baixar TXT</a><a class="cu-btn" href="/cliente/historico/export?formato=csv&${exportQ}">Baixar CSV</a></div><textarea id="cuImeis" hidden>${safeHtml(copiar)}</textarea></div><div class="cu-card cu-table-wrap"><table class="cu-table"><tr><th>ID</th><th>Serviço</th><th>IMEI/entrada</th><th>Valor</th><th>Status</th><th>Data</th><th>Ações</th></tr>${linhas}</table></div>`,req.cliente));
 });
@@ -14857,7 +14867,7 @@ app.post('/admin/pedido/:id/cancelar', async (req, res) => { const motivo = req.
 
 async function opcoesDestinoCompraCentral(campanha=null){
   const produtos=await all(`SELECT id,nome_plano,preco_revenda,preco_cliente FROM esim_planos WHERE ativo=1 ORDER BY nome_plano COLLATE NOCASE`);
-  const servicos=await all(`SELECT id,nome,nome_exibicao,preco_padrao,api_provider FROM servicos_catalogo WHERE ativo=1 AND COALESCE(api_provider,'') NOT IN ('GGSOMA','PREMIUM') ORDER BY COALESCE(NULLIF(nome_exibicao,''),nome) COLLATE NOCASE`);
+  const servicos=await all(`SELECT id,nome,nome_exibicao,preco_padrao,api_provider FROM servicos_catalogo WHERE ativo=1 AND COALESCE(api_provider,'') NOT IN ('GGSOMA','RENQIS','PREMIUM') ORDER BY COALESCE(NULLIF(nome_exibicao,''),nome) COLLATE NOCASE`);
   const premiums=await premium.products(true);
   const tipo=tipoCompraCampanha(campanha),ref=Number(campanha?.compra_ref||0);
   let html='<option value="">Sem compra direta</option>';
@@ -17032,7 +17042,7 @@ function caminhoFotoDhruServico(nome){
 }
 // V232: painel unificado de ofertas para serviços próprios e API DHRU.
 app.get('/admin/ofertas',async(req,res)=>{
- const rows=await all(`SELECT s.*,c.nome categoria_nome FROM servicos_catalogo s LEFT JOIN servicos_categorias c ON c.id=s.categoria_id WHERE COALESCE(s.api_provider,'') NOT IN ('GGSOMA','PREMIUM') ORDER BY COALESCE(c.ordem,999),s.nome COLLATE NOCASE`);
+ const rows=await all(`SELECT s.*,c.nome categoria_nome FROM servicos_catalogo s LEFT JOIN servicos_categorias c ON c.id=s.categoria_id WHERE COALESCE(s.api_provider,'') NOT IN ('GGSOMA','RENQIS','PREMIUM') ORDER BY COALESCE(c.ordem,999),s.nome COLLATE NOCASE`);
  const cats=await all(`SELECT id,nome,emoji FROM servicos_categorias ORDER BY ordem,id`);
  const opts=(id)=>'<option value="">Sem categoria</option>'+cats.map(c=>`<option value="${c.id}" ${Number(id)===Number(c.id)?'selected':''}>${safeHtml(c.emoji||'')} ${safeHtml(c.nome)}</option>`).join('');
  const aviso=req.query.ok?`<div class="card">✅ ${safeHtml(req.query.ok)}</div>`:req.query.erro?`<div class="card">⚠️ ${safeHtml(req.query.erro)}</div>`:'';
@@ -17048,7 +17058,7 @@ app.get('/admin/ofertas/:id/foto',async(req,res)=>{
 });
 app.post('/admin/ofertas/:id',uploadFotoDhru,async(req,res)=>{
  try{
-  const id=Number(req.params.id);const r=await get(`SELECT * FROM servicos_catalogo WHERE id=? AND COALESCE(api_provider,'') NOT IN ('GGSOMA','PREMIUM')`,[id]);if(!r)throw new Error('Serviço não encontrado');
+  const id=Number(req.params.id);const r=await get(`SELECT * FROM servicos_catalogo WHERE id=? AND COALESCE(api_provider,'') NOT IN ('GGSOMA','RENQIS','PREMIUM')`,[id]);if(!r)throw new Error('Serviço não encontrado');
   const preco=Number(String(req.body.preco||'').replace(',','.'));if(!Number.isFinite(preco)||preco<0)throw new Error('Preço inválido');
   const cat=Number(req.body.categoria_id)||null;
   if(req.body.ativo==='1'&&!cat)throw new Error('Selecione a categoria antes de ativar');
@@ -17178,7 +17188,7 @@ app.post('/admin/dhru/limpar-api',async(req,res)=>{try{if(String(req.body.confir
 
 // Central de integracoes — preserva as rotas e configuracoes existentes.
 app.get('/admin/apis',async(req,res)=>{
-  const links=[['📱 Hero SMS','/admin/herosms','Chave, saldo, catálogo, países e precificação'],['🌐 DHRU','/admin/dhru','Serviços e categorias'],['💳 Pagamentos','/admin/pagamentos-config','PIX e provedores'],['📦 GGSOMA','/admin/ggsoma','Produtos e integração']];
+  const links=[['📱 Hero SMS','/admin/herosms','Chave, saldo, catálogo, países e precificação'],['🌐 DHRU','/admin/dhru','Serviços e categorias'],['💳 Pagamentos','/admin/pagamentos-config','PIX e provedores'],['📦 GGSOMA','/admin/ggsoma','Catálogo 2'],['📦 Renqis','/admin/renqis','Catálogo 1 — dólar automático + R$ 50'],['⭐ Catálogos Premium','/admin/premium-catalogs','Ícones e fornecedores']];
   res.send(page('APIs — CENTRALUNLOCKER',`<div class="hero"><h1>🔌 APIs</h1><p>Gerenciamento centralizado de integrações</p></div><div class="card">${links.map(([name,url,desc])=>`<p style="padding:14px;border-bottom:1px solid #7774"><a href="${url}"><strong>${name}</strong></a><br><small>${desc}</small></p>`).join('')}</div>`));
 });
 // HERO SMS — configuração pelo painel, sem expor a chave em HTML ou logs.
@@ -17780,8 +17790,21 @@ whatsappExtra.support.status = 'DESCONECTADO';
 
 // Secondary storefront: reuse the exact native checkout implementations.
 async function mirrorEnsureCustomer(user){const id=String(user.id),jid=tgJid(id);let r=await get('SELECT * FROM revendas WHERE jid=? AND telegram_id=?',[jid,id]);if(r)return r;const name=String(user.first_name||'Cliente da loja Telegram').slice(0,120);const login='loja_'+id;await run('INSERT INTO revendas(nome,whatsapp,jid,login,senha,status,saldo,tipo_revenda,telegram_id,limite_credito) VALUES(?,?,?,?,?,"ATIVA",0,"PRE_PAGO",?,0)',[name,id,jid,login,crypto.randomBytes(16).toString('hex'),id]);r=await get('SELECT * FROM revendas WHERE jid=? AND telegram_id=?',[jid,id]);return r;}
-async function mirrorCatalog(customerId=null){const products=[];const prices=new Map(customerId?(await all('SELECT servico_id,preco FROM precos_revenda WHERE revenda_id=?',[customerId])).map(x=>[Number(x.servico_id),Number(x.preco)]):[]);const digital=new Map((await all('SELECT catalogo_id,json,present FROM ggsoma_products')).map(x=>{let item={};try{item=JSON.parse(x.json)}catch(_){}return [Number(x.catalogo_id),x.present?item.stock:null]}));const services=await all('SELECT * FROM servicos_catalogo WHERE ativo=1 ORDER BY nome COLLATE NOCASE,id');for(const s of services){products.push({key:'servico:'+s.id,name:s.nome_exibicao||s.nome,category:s.categoria||s.tipo||'Serviços',description:s.descricao_exibicao||s.descricao||'',price:prices.get(Number(s.id))??Number(s.preco_padrao||0),stock:s.api_provider==='GGSOMA'?Math.max(0,Number(digital.get(Number(s.id))?.count||0)):null,delivery:s.api_provider?'automatico':'manual',callback:'servico_'+s.id});}for(const p of await planosEsimDisponiveis(customerId)){if(!p.ativo)continue;products.push({key:'esim:'+p.id,name:p.nome_plano,category:'COMPRA ESIM',subcategory:p.categoria||'eSIM',description:[p.internet,p.validade,p.descricao].filter(Boolean).join(' • '),price:Number(p.preco_revenda||0),stock:Number(p.qtd||0),delivery:p.delivery_mode==='HYBRID'?'manual':'automatico',callback:'esim_'+p.id});}try{for(const h of await heroSmsVitrine('',{service:'wa'}))products.push({key:'hero:wa:'+h.country,name:'WhatsApp SMS • '+h.pais,category:'NÚMEROS SMS',description:'Número temporário para receber SMS',price:Number(h.preco||h.quote?.price||0),stock:Number(h.stock||0),delivery:'automatico'});}catch(_){}for(const p of await all('SELECT * FROM consulta_assinatura_planos WHERE ativo=1 ORDER BY ordem,id'))for(const kind of ['consulta','consulta_grupo'])products.push({key:kind+':'+p.id,name:'ConsultaVIP '+(kind==='consulta_grupo'?'Grupo':'Individual')+' • '+p.nome,category:'CONSULTAVIP',description:String(p.dias)+' dias',price:Number(p.preco||0),stock:null,delivery:'automatico'});return products;}
+async function mirrorCatalog(customerId=null){const products=[];const prices=new Map(customerId?(await all('SELECT servico_id,preco FROM precos_revenda WHERE revenda_id=?',[customerId])).map(x=>[Number(x.servico_id),Number(x.preco)]):[]);const digital=new Map((await all('SELECT catalogo_id,json,present FROM ggsoma_products UNION ALL SELECT catalogo_id,json,present FROM renqis_products')).map(x=>{let item={};try{item=JSON.parse(x.json)}catch(_){}return [Number(x.catalogo_id),x.present?item.stock:null]}));const services=await all('SELECT * FROM servicos_catalogo WHERE ativo=1 ORDER BY nome COLLATE NOCASE,id'),renqisActive=await getConfig('renqis_enabled','0')==='1',ggsomaActive=await getConfig('ggsoma_enabled','0')==='1';for(const s of services){if(s.api_provider==='RENQIS'&&!renqisActive||s.api_provider==='GGSOMA'&&!ggsomaActive)continue;products.push({key:'servico:'+s.id,name:s.nome_exibicao||s.nome,category:s.categoria||s.tipo||'Serviços',description:s.descricao_exibicao||s.descricao||'',price:s.api_provider==='RENQIS'?Number(s.preco_padrao||0):(prices.get(Number(s.id))??Number(s.preco_padrao||0)),stock:['GGSOMA','RENQIS'].includes(s.api_provider)?Math.max(0,Number(digital.get(Number(s.id))?.count||0)):null,delivery:s.api_provider?'automatico':'manual',callback:'servico_'+s.id});}for(const p of await planosEsimDisponiveis(customerId)){if(!p.ativo)continue;products.push({key:'esim:'+p.id,name:p.nome_plano,category:'COMPRA ESIM',subcategory:p.categoria||'eSIM',description:[p.internet,p.validade,p.descricao].filter(Boolean).join(' • '),price:Number(p.preco_revenda||0),stock:Number(p.qtd||0),delivery:p.delivery_mode==='HYBRID'?'manual':'automatico',callback:'esim_'+p.id});}try{for(const h of await heroSmsVitrine('',{service:'wa'}))products.push({key:'hero:wa:'+h.country,name:'WhatsApp SMS • '+h.pais,category:'NÚMEROS SMS',description:'Número temporário para receber SMS',price:Number(h.preco||h.quote?.price||0),stock:Number(h.stock||0),delivery:'automatico'});}catch(_){}for(const p of await all('SELECT * FROM consulta_assinatura_planos WHERE ativo=1 ORDER BY ordem,id'))for(const kind of ['consulta','consulta_grupo'])products.push({key:kind+':'+p.id,name:'ConsultaVIP '+(kind==='consulta_grupo'?'Grupo':'Individual')+' • '+p.nome,category:'CONSULTAVIP',description:String(p.dias)+' dias',price:Number(p.preco||0),stock:null,delivery:'automatico'});return products;}
 async function mirrorOpenProduct(cliente,uid,vid,key){const from=tgJid(vid);if(/^hero:[a-z0-9]+:\d+$/.test(key)){const [,service,country]=key.split(':'),row=await heroCommerce.live({service,country});await salvarSessaoPedido(from,{etapa:'hero_tg_offer',heroApp:row.service,heroOferta:{service:row.service,country:row.country,quote:row.quote}});return tgBot.sendMessage(vid,'🛒 CONFIRMAR COMPRA\n📲 '+row.nome+'\n🌎 '+row.pais+'\n💰 '+brl(row.quote.price)+'\nOferta válida por 2 minutos.',{reply_markup:{inline_keyboard:[[{text:'Saldo',callback_data:'hero_sms_pay_saldo'},{text:'Pix',callback_data:'hero_sms_pay_pix'}],[{text:'Voltar',callback_data:'menu_voltar'}]]}});}if(/^consulta(?:_grupo)?:\d+$/.test(key)){const p=await get('SELECT * FROM consulta_assinatura_planos WHERE id=? AND ativo=1',[Number(key.split(':')[1])]);if(!p)throw Error('Plano indisponível.');return tgBot.sendMessage(vid,'💎 '+p.nome+'\n📅 '+p.dias+' dias\n💰 '+brl(p.preco),{reply_markup:{inline_keyboard:[[{text:'Pagar com Pix',callback_data:'mirror_subscribe_'+(key.startsWith('consulta_grupo:')?'g_':'i_')+p.id}],[{text:'Voltar',callback_data:'menu_voltar'}]]}});}throw Error('Produto inválido.');}
 async function mirrorSubscribe(cliente,uid,vid,id,kind='INDIVIDUAL'){const p=await get('SELECT * FROM consulta_assinatura_planos WHERE id=? AND ativo=1',[id]);if(!p)throw Error('Plano indisponível.');const contexto={tipoCompra:'CONSULTAVIP_'+kind,planoId:p.id,telegramUserId:uid,mirrorVirtualId:vid,clienteNome:cliente.nome};return iniciarFluxoPagamento(tgJid(vid),{valor_pix:Number(p.preco),tipo_pix:'ASSINATURA',contexto_assinatura:contexto},cliente,m=>enviarTexto(tgJid(vid),m));}
 async function mirrorSales(){const out=[];const clients=await all('SELECT c.*,r.nome,r.saldo FROM mirror_clients c JOIN revendas r ON r.id=c.revenda_id');for(const c of clients){for(const p of await all("SELECT * FROM pedidos WHERE revenda_id=? AND (status IN ('FINALIZADO','CONCLUIDO','ENTREGUE','CANCELADO')) ORDER BY id DESC LIMIT 300",[c.revenda_id])){let key=p.servico_id?'servico:'+p.servico_id:null;try{const offer=JSON.parse(p.esim_offer_json||'{}');if(offer.plano_id)key='esim:'+offer.plano_id;}catch(_){}out.push({event:'pedido:'+p.id,user_id:c.user_id,name:c.nome,key,name_product:p.servico_nome||'Serviço',price:Number(p.valor||0),status:p.status==='CANCELADO'?'cancelado':'entregue',paid:!!p.cobrado||!!p.pago_em});}for(const o of await all("SELECT * FROM hero_sms_orders WHERE customer_id=? AND activation_id IS NOT NULL AND status IN ('number_received','sms_received','finished','canceled') ORDER BY id DESC LIMIT 300",[c.revenda_id]))out.push({event:'hero:'+o.id,user_id:c.user_id,name:c.nome,key:'hero:'+o.service+':'+o.country,name_product:'Número SMS',price:Number(o.price_brl||0),status:o.status==='canceled'?'cancelado':'entregue',paid:true});for(const p of await all("SELECT r.*,p.valor FROM mirror_subscription_receipts r JOIN pix_pedidos p ON p.payment_id=r.payment_id WHERE r.user_id=? ORDER BY r.created_at DESC LIMIT 300",[c.user_id]))out.push({event:'consulta:'+p.payment_id,user_id:c.user_id,name:c.nome,key:(p.kind==='CONSULTAVIP_GRUPO'?'consulta_grupo:':'consulta:')+p.plan_id,name_product:'ConsultaVIP',price:Number(p.valor||0),status:'entregue',paid:true});}return out;}
 async function mirrorImportStock(manager,input){if((await manager.status()).running)throw Error('Pare o segundo bot no painel antes de importar o estoque legado. Depois da conferência, inicie novamente.');const product=Number(input.legacyProduct),planId=Number(input.plan),ddd=String(input.ddd||'').trim();if(!Number.isInteger(product)||!Number.isInteger(planId)||ddd&&!/^\d{2}$/.test(ddd))throw Error('Plano, produto ou DDD inválido.');const p=await get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[planId]);if(!p)throw Error('Plano Pix Go inválido.');const {rowsFrom}=require('./integrated-telegram');const rows=await rowsFrom(manager.legacyDb,"SELECT id,conteudo,tipo_conteudo FROM estoque WHERE produto_id=? AND status='disponivel'",[product]);if(rows.some(r=>r.tipo_conteudo!=='qrcode_file_id'))throw Error('O lote contém entrega em texto. Confira e migre esse conteúdo manualmente antes de continuar.');if(!rows.length)throw Error('Nenhum QR pendente neste produto.');const bot=await manager.getClient();const {pipeline}=require('stream/promises');const items=[];for(const r of rows){const file=path.join(ESIM_DIR,'mirror-import-'+product+'-'+r.id+'.png');await pipeline(bot.getFileStream(r.conteudo),fs.createWriteStream(file));try{const data=await prepararQrEsimParaEstoque(file);items.push({file:path.basename(file),hash:data.hash,lpaCompleto:data.lpaCompleto,smdp:data.smdp,codigoAtivacao:data.codigoAtivacao,codigoConfirmacao:data.codigoConfirmacao||null});}catch(e){if(e.code!=='ESIM_DUPLICADO')throw e;}}let result={count:0};if(items.length){const token='mirror-'+crypto.randomUUID();await esimMenu.draft(token,planId,ddd,items);result=await esimMenu.confirm(token);}const db=new sqlite3.Database(manager.legacyDb);await new Promise((resolve,reject)=>db.run("UPDATE estoque SET status='migrado_central' WHERE produto_id=? AND status='disponivel' AND tipo_conteudo='qrcode_file_id'",[product],e=>db.close(()=>e?reject(e):resolve())));return result;}
+
+const telegramClickMenu=require('./telegram-click-menu').createTelegramClickMenu({run,get,session:carregarSessaoPedido,answer:(id,text)=>tgBot.answerCallbackQuery(id,text?{text}:{}),message:processarMensagemTelegram});
+async function migrateCatalog37(){
+ if(await getConfig('catalog37_migrated','')==='1')return;
+ await setConfig('ggsoma_enabled','0');await run("UPDATE servicos_catalogo SET ativo=0 WHERE api_provider='GGSOMA'");
+ let menu=[];try{menu=JSON.parse(await getConfig('menu_principal_whatsapp_itens_v234','[]'))}catch(_){}const order={consultas:10,esim:20,servicos:30,hero_whatsapp:40,premium:50,conta:60,cancelamento:70,suporte:80};
+ menu=MENU_WHATSAPP_PADRAO.map(p=>{const old=menu.find(x=>x.id===p.id)||{};return {...p,...old,ordem:order[p.id],...(p.id==='hero_whatsapp'?{nome:'RECEBER SMS'}:{})}});await setConfig('menu_principal_whatsapp_itens_v234',JSON.stringify(menu));
+ await run("UPDATE telegram_home_categorias SET nome='COMPRAR ESIM',ordem=0 WHERE callback_data='menu_esim'");
+ const rows=await all("SELECT * FROM telegram_home_categorias WHERE slug='premium' OR callback_data='menu_assinatura_premium' OR UPPER(TRIM(nome))='PRODUTOS' ORDER BY id");
+ if(rows.length){await run("UPDATE telegram_home_categorias SET nome='ASSINATURAS PREMIUM',callback_data='menu_assinatura_premium',ativo=1,ordem=30 WHERE id=?",[rows[0].id]);for(const r of rows.slice(1))await run('UPDATE telegram_home_categorias SET ativo=0 WHERE id=?',[r.id]);}
+ else await run("INSERT INTO telegram_home_categorias(slug,nome,callback_data,icon_key,fallback_emoji,estilo,ativo,sistema,ordem) VALUES('premium','ASSINATURAS PREMIUM','menu_assinatura_premium','TG_ICON_PREMIUM','⭐','primary',1,1,30)");
+ await setConfig('catalog37_migrated','1');
+}

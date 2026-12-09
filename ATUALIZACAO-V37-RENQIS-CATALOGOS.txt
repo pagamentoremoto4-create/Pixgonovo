@@ -1,0 +1,47 @@
+ATUALIZAÇÃO V10.1.37 — RENQIS E CATÁLOGOS
+
+INSTALAÇÃO
+1. Faça backup de todo /data, incluindo bancos, credenciais e arquivos .key.
+2. Substitua os arquivos do repositório Pix Go pelos arquivos deste ZIP.
+3. Mantenha build: bash scripts/build-integrated.sh e start: npm start.
+4. Faça deploy preservando /data. Não reimporte banco nem recadastre tokens existentes.
+5. Envie /start nos Telegrams depois de atualizar.
+
+RENQIS
+Abra /admin/renqis no seu painel. Cadastre a chave, marque habilitado, salve, teste a conexão e sincronize.
+Produtos disponíveis ficam habilitados automaticamente; estoque zero pausa a venda.
+Preço: custo em USD convertido pela cotação automática + R$ 50 por unidade, para todos os clientes.
+A cotação usa Frankfurter, com cache limitado; indisponibilidade prolongada bloqueia novas cotações.
+Edite foto, nome e descrição no painel Renqis; a sincronização preserva essas personalizações.
+As categorias são inferidas pelo nome do produto. A API não fornece categorias e fotos equivalentes ao bot de referência.
+Ícones personalizados: /admin/premium-catalogs. Logos possuem alternativas padrão.
+Inclua renqis-secret.key nos backups de /data: protege a chave e entregas armazenadas.
+
+CATÁLOGOS
+GGSOMA fica desativada uma única vez nesta atualização. Chaves, pedidos e histórico são preservados.
+Para reativar futuramente, use /admin/ggsoma.
+Uma fonte ativa: Assinaturas Premium → categorias → produtos.
+Duas fontes ativas: Assinaturas Premium → Catálogo 1 / Catálogo 2 → categorias → produtos.
+Catálogo 1 corresponde à Renqis; Catálogo 2 à GGSOMA. Não há troca automática de fornecedor.
+O segundo Telegram mantém seu visual e carteira própria, usando os mesmos catálogos do Pix Go.
+
+MENUS
+WhatsApp: 1 Consultas; 2 Comprar eSIM; 3 Serviços e desbloqueios; 4 Receber SMS;
+5 Assinaturas Premium; 6 Minha conta; 7 Cancelamento; 8 Suporte.
+Telegram: Assinaturas Premium aparece no início; navegação com botões nas etapas de escolha.
+Dados como IMEI, CPF, busca e valores personalizados continuam digitados.
+A entrega digital pode ser consultada novamente em Meus pedidos.
+
+COMPRAS E SEGURANÇA FINANCEIRA
+Cotação de compra fica vinculada ao cliente e pedido. Pix validado conserva o valor apresentado.
+Se o custo subir antes do envio ao fornecedor, a compra é interrompida e o valor retorna à carteira, uma vez.
+Falhas definitivas têm devolução única; falhas ambíguas ficam em verificação, sem estorno cego ou nova compra com outra chave.
+R$ 50 é o acréscimo configurado antes de taxas de recarga, câmbio e pagamento: não é garantia de lucro líquido.
+A API documentada não oferece limite de preço na compra, cancelamento ou reembolso; existe intervalo entre consulta e compra.
+Pedidos antigos já enviados podem continuar sendo conciliados mesmo com a fonte desativada.
+
+VALIDAÇÃO
+449 testes Node e 53 testes Python passaram em ambiente isolado.
+Nenhuma compra real foi realizada. Cadastre sua chave e teste inicialmente com sua própria conta.
+O catálogo real só pode ser sincronizado após configurar a chave.
+As correções anteriores de eSIM, Pix com dívida, campanhas e menus estão incluídas.
