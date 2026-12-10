@@ -136,6 +136,7 @@ class Mirror:
         return kb
 
     def section_menu(self,call,name,page=0):
+        if name=='ASSINATURA PREMIUM':return self.forward(call,'callback','menu_premium')
         items=[p for p in self.products() if self.section(p)==name or str(p.get('category','')).upper()==name]
         # Keep supplier categories inside the submenu, with short labels and paging.
         cats=sorted({p['category'] for p in items},key=str.casefold)
