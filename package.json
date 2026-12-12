@@ -1,6 +1,6 @@
 {
   "name": "centralunlocker-revendas",
-  "version": "10.1.40",
+  "version": "10.1.41",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
