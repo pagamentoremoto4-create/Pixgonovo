@@ -17,11 +17,13 @@ function createEsimMenu(d){let schema;
  async function groups(plans){await init();const cats=await d.all('SELECT * FROM categorias_produtos WHERE ativo=1 ORDER BY nome COLLATE NOCASE,id');return cats.map(c=>({...c,plans:plans.filter(p=>category(p)===c.nome)})).filter(c=>c.plans.length);}
  async function draft(token,planId,ddd,items){await init();if(!items.length||new Set(items.map(x=>x.hash)).size!==items.length)throw Error('O lote contém QR Code repetido ou está vazio.');await d.run('INSERT INTO esim_stock_drafts(token,plan_id,ddd,items_json) VALUES(?,?,?,?)',[token,Number(planId),ddd||'',JSON.stringify(items)]);return token;}
  async function confirm(token){await init();return tx(d.filename,async({get,run})=>{
-  const draft=await get('SELECT * FROM esim_stock_drafts WHERE token=?',[String(token)]);if(!draft)throw Error('Confirmação não encontrada.');if(draft.state==='saved')return {already:true,count:JSON.parse(draft.items_json).length};if(draft.state!=='waiting')throw Error('Inclusão cancelada.');
+  const draft=await get('SELECT * FROM esim_stock_drafts WHERE token=?',[String(token)]);if(!draft)throw Error('Confirmação não encontrada.');if(draft.state==='saved')return {already:true,planId:draft.plan_id,count:JSON.parse(draft.items_json).length};if(draft.state!=='waiting')throw Error('Inclusão cancelada.');
   if(Date.now()-Date.parse(draft.created_at+'Z')>86400000)throw Error('Confirmação expirada. Envie o lote novamente.');
   const p=await get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[draft.plan_id]);if(!p)throw Error('Oferta indisponível.');const items=JSON.parse(draft.items_json);
   for(const item of items){if(await get('SELECT id FROM esim_estoque WHERE lpa_hash=?',[item.hash]))throw Error('QR já cadastrado. Nenhum item deste lote foi adicionado.');await run(`INSERT INTO esim_estoque(plano_id,nome_plano,preco_revenda,preco_cliente,arquivo_qr,status,ddd,lpa_completo,smdp,codigo_ativacao,codigo_confirmacao,lpa_hash) VALUES(?,?,?,?,?,'DISPONIVEL',?,?,?,?,?,?)`,[p.id,p.nome_plano,p.preco_revenda,p.preco_cliente||p.preco_revenda,item.file,draft.ddd||null,item.lpaCompleto,item.smdp,item.codigoAtivacao,item.codigoConfirmacao||null,item.hash]);}
-  await run("UPDATE esim_stock_drafts SET state='saved' WHERE token=? AND state='waiting'",[draft.token]);return {already:false,count:items.length};
+  await run("CREATE TABLE IF NOT EXISTS esim38_restock(id INTEGER PRIMARY KEY AUTOINCREMENT,event_key TEXT NOT NULL UNIQUE,plan_id INTEGER NOT NULL,added INTEGER NOT NULL,model_index INTEGER,state TEXT NOT NULL DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+  await run('INSERT OR IGNORE INTO esim38_restock(event_key,plan_id,added) VALUES(?,?,?)',['stock:'+draft.token,p.id,items.length]);
+  await run("UPDATE esim_stock_drafts SET state='saved' WHERE token=? AND state='waiting'",[draft.token]);return {already:false,planId:draft.plan_id,count:items.length};
  });}
  return {init,groups,draft,confirm};
 }
