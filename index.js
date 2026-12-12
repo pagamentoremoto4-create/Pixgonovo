@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.38';
+const APP_RELEASE='10.1.39';
 const {createIntegratedTelegram,realId:mirrorRealId}=require('./integrated-telegram');
 const {mountIntegratedAdmin}=require('./integrated-telegram-admin');
 let integratedTelegram=null;
@@ -4702,6 +4702,18 @@ const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({run,get,all,bul
  history:mostrarMeusEsims,order:mostrarPedidoEsim,
  catalog:async(jid,c)=>{await salvarSessaoPedido(jid,{etapa:'esim_escolha'});return jid.startsWith('tg:')?enviarEsimBotoesTelegram(jid.slice(3)):enviarListaEsim(jid);}
 });
+// V39: authenticated self-chat stock entry; never exposed in customer menus.
+let waStockCleanup39=null;
+const waStockMedia39=require('./wa-esim-media').createWaEsimMedia({dir:ESIM_DIR,sharp,sdk:()=>import('@whiskeysockets/baileys'),logger:()=>({trace(){},debug(){},info(){},warn(){},error(){},child(){return this;}}),used:async file=>!!await get('SELECT id FROM esim_estoque WHERE arquivo_qr=? LIMIT 1',[file])});
+const waStock39=require('./wa-esim-stock').createWaEsimStock({run,get,all,
+ send:async(socket,remote,text)=>{const r=await socket.sendMessage(remote,{text});if(!r?.key?.id)throw Error('WA_SEND_UNCONFIRMED');return r;},
+ categories:async()=>{await esimMenu.init();return (await esimMenu.groups(await all('SELECT * FROM esim_planos WHERE ativo=1 ORDER BY nome_plano,id'))).map(c=>({id:c.id,label:c.nome}));},
+ plans:async id=>{const c=await get('SELECT nome FROM categorias_produtos WHERE id=? AND ativo=1',[id]);return c?(await all('SELECT * FROM esim_planos WHERE ativo=1 AND categoria=? ORDER BY nome_plano,id',[c.nome])).map(p=>({id:p.id,label:p.nome_plano+' • '+esimVariantLabel(p)})):[];},
+ plan:id=>get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[id]),exists:async hash=>await get('SELECT id FROM esim_estoque WHERE lpa_hash=? LIMIT 1',[hash])||await get('SELECT order_id AS id FROM esim_manual_fulfillment WHERE qr_hash=? LIMIT 1',[hash]),
+ download:waStockMedia39.download,cleanup:waStockMedia39.cleanup,decode:prepararQrEsimParaEstoque,
+ draft:(...a)=>esimMenu.draft(...a),confirm:token=>esimMenu.confirm(token),draftStatus:async token=>(await get('SELECT state FROM esim_stock_drafts WHERE token=?',[token]))?.state,
+ cancelDraft:token=>run("UPDATE esim_stock_drafts SET state='cancelled' WHERE token=? AND state='waiting'",[token]),afterStock:()=>esim38Flow.tick(),log:code=>console.log(code)
+});
 function botoesPedidoEsim(id){return [
  [{text:'📲 Como instalar',callback_data:`esim_after_install_${id}`}],
  [{text:'🔄 Solicitar ajuda ou troca',callback_data:`esim_after_help_${id}`}],
@@ -8706,7 +8718,8 @@ async function responderBotaoAdminTelegram(chatId, data) {
 
 async function iniciarTelegram() {
   await initDB();
-  await heroCountriesInit();await heroCommerce.init();await esimFulfillment.init();await esimOffers.init();await esimMenu.init();await esimAfterSales.init();await esim38Bulk.init();await esim38Restock.init();
+  await heroCountriesInit();await heroCommerce.init();await esimFulfillment.init();await esimOffers.init();await esimMenu.init();await esimAfterSales.init();await esim38Bulk.init();await esim38Restock.init();await waStock39.init();
+  if(!waStockCleanup39)waStockCleanup39=setInterval(()=>waStock39.prune().then(()=>waStockMedia39.prune()).catch(()=>console.log('WA_STOCK39_CLEANUP_PENDING')),600000).unref();
   if(!esim38WorkerTimer)esim38WorkerTimer=setInterval(()=>esim38Flow.tick().catch(e=>console.error('ESIM38_WORKER',e.code||e.message)),5000).unref();
   ESIM_OFFERS_READY=true;
   await communityHub.init();
@@ -11676,9 +11689,11 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
     });
 
     socketAtual.ev.on('messages.upsert', async ({ messages, type }) => {
+      const stockHandled39=await waStock39.batch({socket:socketAtual,session:sessao,messages,text:textoMensagemBaileys});
       // V96: mensagens FROMME sincronizadas do celular podem chegar como append,
       // não apenas notify. Processa o comando do admin antes do filtro de type.
       for (const msg of messages || []) {
+        if(stockHandled39.has(msg))continue;
         try {
           const jidPrincipal = msg?.key?.remoteJid || '';
           const jidAlternativo = msg?.key?.remoteJidAlt || msg?.key?.participantAlt || msg?.senderPn || '';
@@ -11955,6 +11970,7 @@ async function iniciarWhatsAppExtra(key, opcoes = {}) {
         if (!loggedOut && state.creds.registered && sessao.connectionMode === 'restaurar') agendarReconexaoExtra(key);
       }
     });
+    socketAtual.ev.on('messages.upsert',async({messages})=>{try{await waStock39.batch({socket:socketAtual,session:{...sessao,id:'extra:'+key},messages,text:textoMensagemBaileys});}catch{console.log('WA_STOCK39_EXTRA_FAILED');}});
     if (key === 'support') socketAtual.ev.on('messages.upsert', async ({ messages, type }) => {
       if (type !== 'notify') return;
       for (const msg of messages || []) {
@@ -12300,7 +12316,9 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
 
     socketAtual.ev.on('messages.upsert', async ({ messages, type }) => {
       const funcoesAtivas = await funcoesSessaoServicos();
+      const stockHandled39=await waStock39.batch({socket:socketAtual,messages,text:textoMensagemBaileys});
       for (const msg of messages || []) {
+        if(stockHandled39.has(msg))continue;
         try {
           const jidPrincipal = msg?.key?.remoteJid || '';
           const jidAlternativo = msg?.key?.remoteJidAlt || msg?.key?.participantAlt || msg?.senderPn || '';
