@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.42';
+const APP_RELEASE='10.1.43';
 const {createIntegratedTelegram,realId:mirrorRealId}=require('./integrated-telegram');
 const {mountIntegratedAdmin}=require('./integrated-telegram-admin');
 let integratedTelegram=null;
@@ -4699,7 +4699,8 @@ const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({run,get,all,bul
  show:async(jid,text,rows=[])=>String(jid).startsWith('tg:')?tgBot.sendMessage(String(jid).slice(3),text,{reply_markup:{inline_keyboard:rows.map(row=>row.map(([text,callback_data])=>({text,callback_data})))}}):enviarTexto(jid,text),
  pix:(jid,s,c)=>iniciarFluxoPagamento(jid,s,c,m=>enviarTexto(jid,m)),settle:x=>esimPixDebt.settle(x),deliver:enviarQrPedidoEsim,deliverManual:id=>esimFulfillment.deliver(id),
  alert:avisarAdminTelegram,delivered:(u,item)=>avisarEsimAutomaticoAdminTelegram({...u,id:u.unit_order_id,status:'FINALIZADO'},item),
- history:mostrarMeusEsims,order:mostrarPedidoEsim,
+ history:mostrarMeusEsims,order:mostrarPedidoEsim,help:ajudaPedidoEsim,
+ main:async(jid,c)=>{await apagarSessaoPedido(jid);return jid.startsWith('tg:')?enviarMenuTelegram(jid.slice(3),c):enviarMenuWhatsApp(jid,c,false,true);},
  catalog:async(jid,c)=>{await salvarSessaoPedido(jid,{etapa:'esim_escolha'});return jid.startsWith('tg:')?enviarEsimBotoesTelegram(jid.slice(3)):enviarListaEsim(jid);}
 });
 // V40: local OCR, one bounded worker shared by stock batches.
@@ -4737,8 +4738,8 @@ async function enviarQrPedidoEsim(from,item,order,title='✅ SEU eSIM ESTÁ PRON
  let ok=false;
  try{
   if(String(from).startsWith('tg:')){const result=await tgBot.sendPhoto(String(from).slice(3),fs.createReadStream(file),{caption,reply_markup:{inline_keyboard:botoesPedidoEsim(id)}});ok=!!result?.message_id;}
-  else if(String(from).startsWith('wa:')){ok=await enviarImagemWhatsApp(String(from).slice(3),file,caption+(order.bulk_quantity?'':'\n\n'+menuEntregaEsimWhatsApp()),{esimQr:true});}
-  if(ok){await esimAfterSales.archive(id,item);await salvarSessaoPedido(from,{etapa:'esim_after_delivered',esim_order_id:id});}
+  else if(String(from).startsWith('wa:')){ok=await enviarImagemWhatsApp(String(from).slice(3),file,caption+(Number(order.bulk_quantity)>1?'':'\n\n'+menuEntregaEsimWhatsApp()),{esimQr:true});}
+  if(ok){await esimAfterSales.archive(id,item);if(!String(from).startsWith('wa:')||Number(order.bulk_quantity||1)<=1)await salvarSessaoPedido(from,{etapa:'esim_after_delivered',esim_order_id:id});}
   await esimAfterSales.record(id,from,ok,ok?'':'Envio do QR não confirmado');return ok;
  }catch(e){await esimAfterSales.record(id,from,false,'Falha no transporte');console.error('ESIM_DELIVERY_FAILED',JSON.stringify({orderId:id,channel:String(from).startsWith('tg:')?'Telegram':'WhatsApp',code:e.code||'SEND_FAILED'}));return false;}
 }
@@ -9738,10 +9739,11 @@ async function planosEsimDisponiveis(revendaId=null) {
 // V32: categoria abre suas ofertas, sem expor todos os planos na tela inicial.
 const {createEsimMenu,variant:esimVariantLabel,icon:esimCategoryIcon,offerName:esimNomeOferta32}=require('./esim-menu');
 const esimMenu=createEsimMenu({run,get,all,filename:DB_PATH});
-async function mostrarCategoriasEsim(from,cliente,message=null){
- const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id));
- const text='📱 *COMPRAR eSIM*\n\n'+(groups.length?groups.map((g,i)=>`${i+1}️⃣ ${esimCategoryIcon(g.nome)} ${g.nome}`).join('\n'):'Nenhuma oferta disponível no momento.')+'\n\n0️⃣ Voltar';
- await salvarSessaoPedido(from,{etapa:'esim_categorias',category_ids:groups.map(g=>g.id)});
+async function mostrarCategoriasEsim(from,cliente,message=null,offset=0){
+ const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id)),wa=from.startsWith('wa:');
+ const start=wa?Math.min(Math.max(0,Math.floor(Number(offset)||0)),Math.max(0,Math.floor((groups.length-1)/8)*8)):0,visible=wa?groups.slice(start,start+8):groups;
+ const text='📱 *COMPRAR eSIM*\n\n'+(visible.length?visible.map((g,i)=>`${i+1}️⃣ ${esimCategoryIcon(g.nome)} ${g.nome}`).join('\n'):'Nenhuma oferta disponível no momento.')+(wa?'\n\n9️⃣ 📦 Meus eSIMs':'')+'\n0️⃣ Voltar ao menu principal'+(wa&&start+8<groups.length?'\nDigite próximo para mais categorias.':'')+(wa&&start?'\nDigite anterior para voltar a página.':'');
+ await salvarSessaoPedido(from,{etapa:'esim_categorias',category_ids:visible.map(g=>g.id),category_offset:start});
  if(from.startsWith('tg:'))return atualizarCardTelegram(from.slice(3),message,text,[...groups.map(g=>[tgBtn(`${esimCategoryIcon(g.nome)} ${g.nome}`,`esim_cat32_${g.id}`,'primary')]),[tgBtn('Voltar','menu_voltar','danger')]]);
  return enviarTexto(from,text);
 }
@@ -9762,6 +9764,11 @@ async function tratarNavegacaoEsim32(from,cliente,texto){
  if(input==='0'||input==='voltar'){
   if(s.etapa==='esim_ofertas')await mostrarCategoriasEsim(from,cliente);
   else{await apagarSessaoPedido(from);if(from.startsWith('tg:'))await enviarMenuTelegram(from.slice(3),cliente);else await enviarMenuWhatsApp(from,cliente,false,true);}return true;
+ }
+ if(s.etapa==='esim_categorias'&&from.startsWith('wa:')){
+  if(input==='9'){await mostrarMeusEsims(from,cliente);return true;}
+  if(input==='próximo'||input==='proximo'){await mostrarCategoriasEsim(from,cliente,null,Number(s.category_offset||0)+8);return true;}
+  if(input==='anterior'){await mostrarCategoriasEsim(from,cliente,null,Math.max(0,Number(s.category_offset||0)-8));return true;}
  }
  if(!/^\d+$/.test(input)){await enviarTexto(from,'Digite uma opção da lista ou 0 para voltar.');return true;}
  if(s.etapa==='esim_categorias'){const id=s.category_ids?.[Number(input)-1];if(id)await mostrarOfertasCategoriaEsim(from,cliente,id);else await enviarTexto(from,'Escolha uma categoria da lista.');return true;}

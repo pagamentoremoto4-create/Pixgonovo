@@ -8,6 +8,8 @@ function createEsimBulk(d){let ready;
   await d.prepare?.();
   await d.run(`CREATE TABLE IF NOT EXISTS esim38_checkouts(checkout_key TEXT PRIMARY KEY,customer_id INTEGER NOT NULL,jid TEXT NOT NULL,plan_id INTEGER NOT NULL,ddd TEXT NOT NULL DEFAULT '',quantity INTEGER NOT NULL,total_cents INTEGER NOT NULL,unit_cents INTEGER NOT NULL,state TEXT NOT NULL DEFAULT 'held',payment_id TEXT,gateway TEXT,expires_at TEXT NOT NULL,first_order_id INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(gateway,payment_id))`);
   await d.run(`CREATE TABLE IF NOT EXISTS esim38_units(order_id INTEGER PRIMARY KEY,checkout_key TEXT NOT NULL,unit_index INTEGER NOT NULL,stock_id INTEGER,state TEXT NOT NULL DEFAULT 'waiting',error TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(checkout_key,unit_index))`);
+  await d.run("CREATE TABLE IF NOT EXISTS esim43_delivery_menus(checkout_key TEXT PRIMARY KEY,state TEXT NOT NULL DEFAULT 'pending',updated_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+  await d.run("UPDATE esim43_delivery_menus SET state='uncertain',updated_at=CURRENT_TIMESTAMP WHERE state='sending'");
   await d.run("CREATE TABLE IF NOT EXISTS esim38_legacy_ready(order_id INTEGER PRIMARY KEY,state TEXT DEFAULT 'ready')");
   await d.run("UPDATE esim38_legacy_ready SET state='uncertain' WHERE state='sending'");
   await d.run("UPDATE esim38_units SET state='uncertain',error='Envio interrompido. Confira antes de reenviar o mesmo QR.' WHERE state='sending'");
@@ -54,6 +56,7 @@ function createEsimBulk(d){let ready;
   }
   if(!x.paymentId){const debit=x.postpaid?immediateCents:x.totalCents;const result=await run('UPDATE revendas SET saldo=ROUND(saldo-?,2),atualizado_em=CURRENT_TIMESTAMP WHERE id=? AND (?=1 OR saldo>=?)',[debit/100,rev.id,x.postpaid?1:0,x.totalCents/100]);if(!result.changes)throw Error('Saldo insuficiente. Nenhuma unidade foi cobrada.');}
   await run("UPDATE esim38_checkouts SET first_order_id=?,state='allocated' WHERE checkout_key=?",[first,x.key]);
+  if(x.quantity>1&&String(x.jid).startsWith('wa:'))await run("INSERT INTO esim43_delivery_menus(checkout_key) VALUES(?)",[x.key]);
   return {firstOrderId:first,reused:false};
  });}
  async function assignWaiting(){await init();const pending=await d.all("SELECT m.order_id FROM esim_manual_fulfillment m JOIN pedidos p ON p.id=m.order_id WHERE m.state='waiting' AND m.qr_path IS NULL AND p.status='PENDENTE' ORDER BY m.order_id LIMIT 100");let assigned=0;

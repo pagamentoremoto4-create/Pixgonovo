@@ -36,16 +36,42 @@ function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
   }catch(e){await d.alert(`⚠️ eSIM #${u.unit_order_id}: envio pendente. Confira e reenvie a mesma unidade no atendimento.`);}
   await d.run('UPDATE esim38_units SET state=?,error=?,updated_at=CURRENT_TIMESTAMP WHERE order_id=?',[ok?'sent':'uncertain',ok?null:'Envio não confirmado; conferir antes de reenviar.',u.unit_order_id]);return ok;
  }
+ async function afterMenu(jid,h,units){
+  const sent=units.filter(u=>u.status!=='CANCELADO'&&(u.unit_state==='sent'||u.status==='FINALIZADO')).length,canceled=units.filter(u=>u.status==='CANCELADO').length;
+  await d.save(jid,{etapa:'esim38_after_delivery',checkout_key:h.checkout_key,first_order_id:h.first_order_id});
+  return show(jid,`📦 PEDIDO #${h.first_order_id}\n\n✅ Entregues: ${sent} de ${h.quantity} eSIMs${canceled?'\n❌ Cancelados: '+canceled:''}\n\n1️⃣ Solicitar ajuda ou troca\n2️⃣ Meus eSIMs\n3️⃣ Comprar outro eSIM\n0️⃣ Menu principal`);
+ }
+ async function flushAfterMenus(){
+  const rows=await d.all("SELECT h.* FROM esim43_delivery_menus m JOIN esim38_checkouts h ON h.checkout_key=m.checkout_key WHERE m.state='pending' AND NOT EXISTS(SELECT 1 FROM esim38_units u JOIN pedidos p ON p.id=u.order_id WHERE u.checkout_key=h.checkout_key AND p.status!='CANCELADO' AND u.state!='sent' AND p.status!='FINALIZADO') ORDER BY h.first_order_id LIMIT 20");
+  for(const h of rows){const units=await d.bulk.units(h.checkout_key);if(!units.length||units.some(u=>u.status!=='CANCELADO'&&u.unit_state!=='sent'&&u.status!=='FINALIZADO'))continue;
+   if(!units.some(u=>u.status!=='CANCELADO')){await d.run("UPDATE esim43_delivery_menus SET state='skipped' WHERE checkout_key=? AND state='pending'",[h.checkout_key]);continue;}
+   const claim=await d.run("UPDATE esim43_delivery_menus SET state='sending',updated_at=CURRENT_TIMESTAMP WHERE checkout_key=? AND state='pending'",[h.checkout_key]);if(!claim.changes)continue;
+   try{if(await afterMenu(h.jid,h,units)===false)throw Error('MENU_UNCONFIRMED');await d.run("UPDATE esim43_delivery_menus SET state='sent',updated_at=CURRENT_TIMESTAMP WHERE checkout_key=?",[h.checkout_key]);}
+   catch(_){await d.run("UPDATE esim43_delivery_menus SET state='uncertain',updated_at=CURRENT_TIMESTAMP WHERE checkout_key=?",[h.checkout_key]);await d.alert('⚠️ Menu do lote #'+h.first_order_id+' com envio não confirmado. Os QR Codes e pagamentos não foram alterados.').catch(()=>{});}
+  }
+ }
+ async function helpBundle(jid,c,key){const h=await d.get('SELECT * FROM esim38_checkouts WHERE checkout_key=? AND customer_id=? AND jid=?',[key,c.id,jid]);if(!h)throw Error('Pedido não encontrado.');const units=(await d.bulk.units(key)).filter(u=>u.status!=='CANCELADO');
+  await d.save(jid,{etapa:'esim38_help_unit',checkout_key:key,orders:units.map(u=>u.unit_order_id)});
+  return show(jid,`🔄 QUAL eSIM PRECISA DE ATENDIMENTO?\n📦 Pedido #${h.first_order_id}\n\n`+units.map((u,i)=>`${i+1}️⃣ eSIM ${u.unit_index} de ${h.quantity}`).join('\n')+'\n\n0️⃣ Voltar');
+ }
  async function deliverCheckout(customerId,jid,s,pix){await d.bulk.init();await d.prepare();const c=await d.get('SELECT * FROM revendas WHERE id=?',[customerId]);if(!c)throw Error('Cliente não encontrado.');
   if(pix)await d.settle({...pix,customerId,jid,total:s.totalPedido});
   const result=await d.bulk.allocate({...args(s,c,jid),paymentId:pix?.paymentId,gateway:pix?.gateway,postpaid:!pix&&await d.postpaid(c)}),units=await d.bulk.units(s.esim38Key);
   for(const u of units)await sendUnit(u);
   const current=await d.bulk.units(s.esim38Key),waiting=current.filter(u=>u.unit_state==='waiting').length,sent=current.filter(u=>u.unit_state==='sent'||u.status==='FINALIZADO').length;
-  if(!result.reused&&sent<current.length)await show(jid,`📦 Pedido #${result.firstOrderId}\n📱 ${s.plano.nome_plano}\n✅ Enviados: ${sent} de ${current.length}${waiting?'\n⏳ Aguardando entrega: '+waiting:'\n⏳ Há envios em acompanhamento pelo suporte.'}\nNão pague novamente.`,[[['📦 Meus eSIMs','esim_after_list_0']]]);
+  if(!result.reused&&sent<current.length)await show(jid,`📦 Pedido #${result.firstOrderId}\n📱 ${s.plano.nome_plano}\n✅ Enviados: ${sent} de ${current.length}${waiting?'\n⏳ Aguardando entrega: '+waiting:'\n⏳ Há envios em acompanhamento pelo suporte.'}\nNão pague novamente.\nDigite Meus eSIMs para acompanhar ou solicitar ajuda.`,[[['📦 Meus eSIMs','esim_after_list_0']]]);
+  await flushAfterMenus();
   return sent===current.length?true:'manual_pending';
  }
  async function bundle(jid,c,id){await d.bulk.init();const h=await d.get('SELECT * FROM esim38_checkouts WHERE first_order_id=? AND customer_id=?',[Number(id),c.id]);if(!h)throw Error('Pedido não encontrado.');const units=await d.bulk.units(h.checkout_key);await d.save(jid,{etapa:'esim38_bundle',orders:units.map(x=>x.unit_order_id)});return show(jid,`📦 PEDIDO #${id}\n📱 ${units[0]?.servico_nome||'eSIM'}\n\n`+units.map((u,i)=>`${i+1}️⃣ eSIM ${i+1} de ${units.length} • ${u.status==='CANCELADO'?'Cancelado':u.unit_state==='sent'||u.status==='FINALIZADO'?'QR disponível':u.unit_state==='waiting'?'Aguardando entrega':'Envio em acompanhamento'}`).join('\n')+'\n\n0️⃣ Voltar', [...units.map((u,i)=>[[`eSIM ${i+1} de ${units.length}`,`esim_after_order_${u.unit_order_id}`]]),[['Meus eSIMs','esim_after_list_0']]]);}
  async function message(jid,c,text){const s=await d.load(jid),value=String(text||'').trim().toLowerCase();if(!s?.etapa?.startsWith('esim38_')||['menu','/menu','sair'].includes(value))return false;try{
+  if(s.etapa==='esim38_after_delivery'){
+   if(value==='0')await d.main(jid,c);else if(value==='1')await helpBundle(jid,c,s.checkout_key);else if(value==='2')await d.history(jid,c);else if(value==='3')await d.catalog(jid,c);else await show(jid,'Escolha 1, 2, 3 ou 0 para voltar.');return true;
+  }
+  if(s.etapa==='esim38_help_unit'){
+   const h=await d.get('SELECT * FROM esim38_checkouts WHERE checkout_key=? AND customer_id=? AND jid=?',[s.checkout_key,c.id,jid]);if(!h)throw Error('Pedido não encontrado.');
+   const units=await d.bulk.units(s.checkout_key);if(value==='0')await afterMenu(jid,h,units);else{const selected=/^[1-9]\d*$/.test(value)?s.orders?.[Number(value)-1]:null;if(!selected||!units.some(u=>u.unit_order_id===selected&&u.status!=='CANCELADO'))await show(jid,'Escolha uma unidade da lista ou 0 para voltar.');else await d.help(jid,c,selected);}return true;
+  }
   if(s.etapa==='esim38_bundle'){if(value==='0')await d.history(jid,c);else if(/^\d+$/.test(value)&&s.orders[Number(value)-1])await d.order(jid,c,s.orders[Number(value)-1]);else await show(jid,'Escolha uma unidade da lista.');return true;}
   if(value==='0'){await d.catalog(jid,c);return true;}
   if(s.etapa==='esim38_quantity'){if(value==='4'){await d.save(jid,{...s,etapa:'esim38_custom'});await show(jid,'📦 Digite a quantidade desejada (1 a 100).\n0️⃣ Voltar');}else if(/^[123]$/.test(value))await confirm(jid,c,s,Number(value));else await show(jid,'Escolha 1, 2, 3 ou 4.');}
@@ -59,6 +85,7 @@ function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
  await d.run("UPDATE esim38_units SET state='canceled' WHERE order_id IN (SELECT id FROM pedidos WHERE status='CANCELADO') AND state!='canceled'");
  for(const old of await d.all("SELECT order_id FROM esim38_legacy_ready WHERE state='ready' LIMIT 10")){const claim=await d.run("UPDATE esim38_legacy_ready SET state='sending' WHERE order_id=? AND state='ready'",[old.order_id]);if(!claim.changes)continue;try{const ok=await d.deliverManual(old.order_id);await d.run('UPDATE esim38_legacy_ready SET state=? WHERE order_id=?',[ok?'sent':'uncertain',old.order_id]);}catch(e){await d.run("UPDATE esim38_legacy_ready SET state='uncertain' WHERE order_id=?",[old.order_id]);await d.alert('⚠️ Entrega pendente do mesmo QR: pedido #'+old.order_id);}}
  const ready=await d.all("SELECT DISTINCT checkout_key FROM esim38_units WHERE state IN ('ready','uncertain') LIMIT 20");for(const r of ready)for(const u of await d.bulk.units(r.checkout_key))await sendUnit(u);await d.run("UPDATE pix_pedidos SET status='delivered' WHERE status IN ('completed','manual_pending','delivery_pending') AND EXISTS(SELECT 1 FROM esim38_checkouts h WHERE h.payment_id=pix_pedidos.payment_id AND h.gateway=pix_pedidos.gateway AND h.state='allocated' AND EXISTS(SELECT 1 FROM esim38_units u JOIN pedidos p ON p.id=u.order_id WHERE u.checkout_key=h.checkout_key AND p.status='FINALIZADO') AND NOT EXISTS(SELECT 1 FROM esim38_units u JOIN pedidos p ON p.id=u.order_id WHERE u.checkout_key=h.checkout_key AND p.status NOT IN ('FINALIZADO','CANCELADO')))");
+ await flushAfterMenus();
  await d.restock.materialize();await d.restock.flush();}finally{ticking=false;}}
  async function stock(key,planId,count){await d.bulk.assignWaiting();await d.restock.record(key,planId,count);await tick();}
  return {begin,confirm,message,callback,preparePix,deliverCheckout,bundle,tick,stock};
