@@ -1,0 +1,5 @@
+'use strict';
+function normalize(value){const s=String(value||'').trim().toLowerCase().replace(/[\s-]+/g,'_');if(['success','completed','complete','done','concluido','concluida','finalizado','finalizada'].includes(s))return 'done';if(['rejected','reject','failed','failure','cancelled','canceled','rejeitado','rejeitada','cancelado','cancelada','error','erro'].includes(s))return 'failed';if(['processing','in_process','in_progress','inprocess','processando','em_processo','running','started'].includes(s))return 'processing';if(['pending','queued','waiting','accepted','submitted','new','pendente','enviado'].includes(s))return 'pending';return '';}
+function orderData(response){let data=response?.data??response;while(Array.isArray(data))data=data[0]||{};return data?.order||data||{};}
+function statusOf(response){const x=orderData(response);return x?.status||x?.order_status||response?.order_status||(response&&Object.hasOwn(response,'data')&&String(response.status).toLowerCase()==='success'?'':response?.status)||'';}
+module.exports={normalize,orderData,statusOf};

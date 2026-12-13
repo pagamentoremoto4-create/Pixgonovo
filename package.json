@@ -1,9 +1,10 @@
 {
   "name": "centralunlocker-revendas",
-  "version": "10.1.46",
+  "version": "10.1.47",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
+    "postinstall": "node scripts/install-consulta-browser.cjs",
     "test:ggsoma": "node test/ggsoma.test.js",
     "test:premium": "node test/premium.test.js",
     "test:hero": "node --test tests/hero-sms-*.test.js",
