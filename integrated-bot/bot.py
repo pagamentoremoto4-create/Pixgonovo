@@ -28,7 +28,7 @@ from telebot import types
 # =========================
 # CONFIGURAÇÕES
 # =========================
-APP_RELEASE = "25.0-MENU-CAMPANHAS"
+APP_RELEASE = "26.0-CAMPANHAS-CATEGORIAS"
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 PIXGO_API_KEY = os.getenv("PIXGO_API_KEY", "")
 BASE_URL = os.getenv("BASE_URL", "").rstrip("/")
@@ -3058,52 +3058,8 @@ autoad_search_state = set()
 autoad_search_queries = {}
 autoad_current_pages = {}
 
-def menu_anuncios_auto(chat_id, pagina=0, busca=''):
-    busca=str(busca or '').strip()[:80]
-    try: pagina=max(0,int(pagina))
-    except (ValueError,TypeError): pagina=0
-    destino=cfg('canal_anuncios_id','').strip()
-    where="ativo=1"
-    params=[]
-    if busca:
-        where+=" AND instr(lower(nome),lower(?))>0"
-        params.append(busca)
-    with db() as conn:
-        total=conn.execute("SELECT COUNT(*) FROM produtos WHERE "+where,params).fetchone()[0]
-        paginas=max(1,(total+9)//10)
-        pagina=min(pagina,paginas-1)
-        produtos=conn.execute("SELECT * FROM produtos WHERE "+where+" ORDER BY categoria,nome,id LIMIT 10 OFFSET ?",params+[pagina*10]).fetchall()
-        ids=[p['id'] for p in produtos]
-        campanhas={}
-        if ids:
-            campanhas={r['produto_id']:r for r in conn.execute("SELECT produto_id,ativo FROM campanhas_anuncio WHERE produto_id IN ("+','.join('?' for _ in ids)+')',ids).fetchall()}
-    autoad_search_queries[chat_id]=busca
-    autoad_current_pages[chat_id]=pagina
-    texto=("📣 MARKETING AUTOMÁTICO\n━━━━━━━━━━━━━━\n\n"
-           "Escolha o produto para configurar a campanha.\n"
-           f"Página {pagina+1}/{paginas} • {total} produto(s)\n"
-           f"📡 Grupo/canal: {destino or 'não configurado'}")
-    if busca: texto+='\n🔎 Busca: '+busca
-    if not produtos: texto+='\n\nNenhum produto encontrado.'
-    kb=types.InlineKeyboardMarkup(row_width=1)
-    for p in produtos:
-        camp=campanhas.get(p['id'])
-        icone='🟢' if camp and camp['ativo'] else '⚪'
-        nome=str(p['nome'] or 'Produto')
-        nome=nome if len(nome)<=48 else nome[:47]+'…'
-        # The list is bounded to ten stock checks, regardless of catalog size.
-        try: qtd=estoque_disponivel_produto(p['id'])
-        except Exception: qtd='em verificação'
-        kb.add(types.InlineKeyboardButton(f"{icone} {nome} • {qtd}",callback_data=f"autoad_prod_{p['id']}"))
-    nav=[]
-    if pagina>0: nav.append(types.InlineKeyboardButton('Anterior',callback_data=f'autoad_page_{pagina-1}'))
-    if pagina+1<paginas: nav.append(types.InlineKeyboardButton('Próxima',callback_data=f'autoad_page_{pagina+1}'))
-    if nav: kb.row(*nav)
-    kb.add(types.InlineKeyboardButton('🔎 Buscar produto',callback_data='autoad_search'))
-    if busca: kb.add(types.InlineKeyboardButton('Limpar busca',callback_data='autoad_clear'))
-    kb.add(types.InlineKeyboardButton('📡 Configurar grupo/canal',callback_data='autoad_destino'))
-    kb.add(types.InlineKeyboardButton('⬅️ Voltar ao painel',callback_data='admin_voltar'))
-    bot.send_message(chat_id,texto,reply_markup=kb)
+def menu_anuncios_auto(chat_id, pagina=None, busca=None):
+    return campaign_navigation.menu(chat_id,pagina,busca)
 
 @bot.message_handler(func=lambda m: m.from_user.id==ADMIN_ID and m.from_user.id in autoad_search_state and bool(m.text))
 def buscar_anuncio_produto(msg):
@@ -3173,6 +3129,7 @@ def anuncios_auto_callbacks(call):
     if call.from_user.id != ADMIN_ID: return
     bot.answer_callback_query(call.id)
     if campaign_creatives.handle(call):return
+    if campaign_navigation.handle(call):return
     data=call.data; chat_id=call.message.chat.id; aid=call.from_user.id
     if data == "autoad_menu": menu_anuncios_auto(chat_id,autoad_current_pages.get(chat_id,0),autoad_search_queries.get(chat_id,'')); return
     if data.startswith('autoad_page_'):
@@ -3183,7 +3140,7 @@ def anuncios_auto_callbacks(call):
         autoad_destino_state.discard(aid)
         autoad_search_state.add(aid)
         bot.send_message(chat_id,'🔎 Digite parte do nome do produto. Para sair, envie /cancelar.'); return
-    if data=='autoad_clear': menu_anuncios_auto(chat_id); return
+    if data=='autoad_clear': menu_anuncios_auto(chat_id,0,''); return
     if data == "autoad_destino":
         autoad_search_state.discard(aid)
         autoad_destino_state.add(aid)
@@ -4412,6 +4369,8 @@ def web_hero_sms():
     reviews=''.join(f"<p>#{r['pedido_id']} — {html.escape(str(r['state']))}: {html.escape(str(r['error'] or 'Em acompanhamento'))}</p>" for r in pending)
     return page(f"<h2>📱 WhatsApp SMS — via CENTRALUNLOCKER</h2><p>{html.escape(notice)}</p><div class='card'><p>Usa a URL/chave de Estoque compartilhado. A chave Hero fica somente no Central. Preço inicial R$ 25 por país; ajuste em Produtos. Pagamentos e devoluções usam a carteira deste bot.</p><form method='post'><input type='hidden' name='senha' value='{senha_painel()}'><input type='hidden' name='token' value='{token}'><label><input type='checkbox' name='enabled' value='1' {'checked' if enabled else ''}> Exibir WhatsApp SMS no bot</label><button name='acao' value='salvar'>Salvar</button><button name='acao' value='testar'>Testar conexão</button><button name='acao' value='sincronizar'>Sincronizar países</button></form></div><table><tr><th>País</th><th>Preço</th><th>Estoque</th><th>Cadastro</th></tr>{cards}</table><h3>Pedidos em acompanhamento</h3>{reviews}")
 
+from campaign_navigation import CampaignNavigation
+campaign_navigation=CampaignNavigation(__import__(__name__,fromlist=["*"]))
 from campaign_creatives import CampaignCreatives
 campaign_creatives=CampaignCreatives(__import__(__name__,fromlist=["*"]))
 
