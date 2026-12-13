@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.45';
+const APP_RELEASE='10.1.46';
 const {createIntegratedTelegram,realId:mirrorRealId}=require('./integrated-telegram');
 const {mountIntegratedAdmin}=require('./integrated-telegram-admin');
 let integratedTelegram=null;
@@ -12521,10 +12521,10 @@ async function consultavipIniciarBot(){
   const bot=new TelegramBot(token,{polling:true});consultaVipBot=bot;consultaVipBotStatus='CONECTANDO';consultaVipBotErro='';
   const cv44SendMessage=bot.sendMessage.bind(bot);bot.sendMessage=(chat,text,options={})=>cv44SendMessage(chat,text,{reply_markup:consultavipMenuMarkup(chat),...options});
   bot.on('polling_error',e=>{consultaVipBotErro=String(e?.message||e).slice(0,300);consultaVipBotStatus='ERRO';console.log('❌ CONSULTAVIP POLLING:',consultaVipBotErro);});
-  bot.onText(/\/start(?:@\w+)?(?:\s+([^\s]+))?/,async (msg,match)=>{try{await consultavipRegistrarUsuario(msg.from,String(msg.chat?.type)==='private');const payload=String(match?.[1]||'').toLowerCase();await bot.sendMessage(msg.chat.id,'👋 Bem-vindo ao CONSULTAVIP!');if(payload==='planos'||payload==='assinar')await consultavipPlanos(msg.chat.id,'INDIVIDUAL');else await consultavipMenu(msg.chat.id);}catch(e){console.log('❌ CONSULTAVIP START:',e.message);}});
-  bot.onText(/\/menu(?:@\w+)?/,async msg=>{try{await consultavipMenu(msg.chat.id);}catch(_){}});
+  bot.onText(require('./consultavip-profile').START_COMMAND,async (msg,match)=>{try{await consultavipRegistrarUsuario(msg.from,String(msg.chat?.type)==='private');const payload=String(match?.[1]||'').toLowerCase();await consultavipMenu(msg.chat.id,false,['planos','assinar'].includes(payload)?'planos':'menu');}catch(e){console.log('❌ CONSULTAVIP START:',e.message);}});
+  bot.onText(require('./consultavip-profile').MENU_COMMAND,async msg=>{try{await consultavipRegistrarUsuario(msg.from,String(msg.chat?.type)==='private');await consultavipMenu(msg.chat.id);}catch(_){}});
   bot.on('callback_query',async q=>{try{await consultavipTratarCallback(q);}catch(e){console.log('❌ CONSULTAVIP CALLBACK:',e.message);try{await bot.answerCallbackQuery(q.id,{text:'Erro interno.'});}catch(_){}}});
-  bot.on('message',async msg=>{try{if(/^\/(start|menu)(?:@\w+)?$/i.test(String(msg.text||'').trim()))return;await consultavipTratarMensagemTelegram(msg);}catch(e){console.log('❌ CONSULTAVIP MENSAGEM:',e.message);try{await bot.sendMessage(msg.chat.id,'❌ Erro interno. Tente novamente.');}catch(_){}}});
+  bot.on('message',async msg=>{try{if(require('./consultavip-profile').isEntryCommand(msg.text))return;await consultavipTratarMensagemTelegram(msg);}catch(e){console.log('❌ CONSULTAVIP MENSAGEM:',e.message);try{await bot.sendMessage(msg.chat.id,'❌ Erro interno. Tente novamente.');}catch(_){}}});
   await consultaVipTech.init();
   await consultaVipAdmin.init();
   await consultaVipCampaign.init();
@@ -12570,15 +12570,18 @@ function consultavipMenuMarkup(userId='',preview=false){return {inline_keyboard:
  [{text:'👥 Plano para grupo',callback_data:'cv_planos_grupo'}],
  ...(consultaVipAdmin.isAdmin(userId)&&!preview?[[{text:'⚙️ Administração',callback_data:'cva_home'}]]:[])
 ]};}
-async function consultavipMenu(chatId,preview=false){
+const consultavipProfile=require('./consultavip-profile').create({get,getConfig,license:consultavipLicenca,status:consultavipStatusLicenca});
+async function consultavipMenu(chatId,preview=false,entry='menu'){
  consultaVipAdmin.clear(chatId);consultaVipTech.clear(chatId);consultavipSessoes.delete(consultavipChaveSessao(chatId,chatId));
- const user=await get('SELECT nome FROM consultavip_usuarios WHERE telegram_user_id=?',[String(chatId)]);
- const l=await consultavipLicenca(chatId,{type:'private',id:chatId}),status=consultavipStatusLicenca(l);
- const greeting=String(await getConfig('consultavip45_welcome','Sua central de consultas no privado.')).slice(0,500);
- const summary=status==='ATIVA'?'🟢 Plano ativo • vence em '+dateBR(String(l.vencimento_em)+'Z'):status==='SUSPENSA'?'⏸️ Assinatura suspensa':status==='VENCIDA'?'🟠 Assinatura vencida':'💎 Escolha um plano ou vincule seu WhatsApp';
- const text='💎 CONSULTAVIP\nOlá, '+String(user?.nome||'Cliente').slice(0,80)+'!\n\n'+summary+'\n🔎 Consultas realizadas: '+Number(l?.total_consultas||0)+'\n\n'+greeting;
+ const profile=await consultavipProfile(chatId);
+ let markup=consultavipMenuMarkup(chatId,preview);
+ markup.inline_keyboard=markup.inline_keyboard.map(row=>row.map(button=>button.callback_data==='cv_planos_individual'?{...button,text:profile.status==='SEM_PLANO'?'💳 Assinar':'💳 Planos / renovar'}:button));
+ if(entry==='planos'){
+  const plans=await consultaAssinaturaPlanosAtivos();
+  markup={inline_keyboard:[...plans.map(p=>[{text:`${p.nome} • ${brl(p.preco)}`,callback_data:`cv_comprar_INDIVIDUAL_${p.id}`}]),[{text:'🔗 Vincular WhatsApp',callback_data:'cv44_link'}],[{text:'⬅️ Menu principal',callback_data:'cv_menu'}]]};
+ }
  const banner=String(await getConfig('consultavip45_banner',''));
- return consultaVipTech.menu(chatId,consultavipMenuMarkup(chatId,preview),{text,imagePath:banner.startsWith(path.join(DATA_DIR,'consultavip45-media')+path.sep)?banner:''});
+ return consultaVipTech.menu(chatId,markup,{text:profile.text,imagePath:banner.startsWith(path.join(DATA_DIR,'consultavip45-media')+path.sep)?banner:''});
 }
 async function consultavipRegistrarUsuario(from,privado=false){if(!from?.id)return;await run(`INSERT INTO consultavip_usuarios(telegram_user_id,nome,username,iniciou_privado,atualizado_em) VALUES(?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(telegram_user_id) DO UPDATE SET nome=excluded.nome,username=excluded.username,iniciou_privado=MAX(consultavip_usuarios.iniciou_privado,excluded.iniciou_privado),atualizado_em=CURRENT_TIMESTAMP`,[String(from.id),[from.first_name,from.last_name].filter(Boolean).join(' ')||'Cliente',from.username||'',privado?1:0]);}
 function consultavipStatusLicenca(l){if(!l)return 'SEM_PLANO';if(String(l.status).toUpperCase()==='SUSPENSA')return 'SUSPENSA';return Date.parse(String(l.vencimento_em).replace(' ','T')+'Z')>Date.now()?'ATIVA':'VENCIDA';}
