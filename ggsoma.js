@@ -352,6 +352,6 @@ module.exports = function createGgsoma(d) {
     }));
   }
   async function readCatalog(){const response=await request('get','/catalog/products');if(!Array.isArray(response.data))throw Error('Catálogo inválido.');return response.data;}
-  async function readProduct(slug){if(typeof slug!=='string'||!slug||slug.length>200)throw Error('Produto inválido.');return (await request('get','/catalog/products/'+encodeURIComponent(slug))).data;}
+  async function readProduct(slug){if(typeof slug!=='string'||!slug||slug.length>200)throw Error('Produto inválido.');return require('./premium-description').detailOf(await request('get','/catalog/products/'+encodeURIComponent(slug)),slug);}
   return {readCatalog,readProduct,init,routes,execute,purchase,sync,saveProduct,deliveryText,encrypt,decrypt,sharedCatalog,sharedOrder,purchasePhrase,resolvePurchasePhrase};
 };

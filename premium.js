@@ -55,22 +55,7 @@ module.exports=function createPremium(d){
  function cleanCustomerText(value){
   return String(value||'').replace(/GGSOMA|RENQIS/gi,'').replace(/\r/g,'').replace(/\n{3,}/g,'\n\n').trim();
  }
- function apiText(m){
-  // GGSOMA can place the commercial copy in different/nested fields depending on the product/provider.
-  // Search only description-like fields; never expose the raw JSON or internal supplier metadata.
-  const preferred=['description','descricao','details','detail','instructions','instruction','productDescription','product_description','longDescription','long_description','notes','note','features','benefits'];
-  const found=[]; const seen=new Set();
-  function add(v){
-   if(Array.isArray(v)){for(const x of v)add(x);return;}
-   if(v&&typeof v==='object'){
-    for(const k of preferred)if(Object.prototype.hasOwnProperty.call(v,k))add(v[k]);
-    for(const [k,x] of Object.entries(v))if(!preferred.includes(k)&&x&&typeof x==='object')add(x);
-    return;
-   }
-   if(typeof v==='string'){const x=cleanCustomerText(v);if(x.length>=8&&!seen.has(x)){seen.add(x);found.push(x);}}
-  }
-  add(m);return found.sort((a,b)=>b.length-a.length)[0]||'';
- }
+ function apiText(m){return cleanCustomerText(require('./premium-description').descriptionOf(m));}
  function customerTitle(p){
   const m=meta(p);let name=String(p.custom_title||m.name||p.nome||'Produto').trim();
   if(p.custom_title)return cleanCustomerText(name);

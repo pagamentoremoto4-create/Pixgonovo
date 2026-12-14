@@ -1,0 +1,7 @@
+'use strict';
+// Examine only this product's description fields; never another product or provider record.
+const FIELDS=['description','descricao','productDescription','product_description','longDescription','long_description','details','detail','instructions','instruction','notes','note','features','benefits'];
+function descriptionOf(product){const seen=new Set();function value(v,depth){if(depth>5||v==null)return '';if(typeof v==='string')return v.trim();if(typeof v!=='object'||seen.has(v))return '';seen.add(v);if(Array.isArray(v))return v.map(x=>value(x,depth+1)).filter(Boolean).join('\n');for(const key of [...FIELDS,'text','en','pt','en_US','pt_BR']){const result=value(v[key],depth+1);if(result)return result;}return '';}
+ if(!product||typeof product!=='object')return '';for(const key of FIELDS){const text=value(product[key],0);if(text)return text;}for(const key of ['product','data','content','metadata']){const child=product[key];if(child&&typeof child==='object'&&!Array.isArray(child)){for(const field of FIELDS){const text=value(child[field],0);if(text)return text;}}}return '';}
+function detailOf(payload,slug){const detail=payload?.data?.product||payload?.data||payload?.product||payload;if(!detail||typeof detail!=='object'||Array.isArray(detail))throw Error('INVALID_PRODUCT_DETAIL');if(detail.slug!=null&&String(detail.slug)!==String(slug))throw Error('PRODUCT_ID_MISMATCH');return {...detail,slug:String(slug)};}
+module.exports={descriptionOf,detailOf};
