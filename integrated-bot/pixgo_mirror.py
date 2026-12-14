@@ -188,7 +188,9 @@ class Mirror:
     def forward(self,obj,kind,data=None):
         user=obj.from_user;self.ensure_local(user)
         callback=hasattr(obj,'data');msg=obj.message if callback else obj
-        event=f'cb:{obj.id}' if callback else f'msg:{user.id}:{msg.message_id}'
+        # Links /start do not have a Telegram callback ID. Use their message ID
+        # so opening the same advertisement again is a new navigation event.
+        event=f'cb:{obj.id}' if callback and getattr(obj,'id','') else f'msg:{user.id}:{msg.message_id}'
         event=hashlib.sha256((event+':'+kind+':'+str(data or '')).encode()).hexdigest()
         payload={'user':self.user(user),'eventId':event,'kind':kind,'messageId':msg.message_id,'messageKind':'photo' if getattr(msg,'photo',None) else 'text'}
         if callback:payload['callbackId']=obj.id
@@ -226,10 +228,18 @@ class Mirror:
         try:
             if callback and (data.startswith('mx_home_') or data in ('menu_voltar','menu_inicio','menu_principal','menu_home')):
                 self.s.bot.answer_callback_query(obj.id);self.home(SimpleNamespace(from_user=user,chat=msg.chat),int(data.split('_')[-1]) if data.startswith('mx_home_') else 0);return True
-            if not callback and (text.lower() in ('menu','/menu','iniciar') or text.startswith('/start')):
-                if text.startswith('/start produto_'):
-                    try:pid=int(text.split('produto_',1)[1]);self.product(SimpleNamespace(from_user=user,message=msg,id='',data=''),pid)
-                    except (ValueError,RuntimeError):self.home(msg)
+            if not callback and (text.lower() in ('menu','/menu','iniciar') or re.match(r'^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)',text,re.I)):
+                parts=text.split(maxsplit=1)
+                payload=parts[1].strip() if len(parts)>1 else ''
+                if payload.startswith('produto_'):
+                    match=re.fullmatch(r'produto_([1-9]\d*)',payload)
+                    if not match:
+                        self.s.bot.send_message(msg.chat.id,'⚠️ O link deste produto é inválido. Abra o catálogo ou solicite um novo anúncio.')
+                    else:
+                        # Refresh stale catalog before resolving the advertised item.
+                        # Any failure is reported below; never hide it with the home menu.
+                        if not self.fresh():self.sync()
+                        self.product(SimpleNamespace(from_user=user,message=msg,id='',data=''),int(match[1]))
                 else:self.home(msg)
                 return True
             if callback and data.startswith(('mx_section_','mx_sectionpage_')):
