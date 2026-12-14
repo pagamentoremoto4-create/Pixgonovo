@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.53';
+const APP_RELEASE='10.1.54';
 const {createIntegratedTelegram,realId:mirrorRealId}=require('./integrated-telegram');
 const {mountIntegratedAdmin}=require('./integrated-telegram-admin');
 let integratedTelegram=null;
@@ -9228,7 +9228,7 @@ Exemplo: 50`);
         if (servMatch) {
           const servico=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[Number(servMatch[1])]);
           if(!servico)return tgBot.sendMessage(chatId,'❌ Serviço indisponível.');
-          if(servico.api_provider==='RENQIS')return premium.show(from,cliente,servico.id,true);
+          if(['GGSOMA','RENQIS'].includes(servico.api_provider))return premium.show(from,cliente,servico.id,true);
           if(servico.api_provider==='PREMIUM')return tgBot.sendMessage(chatId,'❌ Esta categoria antiga foi desativada.');
           const preco=await precoDaRevenda(cliente.id,servico.id);
           // V225: descricoes externas DHRU podem ter Markdown invalido ou legenda longa.
@@ -9251,7 +9251,7 @@ Exemplo: 50`);
         const comprarServMatch=data.match(/^comprar_servico_(\d+)$/);
         if(comprarServMatch){
           const servico=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[Number(comprarServMatch[1])]);if(!servico)return tgBot.sendMessage(chatId,'❌ Serviço indisponível.');
-          if(servico.api_provider==='RENQIS')return premium.show(from,cliente,servico.id,true);
+          if(['GGSOMA','RENQIS'].includes(servico.api_provider))return premium.show(from,cliente,servico.id,true);
           if(servico.api_provider==='GGSOMA')return iniciarServicoWhatsApp(from,cliente,servico);
           await salvarSessaoPedido(from, { etapa: 'entrada', servicoId: servico.id });
           if (servico.api_provider === 'DHRU') {

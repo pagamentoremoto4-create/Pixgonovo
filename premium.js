@@ -7,6 +7,7 @@ const fs=require('fs');
 // There is no local/manual stock and no customer broadcast when a product is enabled.
 module.exports=function createPremium(d){
  const {run,get,all}=d;
+ const descriptionFlights=new Map();
  async function init(){
   // Disable legacy PREMIUM catalog entries. Data is kept for audit/history; nothing is deleted.
   await run("UPDATE servicos_catalogo SET ativo=0 WHERE api_provider='PREMIUM'");
@@ -53,7 +54,7 @@ module.exports=function createPremium(d){
   return `${days} ${days===1?'dia':'dias'}`;
  }
  function cleanCustomerText(value){
-  return String(value||'').replace(/GGSOMA|RENQIS/gi,'').replace(/\r/g,'').replace(/\n{3,}/g,'\n\n').trim();
+  return String(value||'').replace(/<br\s*\/?\s*>|<\/(?:p|div|li)>/gi,'\n').replace(/<[^>]*>/g,'').replace(/&amp;/gi,'&').replace(/&nbsp;/gi,' ').replace(/&quot;/gi,'"').replace(/&#39;/g,"'").replace(/\b(?:GGSOMA|RENQIS)\b(?!\.)/gi,'').replace(/\r/g,'').replace(/\n{3,}/g,'\n\n').trim();
  }
  function apiText(m){return cleanCustomerText(require('./premium-description').descriptionOf(m));}
  function customerTitle(p){
@@ -86,9 +87,17 @@ module.exports=function createPremium(d){
  }
  async function customerDescription(p){
   if(String(p.custom_description||'').trim())return cleanCustomerText(p.custom_description);
-  const m=meta(p);
-  return translateToPortuguese(apiText(m));
+  let raw=apiText(meta(p));
+  const adapter=p.api_provider==='RENQIS'?d.renqis:p.api_provider==='GGSOMA'?d.ggsoma:null,slug=String(p.api_service_id||p.slug||'');
+  if(adapter?.readProduct&&slug){
+   const key=p.api_provider+':'+slug;let work=descriptionFlights.get(key);
+   if(!work){work=Promise.resolve().then(()=>adapter.readProduct(slug));descriptionFlights.set(key,work);work.finally(()=>{if(descriptionFlights.get(key)===work)descriptionFlights.delete(key);}).catch(()=>{});}
+   try{const detail=await work;if(detail&&typeof detail==='object'&&String(detail.slug??slug)===slug){const fresh=apiText(detail);if(fresh)raw=fresh;}}
+   catch(_){/* Keep only this product's saved description when supplier GET is unavailable. */}
+  }
+  return translateToPortuguese(raw);
  }
+
  async function card(p,client){
   const price=p._frozenPrice??await d.precoDaRevenda(client.id,p.id),qty=stock(p),description=await customerDescription(p);
   const title=customerTitle(p);
@@ -108,7 +117,7 @@ module.exports=function createPremium(d){
   const p=await product(id);if(!p?.ativo||!p.present){await d.enviarTexto(from,'Produto indisponível.');return;}
   if(d.getConfig&&await d.getConfig(p.api_provider==='RENQIS'?'renqis_enabled':'ggsoma_enabled','0')!=='1')return d.enviarTexto(from,'Catálogo indisponível.');
   const token=crypto.randomUUID();if(p.api_provider==='RENQIS')p._frozenPrice=await d.renqis.quote(client,p,from,token);await d.salvarSessaoPedido(from,{etapa:'premium_product',productId:p.id,token});const text=await card(p,client),available=stock(p)>0;
-  if(telegram){const image=productImage(p),buttons=[...(available?[[{text:'🛒 Confirmar compra',callback_data:`prem_buy_${p.id}_${token}`}],...(p.api_provider==='RENQIS'?[[{text:'💠 Pagar com Pix',callback_data:`prem_pix_${p.id}_${token}`}]]:[])]:[]),[{text:'⬅️ Voltar',callback_data:'menu_premium'}]],plain=text.replace(/\*/g,'');if(image&&plain.length<=1024)return d.bot().sendPhoto(d.tgId(from),fs.createReadStream(image),{caption:plain,reply_markup:{inline_keyboard:buttons}});if(image)await d.enviarImagem(from,image,'');return d.bot().sendMessage(d.tgId(from),plain.slice(0,4000),{reply_markup:{inline_keyboard:buttons}});}
+  if(telegram){const image=productImage(p),buttons=[...(available?[[{text:'🛒 Confirmar compra',callback_data:`prem_buy_${p.id}_${token}`}],...(p.api_provider==='RENQIS'?[[{text:'💠 Pagar com Pix',callback_data:`prem_pix_${p.id}_${token}`}]]:[])]:[]),[{text:'⬅️ Voltar',callback_data:'menu_premium'}]],plain=text.replace(/\*/g,'');if(image&&plain.length<=1024)return d.bot().sendPhoto(d.tgId(from),fs.createReadStream(image),{caption:plain,reply_markup:{inline_keyboard:buttons}});if(image)await d.enviarImagem(from,image,'');const parts=require('./consultavip-tech').chunks(plain);let sent;for(let i=0;i<parts.length;i++)sent=await d.bot().sendMessage(d.tgId(from),parts[i],{reply_markup:{inline_keyboard:i===parts.length-1?buttons:[]}});return sent;}
   const image=productImage(p);if(d.visual&&await d.visual(from,text+(available?(p.api_provider==='RENQIS'?'\n\n1️⃣ Confirmar compra\n2️⃣ Pagar com Pix\n0️⃣ Voltar':'\n\n1️⃣ Comprar\n0️⃣ Voltar'):'\n\n⛔ Esgotado\n0️⃣ Voltar'),image))return;
   if(image)await d.enviarImagem(from,image,'');
   await d.enviarTexto(from,text+(available?(p.api_provider==='RENQIS'?'\n\n1️⃣ Confirmar compra\n2️⃣ Pagar com Pix\n0️⃣ Voltar':'\n\n1️⃣ Comprar\n0️⃣ Voltar'):'\n\n⛔ Esgotado\n0️⃣ Voltar'));
