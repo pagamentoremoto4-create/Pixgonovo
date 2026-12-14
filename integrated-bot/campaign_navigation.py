@@ -52,6 +52,7 @@ class CampaignNavigation:
         add=lambda label,data:kb.add(self.s.types.InlineKeyboardButton(label,callback_data=data))
         text='📣 ANÚNCIOS AUTOMÁTICOS\n━━━━━━━━━━━━━━\n\n'
         if not sec and not query:
+            add('🔎 ConsultaVIP • Fotos e destinos', 'cv57_home')
             for key,label in SECTIONS:
                 count=sum(section(p)==key for p in items)
                 if count:add(f'{label} · {count}',f'autoad_nav_sec_{key}')
@@ -67,6 +68,7 @@ class CampaignNavigation:
             listing=bool(cat or query or (len(cats)<=1 and sec!='premium'))
             size=10 if listing else 24 if sec=='premium' else 18
             total=len(items) if listing else len(cats);pages=max(1,(total+size-1)//size);page=min(page,pages-1)
+            if sec=='consulta':add('📣 Campanha ConsultaVIP • 5 modelos','cv57_home')
             label=dict(SECTIONS).get(sec,'🔍 Busca geral')
             text+=label+'\n'
             if cat=='*':text+='🛍️ Todos os produtos\n'

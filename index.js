@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.56';
+const APP_RELEASE='10.1.57';
 const {createIntegratedTelegram,realId:mirrorRealId}=require('./integrated-telegram');
 const {mountIntegratedAdmin}=require('./integrated-telegram-admin');
 let integratedTelegram=null;
@@ -5180,6 +5180,7 @@ async function enviarUmGrupoCentral(campanha, grupoId, texto, imagemPath){
   return true;
 }
 async function enviarExtrasRodadaCentral(campanha,texto,imagemPath){
+  if(campanha.cv57)return consultaVipAdverts.extras(campanha,texto,imagemPath);
   let total=0,enviadas=0,falhas=0; const detalhes=[];
   // V115: ordem fixa de cada rodada: 1) WhatsApp Status 2) Telegram 3) Grupos.
   if(Number(campanha.destino_status_whatsapp||0)===1){
@@ -5216,10 +5217,18 @@ async function enviarGruposCentral(campanha,texto,imagemPath){
 }
 async function enviarAnuncioCentral(campanha){
   await consultaVipCampaign.decorate(campanha);
+  await consultaVipAdverts.decorate(campanha);
   if(!campanha.proximo_envio)campanha={...campanha,community_round:crypto.randomUUID()};
   const texto=String(campanha.mensagem||'').trim();
   const imagemPath=await imagemCampanhaCentralEnvio(campanha);
   const detalhes=[]; let total=0,enviadas=0,falhas=0;
+  if(campanha.cv57){
+    const x=await consultaVipAdverts.settings();
+    if(!x.status&&!x.clients&&!x.central&&!x.groups)throw Error('Selecione os destinos da campanha ConsultaVIP.');
+    if(x.groups&&!x.selected.length)throw Error('Selecione os grupos do WhatsApp.');
+    const r=await consultaVipAdverts.extras(campanha,texto,imagemPath);total+=r.total;enviadas+=r.enviadas;falhas+=r.falhas;detalhes.push(...r.detalhes);
+    if(x.groups){const g=await enviarGruposCentral(campanha,texto,imagemPath);total+=g.total;enviadas+=g.enviadas;falhas+=g.falhas;detalhes.push('Grupos '+g.enviadas+'/'+g.total);}
+  }else{
   // V115: ordem fixa também no envio manual/imediato.
   if(Number(campanha.destino_status_whatsapp||0)===1){
     try{const textoWa=await textoCampanhaPorCanal(campanha,'whatsapp');const r=await publicarStatusWhatsApp({texto:textoWa,imagemBuffer:imagemPath?fs.readFileSync(imagemPath):null});total+=r.enviados+r.falhas;enviadas+=r.enviados;falhas+=r.falhas;detalhes.push(`Status ${r.enviados} sessão(ões), audiência ${r.audiencia}`)}
@@ -5235,8 +5244,9 @@ async function enviarAnuncioCentral(campanha){
   }
 
   if(Number(campanha.community_tg_ads)||Number(campanha.community_wa_ads)){const r=await communityHub.ads(campanha,await textoCampanhaPorCanal(campanha,'telegram'),imagemPath);detalhes.push(...r.detalhes);}
-  if(!Number(campanha.community_tg_ads)&&!Number(campanha.community_wa_ads)&&!Number(campanha.destino_grupos_whatsapp||0)&&!Number(campanha.destino_status_whatsapp||0)&&!Number(campanha.destino_telegram_central||0)) throw new Error('Nenhum canal selecionado.');
-  const canais=[Number(campanha.community_tg_ads)?'Canal Telegram (fila)':'',Number(campanha.community_wa_ads)?'Canal WhatsApp (fila)':'',Number(campanha.destino_grupos_whatsapp)?'Grupos':'',Number(campanha.destino_status_whatsapp)?'Status':'',Number(campanha.destino_telegram_central)?'Telegram':''].filter(Boolean).join(' + ');
+  }
+  if(!campanha.cv57&&!Number(campanha.community_tg_ads)&&!Number(campanha.community_wa_ads)&&!Number(campanha.destino_grupos_whatsapp||0)&&!Number(campanha.destino_status_whatsapp||0)&&!Number(campanha.destino_telegram_central||0)) throw new Error('Nenhum canal selecionado.');
+  const canais=[campanha.cv57?'ConsultaVIP: Status → Telegram clientes → Central → Grupos':'',Number(campanha.community_tg_ads)?'Canal Telegram (fila)':'',Number(campanha.community_wa_ads)?'Canal WhatsApp (fila)':'',Number(campanha.destino_grupos_whatsapp)?'Grupos':'',Number(campanha.destino_status_whatsapp)?'Status':'',Number(campanha.destino_telegram_central)?'Telegram':''].filter(Boolean).join(' + ');
   await run(`INSERT INTO historico_anuncios_central(campanha_id,nome,canais,total,enviadas,falhas,detalhes,status) VALUES(?,?,?,?,?,?,?,?)`,[campanha.id,campanha.nome,canais,total,enviadas,falhas,detalhes.join(' | '),falhas&&enviadas===0?'ERRO':'CONCLUIDO']);
   await avancarFotoCampanha(campanha,enviadas);
   return {total,enviadas,falhas,detalhes:detalhes.join(' | '),canais};
@@ -5265,6 +5275,7 @@ async function processarAnunciosAutomaticos() {
       ORDER BY id ASC`);
     for (const campanha of campanhas) {
       await consultaVipCampaign.decorate(campanha);
+      await consultaVipAdverts.decorate(campanha);
       if(anunciosCentraisEmEnvio.has(campanha.id)) continue;
       anunciosCentraisEmEnvio.add(campanha.id);
       try {
@@ -5275,6 +5286,7 @@ async function processarAnunciosAutomaticos() {
 
         if (usaGrupos) {
           let grupos=gruposCampanhaCentral(campanha);
+          if(campanha.cv57&&!grupos.length)throw Error('Selecione os grupos da campanha ConsultaVIP.');
           if(!grupos.length){
             const todos=await listarGruposAnuncios();
             grupos=[...new Set(todos.map(g=>String(g.id)).filter(x=>x.endsWith('@g.us')))];
@@ -5316,7 +5328,7 @@ async function processarAnunciosAutomaticos() {
           }
 
           // Último grupo: fecha a rodada e somente agora começa a contar as horas de repetição.
-          const canais=['Grupos',Number(campanha.destino_status_whatsapp)?'Status':'',Number(campanha.destino_telegram_central)?'Telegram':''].filter(Boolean).join(' + ');
+          const canais=[campanha.cv57?'ConsultaVIP: Status → Telegram clientes → Central → Grupos':'Grupos',Number(campanha.destino_status_whatsapp)?'Status':'',Number(campanha.destino_telegram_central)?'Telegram':''].filter(Boolean).join(' + ');
           const detalheFinal=[...detalhes,`Grupos ${grupos.length}/${grupos.length}`].join(' | ');
           await run(`INSERT INTO historico_anuncios_central(campanha_id,nome,canais,total,enviadas,falhas,detalhes,status) VALUES(?,?,?,?,?,?,?,?)`,[
             campanha.id,campanha.nome,canais,rodadaEnviadas+rodadaFalhas,rodadaEnviadas,rodadaFalhas,detalheFinal,rodadaFalhas&&rodadaEnviadas===0?'ERRO':'CONCLUIDO'
@@ -8575,7 +8587,7 @@ async function enviarMenuCampanhasTelegram(chatId) {
     LEFT JOIN esim_estoque e ON e.plano_id=p.id
     LEFT JOIN campanhas_anuncios c ON c.produto_id=p.id
     WHERE p.ativo=1 GROUP BY p.id ORDER BY p.nome_plano`);
-  const kb=[];
+  const kb=[[{text:'🔎 ConsultaVIP • 5 fotos e destinos',callback_data:'cv57_home'}]];
   for (const p of produtos) kb.push([{text:`${p.campanha_ativa?'🟢':'⚪'} ${p.nome_plano} • estoque ${p.estoque}`,callback_data:`admcamp_prod_${p.id}`}]);
   kb.push([{text:'📡 Configurar grupo/canal',callback_data:'admcamp_grupo'}]);
   kb.push([{text:'⬅️ Voltar ao painel',callback_data:'admin_inicio'}]);
@@ -8749,6 +8761,7 @@ async function iniciarTelegram() {
   setTimeout(()=>consultaPdf47.check().then(ok=>console.log('CV47_PDF_OPERATIONAL',ok)).catch(()=>console.log('CV47_PDF_OPERATIONAL false')),10000).unref();
   if(!consulta47Timer)consulta47Timer=setInterval(()=>{consulta47Delivery.tick().catch(()=>{});consulta47DhruRecover().catch(()=>{});if(consultaVipBotStatus==='CONECTADO')consultaVipCards.refresh().catch(()=>{});},15000).unref();
   await consultaVipCampaign.init();
+  await consultaVipAdverts.init();
   if(await getConfig('consultavip44_pix_all','0')!=='1'){let visual={};try{visual=JSON.parse(await getConfig('whatsapp_menu_visual_v1','{}'));}catch(_){}await setConfig('whatsapp_menu_visual_v1',JSON.stringify({...visual,pixMode:'all'}));await setConfig('consultavip44_pix_all','1');}
   communityHub.start();
   iniciarWorkerAnuncios();
@@ -8823,6 +8836,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         console.log(`⚠️ V4940 CALLBACK SEM CHAT: data=${data || '(vazio)'}`);
         return;
       }
+      if(await consultaVipAdverts.callback(q))return;
       if(data==='community_verify'){await tgBot.answerCallbackQuery(q.id);if(String(chatId)!==String(q.from.id))return;return communityResume({from:q.from,chat:q.message.chat},await communityHub.takeIntent(q.from.id)||'menu');}
       if(await telegramClickMenu.handle(q))return;
       const ehBotaoAdmin = data.startsWith('admin_') || data.startsWith('adm');
@@ -12533,6 +12547,7 @@ async function consultavipIniciarBot(){
   await consultaVipTech.init();
   await consultaVipAdmin.init();
   await consultaVipCampaign.init();
+  await consultaVipAdverts.init();
   await require('./consultavip-admin').configureCommands(bot,[ADMIN_TELEGRAM_ID,...String(process.env.CONSULTAVIP_ADMIN_IDS||'').split(',')].map(x=>String(x).trim()));
   const me=await bot.getMe();consultaVipBotStatus='CONECTADO';await setConfig('consultavip_bot_username',String(me.username||''));console.log(`✅ CONSULTAVIP INICIADO: @${me.username||me.id}`);console.log('CV45_ADMIN_CONFIGURED',[ADMIN_TELEGRAM_ID,...String(process.env.CONSULTAVIP_ADMIN_IDS||'').split(',')].some(x=>consultaVipAdmin.isAdmin(String(x).trim())));return me;
 }
@@ -12549,7 +12564,7 @@ const consultaVipAdmin=require('./consultavip-admin').create({run,get,all,getCon
  bot:()=>consultaVipBot,adminIds:()=>[ADMIN_TELEGRAM_ID,...String(process.env.CONSULTAVIP_ADMIN_IDS||'').split(',')].map(x=>String(x).trim()).filter(x=>/^\d+$/.test(x)),
  status:consultavipStatusLicenca,botStatus:()=>consultaVipBotStatus,dataDir:DATA_DIR,
  panelUrl:String(BASE_URL||process.env.RENDER_EXTERNAL_URL||'https://pixgonovo.onrender.com').replace(/\/$/,''),
- format:consultaFormatarDhruPrivado,temporaryLink:consultaCriarLinkTemporario,adTexts:require('./consultavip-campaign').texts,
+ format:consultaFormatarDhruPrivado,temporaryLink:consultaCriarLinkTemporario,adTexts:require('./consultavip-adverts').texts,adsPanel:uid=>consultaVipAdverts.panel(uid,consultaVipBot),
  clientMenu:(uid,preview)=>consultavipMenu(uid,preview),
  prepareBanner:file=>require('./consultavip-admin').prepareBanner(consultaVipBot,file,DATA_DIR),
  validCommand:async c=>!!await dhruProductForService(c.servico_id),
@@ -12630,7 +12645,7 @@ async function consultavipComprar(q,tipo,planoId){if(String(q.message.chat.type)
 let consulta47YanStarting=false;
 async function consultavipExecutar(msg,cmd,onCreated){if(consulta47YanStarting){await consultaVipBot.sendMessage(msg.chat.id,'⏳ Aguarde a consulta em andamento.',{reply_markup:consultaVipCards.none});return;}consulta47YanStarting=true;try{return await consultavipExecutar47(msg,cmd,onCreated);}finally{consulta47YanStarting=false;}}
 async function consultavipExecutar47(msg,cmd,onCreated){if(msg.chat?.type!=='private'||String(msg.chat.id)!==String(msg.from.id))return consultaVipBot.sendMessage(msg.chat.id,'Abra o bot no privado para consultar.');if(/^\/senha\b/i.test(cmd))return consultaVipBot.sendMessage(msg.chat.id,'⛔ Essa consulta não está disponível.');const l=await consultavipLicenca(msg.from.id,msg.chat);if(consultavipStatusLicenca(l)!=='ATIVA')return consultaVipBot.sendMessage(msg.chat.id,'⚠️ Plano inativo. Abra /consultavip para contratar ou renovar.');const u=await get(`SELECT iniciou_privado FROM consultavip_usuarios WHERE telegram_user_id=?`,[String(msg.from.id)]);if(!u?.iniciou_privado)return consultaVipBot.sendMessage(msg.chat.id,'⚠️ Abra o bot no privado e toque em INICIAR antes da consulta. O resultado é entregue somente no privado.');if(consultaEmMemoria||consultaDhruEmMemoria)return consultaVipBot.sendMessage(msg.chat.id,'⏳ O sistema está concluindo outra consulta. Tente novamente em instantes.');const tgGrupo=await getConfig('consulta_tg_grupo','');if(!tgGrupo||!(await consultaTelegramConectarSalva()))return consultaVipBot.sendMessage(msg.chat.id,'⚠️ Integração de consultas indisponível no momento.');if(!consultaAssinaturaSpamOk(l.cv44_phone?l.cv44_phone+'@s.whatsapp.net':'cvtg:'+msg.from.id,cmd))return consultaVipBot.sendMessage(msg.chat.id,'Aguarde um instante antes de consultar novamente.',{reply_markup:consultavipMenuMarkup()});const dado=consultaExtrairDadoDoComando(cmd);const r=await run(`INSERT INTO consultas_assinatura(cliente_jid,cliente_nome,grupo_whatsapp,comando,dado_consulta,status) VALUES(?,?,?,?,?,'ENVIANDO_TELEGRAM')`,[`tg:${msg.from.id}`,msg.from.first_name||'Cliente',`tgchat:${msg.chat.id}`,cmd,dado]);if(onCreated)await onCreated(r.lastID);await consultaVipCards.open('y',r.lastID,String(msg.from.id),consultaNomeVisualPorComando(cmd),{[consultaNomeVisualPorComando(cmd)]:dado}).catch(()=>{});consultaEmMemoria={id:r.lastID,canal:'TELEGRAM',telegram_entrega_id:String(msg.from.id),telegram_origem_chat_id:String(msg.chat.id),licenca_id:l.id,cliente_jid:`tg:${msg.from.id}`,cliente_nome:msg.from.first_name||'Cliente',grupo_whatsapp:`tgchat:${msg.chat.id}`,comando:cmd,dado_consulta:dado};try{await consultaVipCards.update('y',r.lastID,'processing');const ent=await consultaTelegramResolverGrupo(tgGrupo),env=await consultaTelegramCliente.sendMessage(ent,{message:cmd});consultaEmMemoria.telegram_entidade=ent;consultaEmMemoria.telegram_enviado_id=String(env?.id||'');await run(`UPDATE consultas_assinatura SET status='AGUARDANDO_RESULTADO',telegram_message_id=? WHERE id=?`,[String(env?.id||''),r.lastID]);await consultaVipTech.usage(l,cmd);consultaTelegramIniciarPolling();consultaTimeoutTimer=setTimeout(()=>{if(consultaEmMemoria?.id===r.lastID&&!consultaEmMemoria?.processandoResultado)consultaFalhar(r.lastID,new Error('Tempo limite excedido.')).catch(()=>{});},120000);}catch(e){await consultaFalhar(r.lastID,e);}return true;}
-async function consultavipTratarCallback(q){if(/^cv4[78]_/.test(String(q?.data||'')))consultaVipAdmin.clear(q.from?.id);if(await consultaVipResult.callback(q))return true;if(await consultaVipCards.callback(q))return true;if(await consultaVipAdmin.callback(q))return true;consultaVipAdmin.clear(q.from?.id);if(await consultaVipTech.callback(q))return true;const d=String(q?.data||'');if(!d.startsWith('cv_'))return false;await consultaVipBot.answerCallbackQuery(q.id).catch(()=>{});await consultavipRegistrarUsuario(q.from,String(q.message?.chat?.type)==='private');const chatId=q.message.chat.id;if(d==='cv_menu'){consultaVipTech.clear(q.from.id);consultavipSessoes.delete(consultavipChaveSessao(q.from.id,chatId));await consultavipMenu(chatId);return true;}if(d==='cv_menu')await consultavipMenu(chatId);else if(d==='cv_consultar')await consultavipBotoesConsulta(chatId);else if(d==='cv_planos_individual')await consultavipPlanos(chatId,'INDIVIDUAL');else if(d==='cv_planos_grupo')await consultavipPlanos(chatId,'GRUPO');else if(d==='cv_status')await consultavipMostrarStatus(chatId,q.from.id,q.message.chat);else if(d==='cv_comandos')await consultavipComandos(chatId);else if(d==='cv_adicionar'){let me={};try{me=await consultaVipBot.getMe();}catch(_){}const url=me.username?`https://t.me/${me.username}?startgroup=true`:'';await consultaVipBot.sendMessage(chatId,'🤖 Adicione o bot ao grupo, compre um plano de grupo e ative lá com:\n/ativar SUA-CHAVE',{reply_markup:{inline_keyboard:url?[[{text:'➕ Adicionar ao grupo',url}],[{text:'⬅️ Voltar',callback_data:'cv_menu'}]]:[[{text:'⬅️ Voltar',callback_data:'cv_menu'}]]}});}else if(d==='cv_suporte'){const link=String(await getConfig('consultavip45_support',''));await consultaVipBot.sendMessage(chatId,link?'🆘 SUPORTE\nToque abaixo para falar com o atendimento.':'🆘 Entre em contato com o administrador para suporte.',{reply_markup:{inline_keyboard:[...(link?[[{text:'💬 Falar com suporte',url:link}]]:[]),[{text:'⬅️ Voltar',callback_data:'cv_menu'}]]}});}else{let m=d.match(/^cv_comprar_(INDIVIDUAL|GRUPO)_(\d+)$/);if(m)await consultavipComprar(q,m[1],m[2]);else{m=d.match(/^cv_cmd_(\d+)$/);if(m){const c=CONSULTA_COMANDOS_VALIDOS.filter(x=>x.nome!=='SENHA')[Number(m[1])];if(c){consultaVipTech.clear(q.from.id);consultavipSessoes.set(consultavipChaveSessao(q.from.id,chatId),{comando:c,expira:Date.now()+300000});await consultaVipCards.prompt(String(q.from.id),'🔎 CONSULTA '+c.nome,'Envie o dado para consultar.\nExemplo: '+c.exemplo.replace(/^[\/.][a-z0-9_]+\s*/i,''),{inline_keyboard:[[{text:'❌ Cancelar',callback_data:'cv_menu'},{text:'⬅️ Voltar',callback_data:'cv_consultar'}]]},q.message);}}}}return true;}
+async function consultavipTratarCallback(q){if(await consultaVipAdverts.callback(q,consultaVipBot))return true;if(/^cv4[78]_/.test(String(q?.data||'')))consultaVipAdmin.clear(q.from?.id);if(await consultaVipResult.callback(q))return true;if(await consultaVipCards.callback(q))return true;if(await consultaVipAdmin.callback(q))return true;consultaVipAdmin.clear(q.from?.id);if(await consultaVipTech.callback(q))return true;const d=String(q?.data||'');if(!d.startsWith('cv_'))return false;await consultaVipBot.answerCallbackQuery(q.id).catch(()=>{});await consultavipRegistrarUsuario(q.from,String(q.message?.chat?.type)==='private');const chatId=q.message.chat.id;if(d==='cv_menu'){consultaVipTech.clear(q.from.id);consultavipSessoes.delete(consultavipChaveSessao(q.from.id,chatId));await consultavipMenu(chatId);return true;}if(d==='cv_menu')await consultavipMenu(chatId);else if(d==='cv_consultar')await consultavipBotoesConsulta(chatId);else if(d==='cv_planos_individual')await consultavipPlanos(chatId,'INDIVIDUAL');else if(d==='cv_planos_grupo')await consultavipPlanos(chatId,'GRUPO');else if(d==='cv_status')await consultavipMostrarStatus(chatId,q.from.id,q.message.chat);else if(d==='cv_comandos')await consultavipComandos(chatId);else if(d==='cv_adicionar'){let me={};try{me=await consultaVipBot.getMe();}catch(_){}const url=me.username?`https://t.me/${me.username}?startgroup=true`:'';await consultaVipBot.sendMessage(chatId,'🤖 Adicione o bot ao grupo, compre um plano de grupo e ative lá com:\n/ativar SUA-CHAVE',{reply_markup:{inline_keyboard:url?[[{text:'➕ Adicionar ao grupo',url}],[{text:'⬅️ Voltar',callback_data:'cv_menu'}]]:[[{text:'⬅️ Voltar',callback_data:'cv_menu'}]]}});}else if(d==='cv_suporte'){const link=String(await getConfig('consultavip45_support',''));await consultaVipBot.sendMessage(chatId,link?'🆘 SUPORTE\nToque abaixo para falar com o atendimento.':'🆘 Entre em contato com o administrador para suporte.',{reply_markup:{inline_keyboard:[...(link?[[{text:'💬 Falar com suporte',url:link}]]:[]),[{text:'⬅️ Voltar',callback_data:'cv_menu'}]]}});}else{let m=d.match(/^cv_comprar_(INDIVIDUAL|GRUPO)_(\d+)$/);if(m)await consultavipComprar(q,m[1],m[2]);else{m=d.match(/^cv_cmd_(\d+)$/);if(m){const c=CONSULTA_COMANDOS_VALIDOS.filter(x=>x.nome!=='SENHA')[Number(m[1])];if(c){consultaVipTech.clear(q.from.id);consultavipSessoes.set(consultavipChaveSessao(q.from.id,chatId),{comando:c,expira:Date.now()+300000});await consultaVipCards.prompt(String(q.from.id),'🔎 CONSULTA '+c.nome,'Envie o dado para consultar.\nExemplo: '+c.exemplo.replace(/^[\/.][a-z0-9_]+\s*/i,''),{inline_keyboard:[[{text:'❌ Cancelar',callback_data:'cv_menu'},{text:'⬅️ Voltar',callback_data:'cv_consultar'}]]},q.message);}}}}return true;}
 async function consultavipTratarPagamentoMensagem(msg,txt){
   if(String(msg.chat?.type)!=='private')return false;
   const chave=`cvtg:${msg.from.id}`,sess=await carregarSessaoPedido(chave);if(!sess)return false;
@@ -14065,7 +14080,17 @@ const customerBilling=createCustomerBilling({run,get,all,filename:DB_PATH,legacy
 const communityHub=createHub({run,get,all,adminId:ADMIN_TELEGRAM_ID,bot:()=>tgBot,
  socket:async()=> (await sessaoParaAnuncios())?.socket||null,groups:listarGruposAnuncios,
  excludeCustomer:async(id,row)=>{if(row?.cliente_jid&&mirrorRealId(tgIdFromJid(row.cliente_jid)))return true;const r=id?await get('SELECT telegram_id FROM revendas WHERE id=?',[id]):null;return !!mirrorRealId(r?.telegram_id);},links:communityPurchaseLinks,orderPayload:communityOrderPayload,adLinks:async c=>communityPurchaseLinks(communityCampaignPayload(c))});
-const consultaVipCampaign=require('./consultavip-campaign').create({run,get,all,getConfig,setConfig,DATA_DIR,assets:require('./consultavip-art.json'),community:communityHub});
+const consultaVipCampaign=require('./consultavip-campaign').create({run,get,all,getConfig,setConfig,DATA_DIR,assets:require('./consultavip-art.json'),community:communityHub,artFiles:()=>consultaVipAdverts.files(),adTexts:require('./consultavip-adverts').texts});
+const consultaVipAdverts=require('./consultavip-adverts').create({run,get,all,getConfig,setConfig,DATA_DIR,assets:require('./consultavip-adverts-art.json'),bot:()=>tgBot,inFlight:c=>anunciosCentraisEmEnvio.has(Number(c.id)),
+ busy:c=>anunciosCentraisEmEnvio.has(Number(c.id))||Number(c.grupo_indice_atual)>0||Number(c.rodada_extras_enviados)>0,
+ isAdmin:async uid=>{const real=mirrorRealId(uid)||String(uid),m=await integratedTelegram.config();return [String(ADMIN_TELEGRAM_ID||''),String(m.adminId||''),...String(process.env.CONSULTAVIP_ADMIN_IDS||'').split(',')].filter(Boolean).includes(real);},
+ groups:listarGruposAnuncios,wait:dormir,
+ status:(text,image)=>publicarStatusWhatsApp({texto:text,imagemBuffer:image?fs.readFileSync(image):null}),
+ sendPhoto:(bot,id,image,options)=>announcementMedia.telegram(bot,id,image,options),
+ recipients:async()=>{const rows=(await all("SELECT telegram_id FROM revendas WHERE status='ATIVA' AND telegram_id IS NOT NULL AND TRIM(telegram_id)<>''")).map(r=>({id:String(r.telegram_id),bot:tgBot})).filter(r=>!mirrorRealId(r.id));const conf=await integratedTelegram.config();if(conf.enabled){const bot=await integratedTelegram.getClient();const ids=new Set((await all('SELECT user_id FROM mirror_clients')).map(r=>String(r.user_id)));if(fs.existsSync(integratedTelegram.legacyDb))for(const r of await require('./integrated-telegram').rowsFrom(integratedTelegram.legacyDb,'SELECT user_id FROM usuarios'))ids.add(String(r.user_id));for(const id of ids)rows.push({id,bot});}return rows;},
+ centers:async()=>{const conf=await communityHub.config(),rows=[];if(conf.tg_sales)rows.push({id:String(conf.tg_sales),bot:tgBot});const m=await integratedTelegram.config();if(m.enabled&&fs.existsSync(integratedTelegram.legacyDb)){const rows2=await require('./integrated-telegram').rowsFrom(integratedTelegram.legacyDb,"SELECT valor FROM configs WHERE chave='canal_vendas_id'");if(rows2[0]?.valor)rows.push({id:String(rows2[0].valor),bot:await integratedTelegram.getClient()});}const seen=new Set(),out=[];for(const r of rows){if(!/^(?:-\d+|@[A-Za-z0-9_]{5,32})$/.test(r.id))continue;const chat=await r.bot.getChat(r.id);if(!['group','supergroup','channel'].includes(chat.type))continue;const id=String(chat.id);if(!seen.has(id)){seen.add(id);out.push({...r,id});}}return out;}
+});
+
 consultaVipCampaign.mount(app,page,safeHtml);
 const originalCommunityAccess=communityHub.access;communityHub.access=async(uid,...args)=>mirrorRealId(uid)?true:originalCommunityAccess(uid,...args);
 communityHub.mount(app,page);
