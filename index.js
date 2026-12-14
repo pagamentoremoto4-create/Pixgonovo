@@ -1,6 +1,6 @@
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
-const APP_RELEASE='10.1.51';
+const APP_RELEASE='10.1.52';
 const {createIntegratedTelegram,realId:mirrorRealId}=require('./integrated-telegram');
 const {mountIntegratedAdmin}=require('./integrated-telegram-admin');
 let integratedTelegram=null;
@@ -14101,6 +14101,7 @@ const ggsoma = require('./ggsoma')({run,get,all,DB_PATH,onPresentationOrder:asyn
 ggsoma.routes(app);
 const renqis = require('./renqis')({run,get,all,DB_PATH,onPresentationOrder:async(orderId,jid,presentation)=>{if(presentation&&String(jid).startsWith('wa:'))await whatsappMenu.pixLinkOrder?.(String(jid).slice(3),orderId,presentation.gateway,presentation.paymentId);},billingMode:(customer,service)=>customerBilling.catalogMode(customer,{...service,api_provider:'RENQIS'}),getConfig,setConfig,axios,DATA_DIR,addColumnIfMissing,precoDaRevenda,safeHtml,page,clienteAuth,clientePage,finalizarPedido,cancelarPedidoComEstorno,enviarParaCanaisCliente,listWhatsAppGroups:consultaListarGruposWhatsApp,getWhatsAppSalesNumber:async()=>{const s=await sessaoParaAnuncios();return normalizarNumeroWhatsApp(s?.numero||whatsappNumeroConectado||'');},sendWhatsAppGroup:async(grupo,texto,imagePath='')=>{const sock=await consultaObterSocketWhatsApp(grupo);if(!sock)throw new Error('Nenhuma sessão WhatsApp conectada possui o grupo selecionado.');if(imagePath&&fs.existsSync(imagePath))return sock.sendMessage(grupo,{image:fs.readFileSync(imagePath),caption:String(texto)});return sock.sendMessage(grupo,{text:String(texto)});}});
 renqis.routes(app);
+require('./premium-catalog-read').create({all,getConfig,adapters:{RENQIS:renqis,GGSOMA:ggsoma}}).routes(app);
 
 
 // Hero SMS compartilhada: mesma URL/chave do estoque eSIM; habilitação independente.

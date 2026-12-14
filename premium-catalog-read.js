@@ -1,0 +1,18 @@
+'use strict';
+const PROVIDERS=['RENQIS','GGSOMA'];
+function filters(input={}){if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['provider','q','live'].includes(k)))throw Error('Filtros inválidos.');const provider=String(input.provider||'RENQIS').toUpperCase(),q=input.q??'',live=input.live??'1';if(!PROVIDERS.includes(provider)||typeof q!=='string'||q.length>160||/[\u0000-\u001f]/.test(q)||!['0','1'].includes(live))throw Error('Filtros inválidos.');return {provider,q:q.trim(),live:live==='1'};}
+function clean(v,max=20000){return String(v??'').replace(/<br\s*\/?\s*>|<\/(?:p|div|li)>/gi,'\n').replace(/<[^>]*>/g,'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').slice(0,max);}
+function amount(v){return v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);}
+function create(d){const inflight=new Map();
+ async function query(input){const f=filters(input),key=f.provider+':'+f.live;if(inflight.has(key))throw Object.assign(Error('Consulta em andamento. Aguarde antes de tentar novamente.'),{status:429});inflight.set(key,true);try{
+ const table=f.provider==='RENQIS'?'renqis_products':'ggsoma_products',rows=await d.all(`SELECT g.slug,g.json,g.present,g.custom_title,g.custom_description,s.id,s.nome,s.preco_padrao,s.ativo FROM ${table} g LEFT JOIN servicos_catalogo s ON s.id=g.catalogo_id WHERE s.api_provider=?`,[f.provider]);
+ const local=new Map(rows.map(r=>[r.slug,r]));let products;
+ if(f.live){products=await d.adapters[f.provider].readCatalog();if(!Array.isArray(products)||products.length>10000)throw Error('Catálogo inválido.');}
+ else products=rows.map(r=>{try{return JSON.parse(r.json)}catch(_){return {slug:r.slug,name:r.nome}}});
+ const matching=products.filter(p=>p&&typeof p.slug==='string'&&[p.name,p.slug,local.get(p.slug)?.custom_title].some(x=>String(x||'').toLocaleLowerCase().includes(f.q.toLocaleLowerCase())));const items=[];
+ for(let p of matching.slice(0,10)){if(f.live&&!p.description)p=await d.adapters[f.provider].readProduct(p.slug);if(!p||typeof p.slug!=='string')throw Error('Produto inválido.');const r=local.get(p.slug),description=clean(p.description),w=p.warranty;items.push({slug:clean(p.slug,200),name:clean(p.name||r?.nome,500),displayName:clean(r?.custom_title||p.name||r?.nome,500),description,descriptionTruncated:String(p.description||'').length>20000,customDescription:clean(r?.custom_description),supplierCost:amount(p.yourPrice),supplierCurrency:'USD',standardSalePriceBRL:amount(r?.preco_padrao),salePriceSource:'Preço padrão salvo no PixGo; não é cotação de compra ao vivo',stock:{count:amount(p.stock?.count),inStock:typeof p.stock?.inStock==='boolean'?p.stock.inStock:null},deliveryType:clean(p.deliveryType,80),durationDays:amount(p.durationDays),warranty:w?{enabled:w.enabled===true,days:amount(w.days)}:null,active:r?Number(r.ativo)===1:null});}
+ return {ok:true,provider:f.provider,live:f.live,queriedAt:new Date().toISOString(),providerEnabled:await d.getConfig(f.provider.toLowerCase()+'_enabled','0')==='1',total:matching.length,limited:matching.length>items.length,items,note:'Somente leitura de produtos. Sem compras, saldo ou dados de clientes. Descrição original do fornecedor; tradução pode ser apresentada separadamente. Preço padrão salvo não representa cotação individual atual.'};
+ }finally{inflight.delete(key);}}
+ function routes(app){app.get('/admin/premium/catalog-json',async(req,res)=>{res.set('Cache-Control','no-store');try{res.json(await query(req.query));}catch(e){res.status(e.status||502).json({ok:false,error:e.message==='Filtros inválidos.'?e.message:'Não foi possível consultar o catálogo Premium. Nenhuma compra foi criada.'});}});}
+ return {query,routes};}
+module.exports={create,filters};

@@ -351,5 +351,7 @@ module.exports = function createGgsoma(d) {
       res.set('Cache-Control','no-store');res.send(d.clientePage('Entrega',`<div class="cu-card"><h1>Entrega do pedido #${Number(o.pedido_id)}</h1><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${h(decrypt(o.delivery_enc))}</pre></div>`,req.cliente));
     }));
   }
-  return {init,routes,execute,purchase,sync,saveProduct,deliveryText,encrypt,decrypt,sharedCatalog,sharedOrder,purchasePhrase,resolvePurchasePhrase};
+  async function readCatalog(){const response=await request('get','/catalog/products');if(!Array.isArray(response.data))throw Error('Catálogo inválido.');return response.data;}
+  async function readProduct(slug){if(typeof slug!=='string'||!slug||slug.length>200)throw Error('Produto inválido.');return (await request('get','/catalog/products/'+encodeURIComponent(slug))).data;}
+  return {readCatalog,readProduct,init,routes,execute,purchase,sync,saveProduct,deliveryText,encrypt,decrypt,sharedCatalog,sharedOrder,purchasePhrase,resolvePurchasePhrase};
 };
