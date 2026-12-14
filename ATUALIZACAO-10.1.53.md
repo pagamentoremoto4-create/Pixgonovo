@@ -7,3 +7,5 @@ Detalhes GGSOMA são normalizados nos envelopes data, data.product ou product, p
 O catálogo retorna estado seguro da consulta complementar e indica quando não existe descrição disponível. Erros arbitrários e credenciais do fornecedor não são expostos. Preços e estoque salvos, campanhas, carteira e pedidos não são alterados por esta correção.
 
 Validação: oito testes focados da ponte passaram. Smoke de inicialização e rota protegida passou com banco temporário; sintaxe e diff verificados. Sem compras ou mensagens a clientes.
+
+Validação ao vivo: estoque GGSOMA retornou 44 unidades de Gemini Plus 12m Links. Como a descrição na listagem veio resumida, a ponte passa a buscar os detalhes mesmo quando existe prévia e prioriza os campos de descrição completa.
