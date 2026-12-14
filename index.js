@@ -5913,7 +5913,7 @@ async function processarMensagemTelegram(msg){
  const prev=telegramStockQueue40.get(id)||Promise.resolve(),job=prev.catch(()=>{}).then(()=>processarMensagemTelegramInterna40(msg));telegramStockQueue40.set(id,job);const clean=()=>{if(telegramStockQueue40.get(id)===job)telegramStockQueue40.delete(id);};job.then(clean,clean);return job;
 }
 async function processarMensagemTelegramInterna40(msg) {
-  if(await ouroBot1.command(msg))return;
+  if(await neonBot1.command(msg))return;
   if(msg?.chat?.type!=='private')return;
   if(await premium.adminMessage(msg))return;
   if (!msg?.from?.id || !msg?.chat?.id) return;
@@ -8747,7 +8747,7 @@ async function responderBotaoAdminTelegram(chatId, data) {
   return tgBot.sendMessage(chatId,'❌ Opção administrativa não reconhecida.',{reply_markup:adminVoltar()});
 }
 
-const ouroBot1=require('./ouro')(ADMIN_TELEGRAM_ID,()=>tgBot,tgBtn,carregarVisualTelegram);
+const neonBot1=require('./neon-bot1')(app,ADMIN_TELEGRAM_ID,TELEGRAM_BOT_TOKEN,()=>tgBot);
 async function iniciarTelegram() {
   await initDB();
   await heroCountriesInit();await heroCommerce.init();await esimFulfillment.init();await esimOffers.init();await esimMenu.init();await esimAfterSales.init();await esim38Bulk.init();await esim38Restock.init();await waStock39.init();
@@ -8831,7 +8831,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
   });
   tgBot.on('callback_query', async (q) => {
     try {
-      if(await ouroBot1.callback(q))return;
+      if(await neonBot1.callback(q))return;
       const chatId = q.message?.chat?.id;
       const data = String(q.data || '');
       console.log(`🔎 V4940 TG CALLBACK RECEBIDO: data=${data || '(vazio)'} chat=${chatId || '(sem chat)'} from=${q.from?.id || '(sem from)'}`);
