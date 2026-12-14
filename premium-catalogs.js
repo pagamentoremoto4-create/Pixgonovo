@@ -1,5 +1,5 @@
 'use strict';
-const GROUPS=[['ChatGPT','🤖',/chatgpt|openai/],['Gemini','💎',/gemini|google ai/],['Grok','⚡',/grok/],['Codex API','🧩',/codex/],['Claude','🟠',/claude/],['Kimi','🌙',/kimi/],['Vídeo AI','🎬',/video|vídeo|runway|higgsfield|sora/],['ElevenLabs','🎙️',/elevenlabs/],['Cursor API','🖱️',/cursor/],['DeepSeek','🐋',/deepseek/],['Adobe','🎨',/adobe/],['Autodesk','🏗️',/autodesk|autocad/],['Design','🖌️',/canva|figma|design/],['Office','💼',/office|microsoft|365/],['Educação','📚',/coursera|duolingo|education/],['Streaming','📺',/netflix|youtube|disney|prime video|crunchyroll|stream/],['Música','🎵',/spotify|deezer|music|música/],['VPN','🌐',/vpn/],['Jogos','🎮',/game|jogo|steam/],['Social','💬',/linkedin|social/],['Discord','🎧',/discord/],['Lovable','❤️',/lovable/],['CapCut','🎞️',/capcut/],['Outros','📦',/.*/]];
+const GROUPS=require('./premium-categories.json').map(g=>[g.name,g.icon,new RegExp(g.pattern)]);
 function group(p){const text=String(p.custom_title||p.nome||'').toLowerCase();return GROUPS.find(x=>x[2].test(text))[0];}
 function createCatalogs(d,premium){
  async function providers(){const list=[];for(const [code,key,label]of [['RENQIS','renqis_enabled','📦 Catálogo 1'],['GGSOMA','ggsoma_enabled','📦 Catálogo 2']])if(await d.getConfig(key,'0')==='1')list.push({code,label});return list;}

@@ -1,20 +1,35 @@
 """Read-only campaign browser. Campaign delivery and settings stay in bot.py."""
 import hashlib
 import unicodedata
+import json
+import re
+from pathlib import Path
 
-SECTIONS = [('esim','📱 eSIM'),('sms','💬 Números SMS'),('consulta','🔎 ConsultaVIP'),('premium','⭐ Assinaturas Premium'),('servicos','🛠 Serviços e desbloqueios')]
+PREMIUM_GROUPS=json.loads((Path(__file__).resolve().parent.parent/'premium-categories.json').read_text())
+
+SECTIONS = [('esim','📱 Comprar eSIM'),('premium','⭐ Assinaturas Premium'),('sms','💬 WhatsApp / Números SMS'),('consulta','🔎 ConsultaVIP'),('esimglobal','🌍 eSIM Global'),('iptv','📺 IPTV'),('recarga','📲 Recargas'),('compatibilidade','📱 Compatibilidade'),('servicos','🛠 Serviços e desbloqueios')]
 
 def normalized(value):
     return ' '.join(unicodedata.normalize('NFC',str(value or '')).split())
 
-def category(product):
+def raw_category(product):
     return normalized(product['categoria']) or 'Sem categoria'
 
+def category(product):
+    if section(product)=='premium':
+        name=str(product['nome'] or '').lower()
+        return next(g['name'] for g in PREMIUM_GROUPS if re.search(g['pattern'],name))
+    return raw_category(product)
+
 def section(product):
-    cat=category(product).upper(); key=str(product['api_service_id'] or '') if 'api_service_id' in product.keys() else ''
+    cat=raw_category(product).upper(); key=str(product['api_service_id'] or '') if 'api_service_id' in product.keys() else ''
+    if 'ESIM' in cat and any(x in cat for x in ['GLOBAL','INTERNACIONAL']):return 'esimglobal'
     if key.startswith('esim:') or 'ESIM' in cat:return 'esim'
     if key.startswith('hero:') or cat in ('NÚMEROS SMS','NUMEROS SMS','WHATSAPP SMS'):return 'sms'
     if key.startswith(('consulta:','consulta_grupo:')) or 'CONSULTAVIP' in cat:return 'consulta'
+    if 'IPTV' in cat:return 'iptv'
+    if 'RECARGA' in cat:return 'recarga'
+    if 'COMPATIBILIDADE' in cat:return 'compatibilidade'
     if cat.startswith('PRODUTOS DIGITAIS') or 'PREMIUM' in cat or 'ASSINATURA' in cat:return 'premium'
     return 'servicos'
 
@@ -44,14 +59,18 @@ class CampaignNavigation:
             if not items:text+='\nNenhum produto ativo disponível.'
         else:
             if sec:items=[p for p in items if section(p)==sec]
-            if cat:items=[p for p in items if code(category(p).casefold())==cat]
+            if cat and cat!='*':items=[p for p in items if code(category(p).casefold())==cat]
             if query:items=[p for p in items if query.casefold() in str(p['nome'] or '').casefold()]
             cats=sorted({category(p).casefold():category(p) for p in items}.items())
-            listing=bool(cat or query or len(cats)<=1)
-            total=len(items) if listing else len(cats);pages=max(1,(total+9)//10);page=min(page,pages-1)
+            if sec=='premium':
+                order={g['name'].casefold():i for i,g in enumerate(PREMIUM_GROUPS)};cats.sort(key=lambda x:order.get(x[0],999))
+            listing=bool(cat or query or (len(cats)<=1 and sec!='premium'))
+            size=10 if listing else 24 if sec=='premium' else 18
+            total=len(items) if listing else len(cats);pages=max(1,(total+size-1)//size);page=min(page,pages-1)
             label=dict(SECTIONS).get(sec,'🔍 Busca geral')
             text+=label+'\n'
-            if cat and cats:text+='📂 '+cats[0][1]+'\n'
+            if cat=='*':text+='🛍️ Todos os produtos\n'
+            elif cat and cats:text+='📂 '+cats[0][1]+'\n'
             if query:text+='🔎 Busca: '+query+'\n'
             text+=f'Página {page+1}/{pages} • {total} '+('produto(s)' if listing else 'categoria(s)')+'\n'
             if listing:
@@ -65,9 +84,12 @@ class CampaignNavigation:
                     add(f"{icon} {shortened(str(p['nome'] or 'Produto'))} • {stock}",f"autoad_prod_{p['id']}")
                 if not items:text+='Nenhum produto encontrado.\n'
             else:
-                for key,name in cats[page*10:page*10+10]:
-                    count=sum(category(p).casefold()==key for p in items)
-                    add(f'📂 {shortened(name)} · {count}',f'autoad_nav_cat_{sec}_{code(key)}')
+                icons={g['name']:g['icon'] for g in PREMIUM_GROUPS};buttons=[]
+                for key,name in cats[page*size:page*size+size]:
+                    label=(icons.get(name,'📂')+' '+shortened(name,30))
+                    buttons.append(self.s.types.InlineKeyboardButton(label,callback_data=f'autoad_nav_cat_{sec}_{code(key)}',style='primary'))
+                for i in range(0,len(buttons),3):kb.row(*buttons[i:i+3])
+                add('🛍️ Todos os produtos desta seção','autoad_nav_all')
             nav=[]
             if page:nav.append(self.s.types.InlineKeyboardButton('Anterior',callback_data=f'autoad_nav_page_{page-1}'))
             if page+1<pages:nav.append(self.s.types.InlineKeyboardButton('Próxima',callback_data=f'autoad_nav_page_{page+1}'))
@@ -103,6 +125,9 @@ class CampaignNavigation:
         elif action.startswith('page_'):
             try:state['page']=max(0,int(action[5:]))
             except ValueError:return True
+        elif action=='all':
+            if not state.get('section'):return True
+            state.update(category='*',page=0,search='')
         elif action=='clear':state.update(search='',page=0)
         elif action=='searchall':
             self.states[chat]={'section':'','category':'','page':0,'search':''}

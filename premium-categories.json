@@ -1,0 +1,122 @@
+[
+  {
+    "name": "ChatGPT",
+    "icon": "🤖",
+    "pattern": "chatgpt|openai"
+  },
+  {
+    "name": "Gemini",
+    "icon": "💎",
+    "pattern": "gemini|google ai"
+  },
+  {
+    "name": "Grok",
+    "icon": "⚡",
+    "pattern": "grok"
+  },
+  {
+    "name": "Codex API",
+    "icon": "🧩",
+    "pattern": "codex"
+  },
+  {
+    "name": "Claude",
+    "icon": "🟠",
+    "pattern": "claude"
+  },
+  {
+    "name": "Kimi",
+    "icon": "🌙",
+    "pattern": "kimi"
+  },
+  {
+    "name": "Vídeo AI",
+    "icon": "🎬",
+    "pattern": "video|vídeo|runway|higgsfield|sora"
+  },
+  {
+    "name": "ElevenLabs",
+    "icon": "🎙️",
+    "pattern": "elevenlabs"
+  },
+  {
+    "name": "Cursor API",
+    "icon": "🖱️",
+    "pattern": "cursor"
+  },
+  {
+    "name": "DeepSeek",
+    "icon": "🐋",
+    "pattern": "deepseek"
+  },
+  {
+    "name": "Adobe",
+    "icon": "🎨",
+    "pattern": "adobe"
+  },
+  {
+    "name": "Autodesk",
+    "icon": "🏗️",
+    "pattern": "autodesk|autocad"
+  },
+  {
+    "name": "Design",
+    "icon": "🖌️",
+    "pattern": "canva|figma|design"
+  },
+  {
+    "name": "Office",
+    "icon": "💼",
+    "pattern": "office|microsoft|365"
+  },
+  {
+    "name": "Educação",
+    "icon": "📚",
+    "pattern": "coursera|duolingo|education"
+  },
+  {
+    "name": "Streaming",
+    "icon": "📺",
+    "pattern": "netflix|youtube|disney|prime video|crunchyroll|stream"
+  },
+  {
+    "name": "Música",
+    "icon": "🎵",
+    "pattern": "spotify|deezer|music|música"
+  },
+  {
+    "name": "VPN",
+    "icon": "🌐",
+    "pattern": "vpn"
+  },
+  {
+    "name": "Jogos",
+    "icon": "🎮",
+    "pattern": "game|jogo|steam"
+  },
+  {
+    "name": "Social",
+    "icon": "💬",
+    "pattern": "linkedin|social"
+  },
+  {
+    "name": "Discord",
+    "icon": "🎧",
+    "pattern": "discord"
+  },
+  {
+    "name": "Lovable",
+    "icon": "❤️",
+    "pattern": "lovable"
+  },
+  {
+    "name": "CapCut",
+    "icon": "🎞️",
+    "pattern": "capcut"
+  },
+  {
+    "name": "Outros",
+    "icon": "📦",
+    "pattern": ".*"
+  }
+]

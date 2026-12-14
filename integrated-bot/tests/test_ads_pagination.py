@@ -48,5 +48,19 @@ class AdsPaginationTests(unittest.TestCase):
         with self.db() as c:self.assertEqual(tuple(c.execute('SELECT * FROM campanhas_anuncio').fetchone()),(300,1))
     def test_many_categories_are_paged_and_callback_size_is_bounded(self):
         nav=self.ctx['campaign_navigation'];nav.s.ADMIN_ID=101;nav.s.autoad_search_state=set();nav.s.autoad_destino_state=set()
-        with self.db() as c:c.executemany('INSERT INTO produtos VALUES(?,?,?,1)',[(400+i,'Produto '+str(i),'Produtos digitais / '+('Categoria longa 😃'*20)+str(i)) for i in range(24)])
-        nav.render(100,{'section':'premium','category':'','page':0,'search':''});text,kb=self.sent[-1];flat=[b for r in kb.to_dict()['inline_keyboard'] for b in r];self.assertIn('Página 1/3',text);self.assertEqual(len([b for b in flat if b['callback_data'].startswith('autoad_nav_cat_')]),10);self.assertTrue(all(len(b['callback_data'].encode())<=64 for b in flat));self.assertEqual(self.stock,[])
+        with self.db() as c:c.executemany('INSERT INTO produtos VALUES(?,?,?,1)',[(400+i,'Produto '+str(i),'Serviços / '+('Categoria longa 😃'*20)+str(i)) for i in range(24)])
+        nav.render(100,{'section':'servicos','category':'','page':0,'search':''});text,kb=self.sent[-1];flat=[b for r in kb.to_dict()['inline_keyboard'] for b in r];self.assertIn('Página 1/2',text);self.assertEqual(len([b for b in flat if b['callback_data'].startswith('autoad_nav_cat_')]),18);self.assertTrue(all(len(b['callback_data'].encode())<=64 for b in flat));self.assertEqual(self.stock,[])
+
+    def test_premium_uses_same_store_groups_in_three_columns_not_supplier_categories(self):
+        nav=self.ctx['campaign_navigation'];nav.s.ADMIN_ID=101;nav.s.autoad_search_state=set();nav.s.autoad_destino_state=set()
+        products=[(500,'ChatGPT Plus','Produtos digitais / fornecedor A'),(501,'Gemini Plus','Produtos digitais / fornecedor B'),(502,'Gemini Pro','Produtos digitais / outro fornecedor'),(503,'Canva Pro','Produtos digitais / Canva'),(504,'Spotify Premium','Produtos digitais / Spotify'),(505,'NordVPN','Produtos digitais / VPN'),(506,'Adobe Photoshop','Produtos digitais / Adobe'),(507,'CapCut Pro','Produtos digitais / Capcut')]
+        with self.db() as c:c.executemany('INSERT INTO produtos VALUES(?,?,?,1)',products)
+        nav.render(100,{'section':'premium','category':'','page':0,'search':''});text,kb=self.sent[-1];rows=kb.to_dict()['inline_keyboard'];category_rows=[r for r in rows if r[0]['callback_data'].startswith('autoad_nav_cat_')];flat=[b for r in category_rows for b in r]
+        self.assertEqual([len(r) for r in category_rows],[3,3,1]);labels=[b['text'] for b in flat];self.assertTrue(any('Música' in x for x in labels));self.assertTrue(any('Design' in x for x in labels));self.assertEqual(sum('Gemini' in x for x in labels),1);self.assertFalse(any('Produtos digitais' in x or 'fornecedor' in x for x in labels));self.assertTrue(all(b['style']=='primary' for b in flat));self.assertEqual(self.stock,[])
+        gemini=next(b for b in flat if 'Gemini' in b['text']);call=lambda data:types.SimpleNamespace(data=data,from_user=types.SimpleNamespace(id=101),message=types.SimpleNamespace(chat=types.SimpleNamespace(id=100)))
+        nav.handle(call(gemini['callback_data']));self.assertIn('2 produto(s)',self.sent[-1][0]);self.assertEqual(set(self.stock),{501,502});nav.handle(call('autoad_nav_all'));self.assertIn('8 produto(s)',self.sent[-1][0]);self.assertNotIn('Plano Brasil',str(self.sent[-1][1].to_dict()))
+
+    def test_entry_menu_contains_available_service_types_before_any_premium_category(self):
+        nav=self.ctx['campaign_navigation']
+        with self.db() as c:c.executemany('INSERT INTO produtos VALUES(?,?,?,1)',[(600,'Gemini Plus','Produtos digitais / Gemini'),(601,'SMS Brasil','NÚMEROS SMS'),(602,'Plano de consultas','CONSULTAVIP'),(603,'IPTV mensal','IPTV'),(604,'Recarga teste','RECARGA')])
+        nav.states.clear();text,rows=self.render();callbacks=[b['callback_data'] for row in rows for b in row];self.assertTrue(all('autoad_nav_sec_'+key in callbacks for key in ['esim','premium','sms','consulta','iptv','recarga']));self.assertFalse(any(x.startswith('autoad_prod_') or x.startswith('autoad_nav_cat_') for x in callbacks));self.assertEqual(self.stock,[])
