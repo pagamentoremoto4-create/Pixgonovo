@@ -51,7 +51,6 @@ module.exports=function install(app,admin,token,bot,api){
     [b('Minha conta','account','CARTEIRA','👤','pix')],
     [b('Meus pedidos','menu_historico','PEDIDOS','📦','box')],
     [b('Suporte','menu_suporte','SUPORTE','🎧','horn')],
-    [b('Meus eSIMs','esim_after_list_0','ESIM','📱','box','success')],
    ]
    if(!account&&owner(id))rows.push([b('Administração','admin_inicio','ADMIN','🔐','gear','danger')])
    return {inline_keyboard:rows.flat().map(button=>[button])}
@@ -79,10 +78,47 @@ module.exports=function install(app,admin,token,bot,api){
   if(!c)return false
   return render(id,c)
  }
+ async function orders(id,c,action){
+  const button=(text,data)=>({text,callback_data:'nitro:'+data})
+  const send=(text,inline_keyboard)=>bot().sendMessage(id,text,{reply_markup:{inline_keyboard}})
+  const back=[button('⬅️ Meus pedidos','menu_historico')]
+  const home=[button('🏠 Menu principal','home')]
+  const titles={unlock:'Desbloqueios',premium:'Assinaturas Premium',other:'Outros serviços',all:'Histórico de serviços'}
+  const match=/^orders_(unlock|premium|other|all)_(\d{1,7})$/.exec(action)
+  if(!match)return send('📦 Meus pedidos\n\nEscolha uma categoria para consultar suas compras.',[
+   [button('📱 Meus eSIMs','esim_after_list_0'),{text:'💬 Meus SMS',callback_data:'hero_sms_orders'}],
+   [button('🔑 Desbloqueios','orders_unlock_0')],
+   [button('👑 Assinaturas Premium','orders_premium_0')],
+   [button('🛠 Outros serviços','orders_other_0')],
+   [button('📋 Histórico de serviços','orders_all_0')],home])
+  const kind=match[1],page=Number(match[2]),size=8
+  let rows
+  try{
+   rows=await readOrders(c.id,kind,page*size,size+1)
+  }catch{
+   return send('Histórico temporariamente indisponível.',[[button('📋 Últimos pedidos','recent')],back,home])
+  }
+  const keys=[],lines=[titles[kind]+' · Página '+(page+1)]
+  for(const p of rows.slice(0,size)){
+   lines.push('#'+p.id+' · '+String(p.servico_nome||'Serviço').slice(0,120)+'\n'+String(p.status||'').slice(0,40)+' · '+Number(p.valor||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}))
+   if(p.status==='FINALIZADO'&&['GGSOMA','RENQIS'].includes(p.api_provider))keys.push([{text:'📦 Ver entrega #'+p.id,callback_data:'prem_delivery_'+p.id}])
+  }
+  if(!rows.length)lines.push('Nenhum pedido encontrado nesta categoria.')
+  const nav=[]
+  if(page)nav.push(button('⬅️ Anterior','orders_'+kind+'_'+(page-1)))
+  if(rows.length>size)nav.push(button('Próxima ➡️','orders_'+kind+'_'+(page+1)))
+  if(nav.length)keys.push(nav)
+  return send(lines.join('\n\n'),[...keys,back,home])
+ }
  async function navigate(id,action){
   const c=await customer(id)
   if(!c)return bot().sendMessage(id,'Envie /start para abrir seu cadastro.')
   if(action==='admin_inicio'&&!owner(id))return
+  if(action==='menu_historico'||action.startsWith('orders_')){
+   if(await api.access(id))return orders(id,c,action)
+   return
+  }
+  if(action==='recent')return api.open('menu_historico',Number(id),c)
   if(actions.has(action))return api.open(action,Number(id),c)
   if(await api.access(id))await render(id,c,action==='account')
  }
@@ -101,4 +137,31 @@ module.exports=function install(app,admin,token,bot,api){
    return true
   }
  }
+}
+
+function readOrders(customerId,kind,offset,limit){
+ const sqlite=require('sqlite3')
+ const file=process.env.DB_PATH||path.join(process.env.DATA_DIR||(fs.existsSync('/data')?'/data':__dirname),'database.db')
+ const sql=`WITH history AS (
+  SELECT p.id,p.servico_nome,p.status,p.valor,s.api_provider,
+   lower(coalesce(s.categoria,'')||' '||coalesce(p.servico_nome,'')) AS label
+  FROM pedidos p LEFT JOIN servicos_catalogo s ON s.id=p.servico_id
+  WHERE p.revenda_id=?
+ ), categorized AS (
+  SELECT *,CASE
+   WHEN api_provider IN ('GGSOMA','RENQIS') OR label LIKE '%assinatura%' OR label LIKE '%premium%' THEN 'premium'
+   WHEN label LIKE '%desbloque%' OR label LIKE '%unlock%' OR label LIKE '%blacklist%' THEN 'unlock'
+   ELSE 'other' END AS kind FROM history
+ )
+ SELECT * FROM categorized WHERE ?='all' OR kind=? ORDER BY id DESC LIMIT ? OFFSET ?`
+ return new Promise((resolve,reject)=>{
+  const db=new sqlite.Database(file,sqlite.OPEN_READONLY,error=>{
+   if(error)return reject(error)
+   db.all(sql,[customerId,kind,kind,limit,offset],(err,rows)=>{
+    db.close()
+    if(err)reject(err)
+    else resolve(rows)
+   })
+  })
+ })
 }
