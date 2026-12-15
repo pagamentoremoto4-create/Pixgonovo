@@ -23,9 +23,9 @@ module.exports=function install(app,admin,token,bot,api){
  async function render(id,c,account=false){
   let icons={}
   try{await api.prepare();icons=JSON.parse(await api.getConfig('central_nitro_emojis_v1','{}')).ids||{}}catch{}
-  const name=String(c.nome||'Cliente').trim().split(/\s/)[0].slice(0,28)
+  const name=String(c.nome||'Cliente').trim().split(/\s/)[0].slice(0,28).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
   const money=Number(c.saldo||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
-  const text=(account?'👤 MINHA CONTA':'⚡ CENTRAL UNLOCKER  •  NITRO PREMIUM')+'\n\nOlá, '+name+'!\nID  '+id+'   •   Saldo  '+money
+  const text=(account?'👤 MINHA CONTA':'⚡ CENTRAL UNLOCKER')+'\n\nOlá, '+name+'!\nID  <code>'+id+'</code>   •   Saldo  '+money
   function keyboard(simple){
    function b(label,action,key,fallback,emoji,style='primary'){
     const callback_data='nitro:'+action
@@ -34,26 +34,24 @@ module.exports=function install(app,admin,token,bot,api){
     if(!btn.icon_custom_emoji_id&&icons[emoji])return {...btn,text:label,icon_custom_emoji_id:icons[emoji]}
     return btn
    }
-   const copy={text:'📋 Copiar ID',copy_text:{text:String(id)}}
    const rows=account?[
     [b('Adicionar saldo','menu_pagar','PAGAR','💳','pix','success')],
     [b('Cadastrar Pix','menu_cadastrar_pix','PIX','💠','pix'),b('Vincular WhatsApp','menu_vincular_whatsapp','WHATSAPP','📲','bell')],
-    [b('Dados da conta','menu_conta','CARTEIRA','👤','gear'),copy],
+    [b('Dados da conta','menu_conta','CARTEIRA','👤','gear')],
     [b('Voltar','home','VOLTAR','↩️','rocket')]
    ]:[
     [b('Comprar eSIM','menu_esim','ESIM','📲','cart'),b('Serviços','menu_servicos','SERVICOS','⚙️','gear')],
     [b('Receber SMS','hero_sms_apps','WHATSAPP_SMS','💬','bell'),b('Assinaturas','menu_assinatura_premium','PREMIUM','👑','rocket')],
     [b('Minha conta','account','CARTEIRA','👤','pix','success'),b('Meus eSIMs','esim_after_list_0','ESIM','📱','box','success')],
     [b('Pedidos','menu_historico','PEDIDOS','📦','box'),b('Suporte','menu_suporte','SUPORTE','🎧','horn')],
-    [copy]
    ]
    if(!account&&owner(id))rows.push([b('Administração','admin_inicio','ADMIN','🔐','gear','danger')])
    return {inline_keyboard:rows}
   }
   async function send(simple){
    const reply_markup=keyboard(simple)
-   if(account)return bot().sendMessage(id,text,{reply_markup})
-   const result=await bot().sendAnimation(id,fileId||Buffer.from(movie()),{caption:text,reply_markup},{filename:'Nitro.mp4',contentType:'video/mp4'})
+   if(account)return bot().sendMessage(id,text,{parse_mode:'HTML',reply_markup})
+   const result=await bot().sendAnimation(id,fileId||Buffer.from(movie()),{caption:text,parse_mode:'HTML',reply_markup},{filename:'Nitro.mp4',contentType:'video/mp4'})
    if(result?.animation?.file_id)fileId=result.animation.file_id
    return result
   }
@@ -62,7 +60,7 @@ module.exports=function install(app,admin,token,bot,api){
    fileId=null
    try{await send(true)}catch(err){
     if(err.response?.body?.error_code!==400)throw err
-    await bot().sendMessage(id,text,{reply_markup:keyboard(true)})
+    await bot().sendMessage(id,text,{parse_mode:'HTML',reply_markup:keyboard(true)})
    }
   }
   return true
