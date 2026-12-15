@@ -4085,15 +4085,22 @@ async function heroStatusUpdates(){
     for(const o of historyRefunds)try{await heroCreditConfirmedRefund(o,false);}catch(e){console.log('Hero reembolso pendente #'+o.id,String(e.message).slice(0,120));}
     const legacyPending=await all('SELECT order_id FROM hero_sms_notifications WHERE delivered=0 LIMIT 100');
     for(const notification of legacyPending)await heroQueueExternalUpdate(notification.order_id);
-    const orders=await all("SELECT o.id,o.status,e.state AS event_state,e.delivered AS event_delivered FROM hero_sms_orders o LEFT JOIN hero_sms_message_refs r ON r.order_id=o.id LEFT JOIN hero_sms_external_events e ON e.order_id=o.id WHERE o.payment_method!='external' AND (o.activation_id IS NOT NULL OR e.delivered=0) AND o.status IN ('number_received','sms_received','canceled','finished','replace_pending','replace_uncertain','cancel_pending','finish_pending','test_closed') AND (r.order_id IS NOT NULL OR o.status='number_received' OR e.delivered=0) ORDER BY o.id DESC LIMIT 300");
+    const orders=await all("SELECT o.id,o.status,e.state AS event_state,e.delivered AS event_delivered,n.code AS pending_code FROM hero_sms_orders o LEFT JOIN hero_sms_message_refs r ON r.order_id=o.id LEFT JOIN hero_sms_external_events e ON e.order_id=o.id LEFT JOIN hero_sms_notifications n ON n.order_id=o.id AND n.delivered=0 WHERE o.payment_method!='external' AND (o.activation_id IS NOT NULL OR e.delivered=0 OR n.order_id IS NOT NULL) AND o.status IN ('number_received','sms_received','canceled','finished','replace_pending','replace_uncertain','cancel_pending','finish_pending','test_closed') AND (r.order_id IS NOT NULL OR o.status='number_received' OR e.delivered=0 OR n.order_id IS NOT NULL) AND (o.status NOT IN ('finished','canceled','test_closed') OR e.delivered=0 OR n.order_id IS NOT NULL OR datetime(o.updated_at)>datetime(r.updated_at)) ORDER BY CASE WHEN e.delivered=0 OR n.order_id IS NOT NULL THEN 0 ELSE 1 END,o.id DESC LIMIT 300");
     for(const o of orders){
       if((heroCardRetryAfter.get(o.id)||0)>Date.now())continue;
       try{
-        await heroUpdateOrderCard(o.id,{createIfMissing:o.status==='number_received'||o.event_delivered===0});
+        const updated=await heroUpdateOrderCard(o.id,{createIfMissing:o.status==='number_received'||o.event_delivered===0||o.pending_code!=null});
+        if(!updated)continue;
         if(o.event_delivered===0)await run('UPDATE hero_sms_external_events SET delivered=1 WHERE order_id=? AND state=?',[o.id,o.event_state]);
-        await run('UPDATE hero_sms_notifications SET delivered=1 WHERE order_id=?',[o.id]);
+        if(o.pending_code!=null)await run('UPDATE hero_sms_notifications SET delivered=1 WHERE order_id=? AND code=? AND delivered=0',[o.id,o.pending_code]);
         heroCardRetryAfter.delete(o.id);
-      }catch(e){if(e.code==='HERO_SESSION_OFFLINE')heroCardRetryAfter.set(o.id,Date.now()+300000);else heroCardRetryAfter.delete(o.id);if(heroCardRetryAfter.size>1000)heroCardRetryAfter.delete(heroCardRetryAfter.keys().next().value);console.log('Hero card #'+o.id,String(e.message).slice(0,120));}
+      }catch(e){
+        const offline=e.code==='HERO_SESSION_OFFLINE';
+        const first=!heroCardRetryAfter.has(o.id);
+        heroCardRetryAfter.set(o.id,Date.now()+(offline?300000:60000));
+        if(heroCardRetryAfter.size>1000)heroCardRetryAfter.delete(heroCardRetryAfter.keys().next().value);
+        if(first)console.warn('HERO_CARD',o.id,offline?'SESSION_OFFLINE':'UPDATE_FAILED');
+      }
     }
   }finally{heroStatusUpdatesRunning=false;}
 }
@@ -11343,6 +11350,10 @@ function v237LoggerBaileys(pino, contexto) {
       try {
         const dado = JSON.parse(linha);
         const mensagem = [dado.msg, dado.err?.message, dado.err?.type, dado.error?.name].filter(Boolean).join(' ');
+        if(dado.msg==='transaction failed, rolling back'){
+          console.error('WA_BAILEYS_ROLLBACK',{code:Number(dado.error?.output?.statusCode)||null});
+          return;
+        }
         if (/Bad MAC|No matching sessions|No session record|failed to decrypt message/i.test(mensagem)) {
           const chave = String(contexto);
           const estado = v237FalhasCryptoWA.get(chave) || { total: 0, ultimoAviso: 0 };
@@ -11543,15 +11554,21 @@ function sessaoWhatsAppPodeTentarAutomatico(sessao) {
   try { return !!sessaoWhatsAppTemCredenciaisRestauraveis(sessao.sessionDir); } catch (_) { return false; }
 }
 
+const waPrincipalRetry={};
+function waRetryDelay(session){
+  session.reconexaoTentativas=(Number(session.reconexaoTentativas)||0)+1;
+  const n=session.reconexaoTentativas;
+  if(n===7)console.warn('WA_RECONNECT_COOLDOWN');
+  return [3000,5000,10000,20000,30000,45000][n-1]??300000;
+}
 function agendarReconexaoSessaoMulti(sessao, atrasoForcado = null) {
   if (!sessao || sessao.timer || !sessao.ativo || sessao.socket || sessao.conectado) return;
   if (!sessaoWhatsAppPodeTentarAutomatico(sessao)) return;
 
   // V155: backoff curto e progressivo. A sessão já registrada nunca precisa de
   // clique em "Gerar QR" para uma queda comum de rede/Render/WhatsApp.
-  sessao.reconexaoTentativas = Math.max(0, Number(sessao.reconexaoTentativas || 0)) + 1;
-  const atrasos = [3000, 5000, 10000, 20000, 30000, 45000];
-  const atraso = atrasoForcado ?? atrasos[Math.min(sessao.reconexaoTentativas - 1, atrasos.length - 1)];
+  const regularDelay=waRetryDelay(sessao);
+  const atraso = atrasoForcado ?? regularDelay;
   console.log(`⏳ V155 ${sessao.nome}: reconexão automática #${sessao.reconexaoTentativas} em ${Math.round(atraso/1000)}s.`);
 
   sessao.timer = setTimeout(() => {
@@ -11632,7 +11649,9 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
         if (sessao.socketGeneration !== socketGeneration || (sessao.socket && sessao.socket !== socketAtual)) return;
         if (qr) {
           console.log(`📷 V151 ${sessao.nome}: QR atualizado no mesmo socket #${socketGeneration} (sem criar novo socket).`);
-          sessao.qr = await QRCode.toDataURL(qr, { width: 360, margin: 2, errorCorrectionLevel: 'M' });
+          const qrImage = await QRCode.toDataURL(qr, { width: 360, margin: 2, errorCorrectionLevel: 'M' });
+          if(sessao.socket!==socketAtual||sessao.conectado)return;
+          sessao.qr=qrImage;
           sessao.conectado = false; sessao.status = 'AGUARDANDO_QR'; sessao.erro = '';
           emitirStatusSessaoMulti(sessao);
         }
@@ -11663,6 +11682,7 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
           const err = lastDisconnect?.error;
           const code = err?.output?.statusCode || err?.statusCode || err?.data?.statusCode || err?.cause?.output?.statusCode || err?.cause?.statusCode;
           const loggedOut = code === baileys.DisconnectReason?.loggedOut;
+          sessao.ultimoCodigoQueda=Number(code)||0;
           const restartRequired = code === baileys.DisconnectReason?.restartRequired || Number(code) === 515;
           const motivo = err?.message || err?.output?.payload?.message || `código ${code || 'desconhecido'}`;
           let registradaAgora = false;
@@ -11747,20 +11767,6 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
         try {
           const jidPrincipal = msg?.key?.remoteJid || '';
           const jidAlternativo = msg?.key?.remoteJidAlt || msg?.key?.participantAlt || msg?.senderPn || '';
-          // V4.9.5.2 — diagnóstico de entrada ANTES de qualquer filtro.
-          // Registra inclusive eventos append/LID e mensagens que não puderam ter o texto extraído.
-          const textoEntradaDiag = textoMensagemBaileys(msg?.message || {});
-          console.log('📥 V4.9.5.2 WA ENTRADA BRUTA:', {
-            sessao: sessao?.nome || sessao?.id || 'multi',
-            type: type || 'sem-type',
-            id: msg?.key?.id || '',
-            fromMe: !!msg?.key?.fromMe,
-            remoteJid: jidPrincipal,
-            remoteJidAlt: jidAlternativo,
-            pushName: msg?.pushName || '',
-            temMessage: !!msg?.message,
-            texto: String(textoEntradaDiag || '').slice(0, 120)
-          });
           if (!jidPrincipal || jidPrincipal === 'status@broadcast') continue;
           if (jidPrincipal.endsWith('@g.us')) {
             const textoGrupo = textoMensagemBaileys(msg?.message || {});
@@ -11940,9 +11946,11 @@ function agendarReconexaoExtra(key) {
   if (!sessao || sessao.timer || !sessao.enabled) return;
   sessao.timer = setTimeout(() => {
     sessao.timer = null;
+    if(!sessao.enabled||sessao.socket||sessao.conectado||sessao.iniciando)return;
     const possuiSessao = sessaoWhatsAppRegistrada(sessao.sessionDir);
-    iniciarWhatsAppExtra(key, { modo: possuiSessao ? 'restaurar' : 'qr' }).catch(e => console.log(`❌ RECONEXÃO ${key}:`, e.message));
-  }, 5000);
+    if(!possuiSessao)return;
+    iniciarWhatsAppExtra(key, { modo: 'restaurar' }).catch(e => console.log(`❌ RECONEXÃO ${key}:`, e.message));
+  }, waRetryDelay(sessao));
 }
 async function processarMensagemSuporte({ numero, nome, texto, jid }) {
   const sessao = whatsappExtra.support;
@@ -11979,13 +11987,16 @@ async function iniciarWhatsAppExtra(key, opcoes = {}) {
     socketAtual.ev.on('creds.update', async () => { try { await v237SalvarCredenciaisWA(sessao.sessionDir, saveCreds, sessao.label); } catch (e) { console.log(`⚠️ V150 SAVE CREDS ${sessao.label}:`, e.message); } });
     socketAtual.ev.on('connection.update', async update => {
       const { connection, lastDisconnect, qr } = update || {};
+      if(sessao.socket!==socketAtual)return;
       if (qr) {
-        sessao.qr = await QRCode.toDataURL(qr, { width: 360, margin: 2, errorCorrectionLevel: 'M' });
+          const qrImage = await QRCode.toDataURL(qr, { width: 360, margin: 2, errorCorrectionLevel: 'M' });
+          if(sessao.socket!==socketAtual||sessao.conectado)return;
+          sessao.qr=qrImage;
         sessao.conectado = false; sessao.status = 'AGUARDANDO_QR'; sessao.erro = ''; emitirStatusExtra(sessao);
         console.log(`📷 QR Code gerado para ${sessao.label}`);
       }
       if (connection === 'connecting') { sessao.status = sessao.qr ? 'AGUARDANDO_QR' : 'CONECTANDO'; emitirStatusExtra(sessao); }
-      if (connection === 'open') { if (sessao.socket !== socketAtual) return; sessao.qrReinicios = 0; sessao.conectado = true; sessao.qr = null; sessao.pairingCode = ''; sessao.pairingNumero = ''; sessao.status = 'CONECTADO'; sessao.erro = ''; sessao.numero = jidToNumber(socketAtual?.user?.id || ''); emitirStatusExtra(sessao); notificarPainel('whatsapp', `✅ ${sessao.label} conectado`, sessao.numero || 'Sessão ativa'); }
+      if (connection === 'open') { if (sessao.socket !== socketAtual) return; sessao.reconexaoTentativas=0; sessao.qrReinicios = 0; sessao.conectado = true; sessao.qr = null; sessao.pairingCode = ''; sessao.pairingNumero = ''; sessao.status = 'CONECTADO'; sessao.erro = ''; sessao.numero = jidToNumber(socketAtual?.user?.id || ''); emitirStatusExtra(sessao); notificarPainel('whatsapp', `✅ ${sessao.label} conectado`, sessao.numero || 'Sessão ativa'); }
       if (connection === 'close') {
         if (sessao.socket !== socketAtual) return;
         sessao.conectado = false;
@@ -12210,10 +12221,12 @@ function agendarReconexaoWhatsApp() {
   if (whatsappReconectarTimer || !WHATSAPP_ENABLED) return;
   whatsappReconectarTimer = setTimeout(() => {
     whatsappReconectarTimer = null;
+    if(!WHATSAPP_ENABLED||whatsappSocket||conectado||whatsappIniciando)return;
     const possuiSessao = sessaoWhatsAppRegistrada(WHATSAPP_SESSION_DIR);
     console.log(possuiSessao ? '🔄 Reconectando automaticamente com a sessão salva.' : '📷 Sessão não registrada; aguardando novo QR Code.');
-    iniciarWhatsAppQrCode({ modo: possuiSessao ? 'restaurar' : 'qr' }).catch(e => console.log('❌ RECONEXÃO WHATSAPP:', e.message));
-  }, 5000);
+    if(!possuiSessao)return;
+    iniciarWhatsAppQrCode({ modo: 'restaurar' }).catch(e => console.log('❌ RECONEXÃO WHATSAPP:', e.message));
+  }, waRetryDelay(waPrincipalRetry));
 }
 
 async function iniciarWhatsAppQrCode(opcoes = {}) {
@@ -12292,8 +12305,11 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
     socketAtual.ev.on('connection.update', async update => {
       try {
         const { connection, lastDisconnect, qr } = update || {};
+        if(whatsappSocket!==socketAtual)return;
         if (qr) {
-          qrCodeBase64 = await QRCode.toDataURL(qr, { width: 360, margin: 2, errorCorrectionLevel: 'M' });
+          const qrImage = await QRCode.toDataURL(qr, { width: 360, margin: 2, errorCorrectionLevel: 'M' });
+          if(whatsappSocket!==socketAtual||conectado)return;
+          qrCodeBase64=qrImage;
           conectado = false;
           whatsappStatus = 'AGUARDANDO_QR';
           whatsappUltimoErro = '';
@@ -12307,6 +12323,7 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
         if (connection === 'open') {
           if (whatsappSocket !== socketAtual) return;
           whatsappQrReinicios = 0;
+          waPrincipalRetry.reconexaoTentativas=0;
           conectado = true;
           qrCodeBase64 = null;
           whatsappPairingCode = '';
@@ -12372,19 +12389,6 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
         try {
           const jidPrincipal = msg?.key?.remoteJid || '';
           const jidAlternativo = msg?.key?.remoteJidAlt || msg?.key?.participantAlt || msg?.senderPn || '';
-          // V4.9.5.2 — diagnóstico de entrada ANTES de qualquer filtro.
-          const textoEntradaDiag = textoMensagemBaileys(msg?.message || {});
-          console.log('📥 V4.9.5.2 WA ENTRADA BRUTA:', {
-            sessao: 'Bot de Serviços',
-            type: type || 'sem-type',
-            id: msg?.key?.id || '',
-            fromMe: !!msg?.key?.fromMe,
-            remoteJid: jidPrincipal,
-            remoteJidAlt: jidAlternativo,
-            pushName: msg?.pushName || '',
-            temMessage: !!msg?.message,
-            texto: String(textoEntradaDiag || '').slice(0, 120)
-          });
           if (!jidPrincipal || jidPrincipal === 'status@broadcast') continue;
           if (jidPrincipal.endsWith('@g.us')) {
             const textoGrupo = textoMensagemBaileys(msg?.message || {});
@@ -16980,7 +16984,7 @@ app.get('/admin/whatsapp', async (req, res) => {
       sessao.funcaoGrupos ? '<span class="pill">📢 Anúncios em Grupos</span>' : '',
       sessao.funcaoStatus ? '<span class="pill">🟢 Anúncios no Status</span>' : ''
     ].filter(Boolean).join(' ');
-    return `<div class="card"><h2>📱 ${safeHtml(row.nome)}</h2><h3>${status}</h3><p><b>Número:</b> ${sessao.numero ? '+' + safeHtml(sessao.numero) : 'Ainda não conectado'}</p><p>${funcoes || '<span class="muted">Nenhuma função marcada</span>'}</p>${sessao.erro ? `<p style="color:#ef4444">⚠️ ${safeHtml(sessao.erro)}</p>` : ''}<div class="actions"><a class="btn green" href="/admin/whatsapp/${row.id}/editar">⚙️ Editar / Conectar</a><form class="forms-inline" method="post" action="/admin/whatsapp/${row.id}/desconectar"><button class="btn red" onclick="return confirm('Desconectar e apagar o QR desta sessão?')">🔌 Desconectar</button></form><form class="forms-inline" method="post" action="/admin/whatsapp/${row.id}/excluir"><button class="btn red" onclick="return confirm('Excluir esta sessão definitivamente?')">🗑️ Excluir</button></form></div></div>`;
+    return `<div class="card"><h2>📱 ${safeHtml(row.nome)}</h2><h3>${status}</h3><p>Última conexão nesta execução — ${sessao.ultimaConexaoEm?new Date(sessao.ultimaConexaoEm).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):'sem registro'} (Brasília) · Última queda — ${Number(sessao.ultimoCodigoQueda)||'sem código'}</p><p><b>Número:</b> ${sessao.numero ? '+' + safeHtml(sessao.numero) : 'Ainda não conectado'}</p><p>${funcoes || '<span class="muted">Nenhuma função marcada</span>'}</p>${sessao.erro ? `<p style="color:#ef4444">⚠️ ${safeHtml(sessao.erro)}</p>` : ''}<div class="actions"><a class="btn green" href="/admin/whatsapp/${row.id}/editar">⚙️ Editar / Conectar</a><form class="forms-inline" method="post" action="/admin/whatsapp/${row.id}/desconectar"><button class="btn red" onclick="return confirm('Desconectar e apagar o QR desta sessão?')">🔌 Desconectar</button></form><form class="forms-inline" method="post" action="/admin/whatsapp/${row.id}/excluir"><button class="btn red" onclick="return confirm('Excluir esta sessão definitivamente?')">🗑️ Excluir</button></form></div></div>`;
   }).join('') || '<div class="card"><p class="muted">Nenhum WhatsApp cadastrado. Clique em Adicionar WhatsApp.</p></div>';
 
   const emConexao = Array.from(whatsappSessoes.values()).some(x => ['INICIANDO','AGUARDANDO_QR','REGERANDO_QR','CONECTANDO'].includes(String(x.status || '')));
