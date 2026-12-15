@@ -53,9 +53,44 @@ function create(d){
     ...(style[b.callback_data]?{style:style[b.callback_data]}:{})
    })));
    keyboard.splice(2,0,[{text:'📋 Copiar ID',copy_text:{text:String(chatId)}}]);
+   const slots={
+    cv44_devices_0:['ESIM','WHATSAPP_SMS'],cv_consultar:['SERVICOS'],
+    cv44_history_0:['PEDIDOS'],cv_status:['PREMIUM'],cv44_link:['WHATSAPP'],
+    cv_planos_individual:['PAGAR','PREMIUM'],cv44_how:['SERVICOS'],
+    cv_suporte:['SUPORTE'],cv_planos_grupo:['PREMIUM'],cva_home:['ADMIN']
+   };
+   let icons=new Map();
+   try{
+    const rows=await d.all("SELECT chave,valor FROM configs WHERE chave GLOB 'TG_ICON_*'");
+    for(const row of rows){
+     const id=String(row.valor||'').trim();
+     if(/^[1-9][0-9]{0,19}$/.test(id))icons.set(row.chave,id);
+    }
+   }catch(_){console.warn('CV_DIAMANTE_ICON_CONFIG_UNAVAILABLE');}
+   let count=0;
+   const decorated=keyboard.map(row=>row.map(b=>{
+    const keys=slots[b.callback_data]||[];
+    const id=keys.map(key=>icons.get('TG_ICON_'+key)).find(Boolean);
+    if(!id)return b;
+    count++;
+    return {...b,text:b.text.replace(/^\S+\s+/u,''),icon_custom_emoji_id:id};
+   }));
    if(fs.existsSync(animation)){
+    const sendHome=keys=>bot().sendAnimation(chatId,animation,
+     {width:1760,height:640,caption:text,reply_markup:{inline_keyboard:keys}},
+     {filename:'consulta-diamante.mp4',contentType:'video/mp4'});
+    if(count){
+     try{
+      await sendHome(decorated);
+      console.info('CV_DIAMANTE_ICONS_ACCEPTED',count);
+      return;
+     }catch(error){
+      if(error?.response?.statusCode!==400)throw error;
+      console.warn('CV_DIAMANTE_ICONS_REJECTED');
+     }
+    }else console.info('CV_DIAMANTE_ICONS_UNCONFIGURED');
     try{
-     await bot().sendAnimation(chatId,animation,{width:1760,height:640,caption:text,reply_markup:{inline_keyboard:keyboard}},{filename:'consulta-diamante.mp4',contentType:'video/mp4'});
+     await sendHome(keyboard);
      return;
     }catch(error){
      // Avoid repeating a message when Telegram did not confirm delivery.
