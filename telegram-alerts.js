@@ -138,7 +138,7 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
     next.enabled=true
     await setConfig(setting,JSON.stringify(next))
     cfg=next
-    await reply('Painel conectado com sete ícones animados.')
+    await reply('Painel conectado com 16 ícones animados.')
     return true
    }
    if(action==='registrar')next.ids=await register(bot,admin)
@@ -155,7 +155,7 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
     else return reply('Use estoque, compra, anuncio ou aviso.').then(()=>true)
    }
    if(action&&['registrar','ligar','desligar'].includes(action)){await setConfig(setting,JSON.stringify(next));cfg=next}
-   await reply('Nitro • '+(cfg.enabled?'ligado':'desligado')+'\nTipos pausados: '+(cfg.off.join(', ')||'nenhum')+'\n'+(valid(cfg.ids)?'Pacote conectado':'/animacoes registrar cria um pacote público')+'\n/animacoes painel cria um pacote público com sete ícones e ativa o painel.\n/animacoes teste\n/animacoes ligar\n/animacoes desligar\nPara um tipo, acrescente estoque, compra, anuncio ou aviso.')
+   await reply('Nitro • '+(cfg.enabled?'ligado':'desligado')+'\nTipos pausados: '+(cfg.off.join(', ')||'nenhum')+'\n'+(valid(cfg.ids)?'Pacote conectado':'/animacoes registrar cria um pacote público')+'\n/animacoes painel cria um pacote público com 16 ícones e ativa o painel.\n/animacoes teste\n/animacoes ligar\n/animacoes desligar\nPara um tipo, acrescente estoque, compra, anuncio ou aviso.')
   }catch{await reply('Não consegui concluir a operação. Confira o pacote e as permissões do bot.')}
   return true
  }
@@ -172,7 +172,20 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
    console.warn('NITRO_CU_PENDING',desc.match(/STICKER[A-Z_]+|USER_[A-Z_]+|BUTTON_[A-Z_]+|Bad Request: [a-zA-Z ]+/)?.[0]||e.name)
   }
  }
- const ready=setup().then(()=>console.log('CU_PANEL_ICONS',cfg.enabled&&valid(cfg.ids)?'active':'inactive',Object.keys(cfg.panel||{}).length))
+ const ready=setup().then(async()=>{
+  if(auto&&admin&&cfg.enabled&&valid(cfg.ids)&&!Object.keys(panelIcons.glyphs).every(k=>cfg.panel?.[k])){
+   try{
+    const panel=await panelIcons.register(bot,admin)
+    const next={...cfg,panel}
+    await setConfig(setting,JSON.stringify(next))
+    cfg=next
+   }catch(e){
+    const reason=String(e.response?.body?.description||e.message||'')
+    console.warn('CU_PANEL_PENDING',reason.match(/STICKER[A-Z_]+|USER_[A-Z_]+|Bad Request: [a-zA-Z _]+|incomplete|upload/)?.[0]||e.name)
+   }
+  }
+  console.log('CU_PANEL_ICONS',cfg.enabled&&valid(cfg.ids)?'active':'inactive',Object.keys(cfg.panel||{}).length)
+ })
  return {command,ready}
 }
 module.exports={keys,run,hub,install,decorate}

@@ -21,8 +21,8 @@ module.exports=function install(app,admin,token,bot,api){
   return c&&String(c.telegram_id)===String(id)&&c.status==='ATIVA'?c:null
  }
  async function render(id,c,account=false){
-  let icons={}
-  try{await api.prepare();icons=JSON.parse(await api.getConfig('central_nitro_emojis_v1','{}')).ids||{}}catch{}
+  let icons={},panel={}
+  try{await api.prepare();const config=JSON.parse(await api.getConfig('central_nitro_emojis_v1','{}'));icons=config.ids||{};if(config.enabled)panel=config.panel||{}}catch{}
   const name=String(c.nome||'Cliente').trim().split(/\s/)[0].slice(0,28).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
   const money=Number(c.saldo||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
   const text=(account?'👤 MINHA CONTA':'⚡ CENTRAL UNLOCKER')+'\n\nOlá, '+name+'!\nID  <code>'+id+'</code>   •   Saldo  '+money
@@ -30,6 +30,8 @@ module.exports=function install(app,admin,token,bot,api){
    function b(label,action,key,fallback,emoji,style='primary'){
     const callback_data='nitro:'+action
     if(simple)return {text:fallback+' '+label,callback_data}
+    const symbol={menu_esim:'phone',hero_sms_apps:'sms',menu_assinatura_premium:'crown',menu_servicos:'key',account:'user',menu_historico:'orders',menu_suporte:'headset',esim_after_list_0:'chip',admin_inicio:'shield',home:'back',menu_pagar:'wallet',menu_conta:'user'}[action]
+    if(symbol&&panel[symbol])return {text:label,callback_data,style,icon_custom_emoji_id:panel[symbol]}
     const btn=api.button(label,callback_data,style,'TG_ICON_'+key,fallback)
     if(!btn.icon_custom_emoji_id&&icons[emoji])return {...btn,text:label,icon_custom_emoji_id:icons[emoji]}
     return btn

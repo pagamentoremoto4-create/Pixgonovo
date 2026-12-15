@@ -9,6 +9,8 @@ const glyphs={
  sim:['📲','016DC4',[[[164,129],[282,129],[348,195],[348,383],[164,383],[164,129]],[[222,244],[222,315]],[[290,244],[290,315]]]],
  qr:['🔳','495B9E',[[[135,135],[214,135],[214,214],[135,214],[135,135]],[[298,135],[377,135],[377,214],[298,214],[298,135]],[[135,298],[214,298],[214,377],[135,377],[135,298]],[[298,298],[298,361],[375,361]]]]
 }
+const art=require('./menu-art')
+for(const [key,value] of Object.entries(art.emoji))glyphs[key]=[value]
 const prop=k=>({a:0,k})
 function animation(key){
  const [,hex,paths]=glyphs[key],color=hex.match(/../g).map(v=>parseInt(v,16)/255).concat(1)
@@ -18,9 +20,9 @@ function animation(key){
  const group=it=>({ty:'gr',it:[...it,{ty:'tr',p:prop([0,0]),a:prop([0,0]),s:prop([100,100]),r:prop(0),o:prop(100),sk:prop(0),sa:prop(0)}]})
  return {tgs:1,v:'5.7.4',fr:60,ip:0,op:90,w:512,h:512,assets:[],layers:[{ty:4,ind:1,ddd:0,sr:1,ks:{o:prop(100),r:prop(0),p:prop([256,256,0]),a:prop([0,0,0]),s:scale},shapes:[group([...strokes,{ty:'st',c:prop([1,1,1,1]),o:prop(100),w:prop(key==='qr'?26:36),lc:2,lj:2}]),group(shapes)],ip:0,op:90,st:0,bm:0}]}
 }
-const file=k=>gzipSync(JSON.stringify(animation(k)))
+const file=k=>gzipSync(JSON.stringify(art.emoji[k]?art.render(k):animation(k)))
 async function register(bot,admin){
- const name='PainelCU_v1_by_'+(await bot.getMe()).username
+ const name='PainelCU_v2_by_'+(await bot.getMe()).username
  let set
  try{set=await bot.getStickerSet(name)}catch(e){
   if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
@@ -67,7 +69,7 @@ function buttons(method,args,cfg){
  if(!Array.isArray(rows)||!/^\d+$/.test(String(edit?o.chat_id:args[0])))return
  let changed=false
  const keyboard=rows.map(row=>row.map(b=>{
-  if(!b.callback_data||b.icon_custom_emoji_id)return b
+  if(!b.callback_data||b.icon_custom_emoji_id||b.callback_data.startsWith('nitro:'))return b
   const label=b.text.replace(/^(?:🔵|🔴|🟣|📲|📱|🔄|📦|🎲|📍|⬅️|🛒|🏠|✅|💠|💳|🎧|⚙️|💬|👑|👤)\s*/u,'')
   const k=choose(b.callback_data,label),id=k&&(cfg.panel?.[k]||cfg.ids[k]||cfg.ids[alternate[k]])
   if(!id||!label)return b
