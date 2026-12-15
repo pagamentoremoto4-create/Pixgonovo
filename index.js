@@ -9858,9 +9858,24 @@ const esimMenu=createEsimMenu({run,get,all,filename:DB_PATH});
 async function mostrarCategoriasEsim(from,cliente,message=null,offset=0){
  const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id)),wa=from.startsWith('wa:');
  const start=wa?Math.min(Math.max(0,Math.floor(Number(offset)||0)),Math.max(0,Math.floor((groups.length-1)/8)*8)):0,visible=wa?groups.slice(start,start+8):groups;
- const text='📱 *COMPRAR eSIM*\n\n'+(visible.length?visible.map((g,i)=>`${i+1}️⃣ ${esimCategoryIcon(g.nome)} ${g.nome}`).join('\n'):'Nenhuma oferta disponível no momento.')+(wa?'\n\n9️⃣ 📦 Meus eSIMs':'')+'\n0️⃣ Voltar ao menu principal'+(wa&&start+8<groups.length?'\nDigite próximo para mais categorias.':'')+(wa&&start?'\nDigite anterior para voltar a página.':'');
  await salvarSessaoPedido(from,{etapa:'esim_categorias',category_ids:visible.map(g=>g.id),category_offset:start});
- if(from.startsWith('tg:'))return atualizarCardTelegram(from.slice(3),message,text,[...groups.map(g=>[tgBtn(`${esimCategoryIcon(g.nome)} ${g.nome}`,`esim_cat32_${g.id}`,'primary')]),[tgBtn('Voltar','menu_voltar','danger')]]);
+ if(from.startsWith('tg:')){
+  const title='📱 *Comprar eSIM*\n\n'+(groups.length?'Escolha uma categoria':'Nenhuma oferta disponível no momento.');
+  const render=(custom)=>atualizarCardTelegram(from.slice(3),message,title,[
+   ...groups.map(g=>[tgBtn(g.nome,`esim_cat32_${g.id}`,'primary',custom?'TG_ICON_ESIM':'',esimCategoryIcon(g.nome))]),
+   [tgBtn('Voltar','menu_voltar','danger',custom?'TG_ICON_VOLTAR':'','⬅️')]
+  ]);
+  try { await carregarVisualTelegram(); }
+  catch { console.warn('Menu eSIM sem configuração visual'); return render(false); }
+  try { return await render(true); }
+  catch(err){
+   const body=err.response?.body;
+   if(body?.error_code!==400||!/emoji|icon/i.test(body.description||''))throw err;
+   console.warn('Telegram recusou ícone do menu eSIM');
+   return render(false);
+  }
+ }
+ const text='📱 *COMPRAR eSIM*\n\n'+(visible.length?visible.map((g,i)=>`${i+1}️⃣ ${esimCategoryIcon(g.nome)} ${g.nome}`).join('\n'):'Nenhuma oferta disponível no momento.')+(wa?'\n\n9️⃣ 📦 Meus eSIMs':'')+'\n0️⃣ Voltar ao menu principal'+(wa&&start+8<groups.length?'\nDigite próximo para mais categorias.':'')+(wa&&start?'\nDigite anterior para voltar a página.':'');
  return enviarTexto(from,text);
 }
 async function mostrarOfertasCategoriaEsim(from,cliente,categoryId,message=null){
