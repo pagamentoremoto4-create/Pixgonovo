@@ -22,28 +22,53 @@ function animation(key){
 }
 const file=k=>gzipSync(JSON.stringify(art.emoji[k]?art.render(k):animation(k)))
 async function register(bot,admin){
- const name='PainelCU_v2_by_'+(await bot.getMe()).username
- let set
- try{set=await bot.getStickerSet(name)}catch(e){
-  if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
-  const stickers=[]
-  for(const [k,[emoji]] of Object.entries(glyphs)){
-   const sticker={value:require('node:fs').readFileSync(require('node:path').join(__dirname,'cu-emoji','panel-'+k+'.webm')),options:{filename:k+'.webm',contentType:'video/webm'}}
-   const upload=await bot._request('uploadStickerFile',{formData:{user_id:String(admin),sticker_format:'video',sticker}})
-   if(!upload?.file_id)throw Error('upload')
-   stickers.push({sticker:upload.file_id,format:'video',emoji_list:[emoji]})
+ let stage='bot'
+ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+ async function request(step,fn){
+  stage=step
+  for(let attempt=0;;attempt++){
+   try{return await fn()}catch(e){
+    const body=e.response?.body
+    if(attempt>=2||(body?.error_code&&body.error_code<500&&body.error_code!==429))throw e
+    await pause((body?.parameters?.retry_after||3)*1000+500)
+   }
   }
-  console.log('CU_PANEL_VIDEOS_UPLOADED',stickers.length)
-  await bot._request('createNewStickerSet',{formData:{user_id:String(admin),name,title:'Central Unlocker • Painel',sticker_type:'custom_emoji',stickers:JSON.stringify(stickers)}})
-  set=await bot.getStickerSet(name)
  }
- const ids={}
- for(const [k,[emoji]] of Object.entries(glyphs)){
-  const match=set.stickers.find(x=>x.is_video&&x.emoji?.replace(/️/g,'')===emoji.replace(/️/g,''))
-  if(!match?.custom_emoji_id)throw Error('incomplete')
-  ids[k]=match.custom_emoji_id
+ try{
+  const name='PainelCU_v2_by_'+(await request('info',()=>bot.getMe())).username
+  const lookup=()=>request('lookup',()=>bot.getStickerSet(name))
+  let set
+  try{set=await lookup()}catch(e){
+   if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
+   const create=async()=>{
+    const formData={user_id:String(admin),name,title:'Central Unlocker • Painel',sticker_type:'custom_emoji'}
+    const stickers=[]
+    for(const [k,[emoji]] of Object.entries(glyphs)){
+     const field='icon_'+k
+     formData[field]={value:require('node:fs').readFileSync(require('node:path').join(__dirname,'cu-emoji','panel-'+k+'.webm')),options:{filename:k+'.webm',contentType:'video/webm'}}
+     stickers.push({sticker:'attach://'+field,format:'video',emoji_list:[emoji]})
+    }
+    formData.stickers=JSON.stringify(stickers)
+    return bot._request('createNewStickerSet',{formData})
+   }
+   try{await request('create',create)}catch(err){
+    if(!/STICKERSET_NAME_OCCUPIED|name is already occupied/i.test(err.response?.body?.description||''))throw err
+   }
+   set=await lookup()
+  }
+  stage='verify'
+  const ids={}
+  for(const [k,[emoji]] of Object.entries(glyphs)){
+   const match=set.stickers.find(x=>x.is_video&&x.emoji?.replace(/️/g,'')===emoji.replace(/️/g,''))
+   if(!match?.custom_emoji_id){console.warn('CU_PANEL_MISSING',k,set.stickers.length);throw Error('incomplete')}
+   ids[k]=match.custom_emoji_id
+  }
+  return ids
+ }catch(e){
+  const body=e.response?.body
+  console.warn('CU_PANEL_STAGE',stage,body?.error_code||String(e.code||e.name).slice(0,18),String(body?.description||'').replace(/[^a-zA-Z _]/g,' ').slice(0,86))
+  throw e
  }
- return ids
 }
 function choose(data,label){
  const d=data.replace(/^nitro:|^ouro:/,'')
