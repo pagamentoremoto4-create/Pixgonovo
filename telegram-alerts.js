@@ -117,8 +117,13 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
    if(file?.pipe&&(!file.path||file.start!=null||Number.isFinite(file.end)))return original(...args)
    try{return await original(...out)}catch(e){
     const err=e.response?.body
-    if(err?.error_code!==400||!/emoji|entit|premium|sticker|BUTTON_ICON/i.test(err.description))throw e
+    if(err?.error_code!==400||!/emoji|entit|premium|sticker|BUTTON_ICON|BUTTON_TEXT|BUTTON_DATA_INVALID|button text/i.test(err.description))throw e
     if(file?.pipe)args[1]=fs.createReadStream(file.path)
+    const oi=name.startsWith('edit')?1:2
+    const rows=args[oi]?.reply_markup?.inline_keyboard
+    if(Array.isArray(rows)&&rows.some(row=>row.some(b=>/^hero_sms_(select_|app_)/.test(b.callback_data||'')))){
+     args[oi]={...args[oi],reply_markup:{...args[oi].reply_markup,inline_keyboard:panelIcons.grid(rows)}}
+    }
     console.warn('CU_PANEL_FALLBACK',name)
     return original(...args)
    }
@@ -184,6 +189,15 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
     console.warn('CU_PANEL_PENDING',reason.match(/STICKER[A-Z_]+|USER_[A-Z_]+|Bad Request: [a-zA-Z _]+|incomplete|upload/)?.[0]||e.name)
    }
   }
+  if(auto&&admin&&cfg.enabled&&valid(cfg.ids)&&!Object.keys(panelIcons.smsGlyphs).every(k=>cfg.sms?.[k])){
+   try{
+    const sms=await panelIcons.register(bot,admin,true)
+    const next={...cfg,sms}
+    await setConfig(setting,JSON.stringify(next))
+    cfg=next
+   }catch{console.warn('CU_SMS_PENDING')}
+  }
+  console.log('CU_SMS_ICONS',Object.keys(cfg.sms||{}).length)
   console.log('CU_PANEL_ICONS',cfg.enabled&&valid(cfg.ids)?'active':'inactive',Object.keys(cfg.panel||{}).length)
  })
  return {command,ready}

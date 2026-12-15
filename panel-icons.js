@@ -21,7 +21,11 @@ function animation(key){
  return {tgs:1,v:'5.7.4',fr:60,ip:0,op:90,w:512,h:512,assets:[],layers:[{ty:4,ind:1,ddd:0,sr:1,ks:{o:prop(100),r:prop(0),p:prop([256,256,0]),a:prop([0,0,0]),s:scale},shapes:[group([...strokes,{ty:'st',c:prop([1,1,1,1]),o:prop(100),w:prop(key==='qr'?26:36),lc:2,lj:2}]),group(shapes)],ip:0,op:90,st:0,bm:0}]}
 }
 const file=k=>gzipSync(JSON.stringify(art.emoji[k]?art.render(k):animation(k)))
-async function register(bot,admin){
+const smsGlyphs={wa:['💚'],tg:['✈️'],ig:['📷'],lf:['🎵'],go:['🔍'],fb:['💙'],tim:['🔵'],vivo:['🟣'],claro:['🔴']}
+const premiumGroups=require('./premium-categories.json')
+premiumGroups.forEach((g,i)=>{smsGlyphs['prem'+i]=[g.icon]})
+async function register(bot,admin,sms=false){
+ const symbols=sms?smsGlyphs:glyphs
  let stage='bot'
  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
  async function request(step,fn){
@@ -35,17 +39,17 @@ async function register(bot,admin){
   }
  }
  try{
-  const name='PainelCU_v2_by_'+(await request('info',()=>bot.getMe())).username
+  const name=(sms?'AppsCU_v1_by_':'PainelCU_v2_by_')+(await request('info',()=>bot.getMe())).username
   const lookup=()=>request('lookup',()=>bot.getStickerSet(name))
   let set
   try{set=await lookup()}catch(e){
    if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
    const create=async()=>{
-    const formData={user_id:String(admin),name,title:'Central Unlocker • Painel',sticker_type:'custom_emoji'}
+    const formData={user_id:String(admin),name,title:sms?'Central Unlocker • Apps e serviços':'Central Unlocker • Painel',sticker_type:'custom_emoji'}
     const stickers=[]
-    for(const [k,[emoji]] of Object.entries(glyphs)){
+    for(const [k,[emoji]] of Object.entries(symbols)){
      const field='icon_'+k
-     formData[field]={value:require('node:fs').readFileSync(require('node:path').join(__dirname,'cu-emoji','panel-'+k+'.webm')),options:{filename:k+'.webm',contentType:'video/webm'}}
+     formData[field]={value:require('node:fs').readFileSync(require('node:path').join(__dirname,'cu-emoji',(sms?'sms-':'panel-')+k+'.webm')),options:{filename:k+'.webm',contentType:'video/webm'}}
      stickers.push({sticker:'attach://'+field,format:'video',emoji_list:[emoji]})
     }
     formData.stickers=JSON.stringify(stickers)
@@ -58,7 +62,7 @@ async function register(bot,admin){
   }
   stage='verify'
   const ids={}
-  for(const [k,[emoji]] of Object.entries(glyphs)){
+  for(const [k,[emoji]] of Object.entries(symbols)){
    const match=set.stickers.find(x=>x.is_video&&x.emoji?.replace(/️/g,'')===emoji.replace(/️/g,''))
    if(!match?.custom_emoji_id){console.warn('CU_PANEL_MISSING',k,set.stickers.length);throw Error('incomplete')}
    ids[k]=match.custom_emoji_id
@@ -69,6 +73,27 @@ async function register(bot,admin){
   console.warn('CU_PANEL_STAGE',stage,body?.error_code||String(e.code||e.name).slice(0,18),String(body?.description||'').replace(/[^a-zA-Z _]/g,' ').slice(0,86))
   throw e
  }
+}
+function grid(rows){
+ const result=[]
+ let line=[]
+ for(const row of rows){
+  if(row.length===1&&/^hero_sms_(select_[a-z0-9]+|app_\d+)$/.test(row[0]?.callback_data||'')&&!/voltar/i.test(row[0].text)){
+   line.push(row[0])
+   if(line.length===3){result.push(line);line=[]}
+  }else{
+   if(line.length){result.push(line);line=[]}
+   result.push(row)
+  }
+ }
+ if(line.length)result.push(line)
+ return result
+}
+function smsCode(b){
+ if(/^hero_sms_select_/.test(b.callback_data)&&!/voltar/i.test(b.text))return b.callback_data.slice('hero_sms_select_'.length)
+ if(!/^hero_sms_app_\d+$/.test(b.callback_data))return null
+ const label=b.text.replace(/^📲\s*/u,'').trim()
+ return [/^whatsapp$/i,/^telegram$/i,/^(instagram|threads|instagram \+ threads)$/i,/^tik\s?tok$/i,/^(google|gmail|youtube|google \/ youtube \/ gmail)$/i,/^facebook$/i].map((re,i)=>re.test(label)?['wa','tg','ig','lf','go','fb'][i]:null).find(Boolean)
 }
 function choose(data,label){
  const d=data.replace(/^nitro:|^ouro:/,'')
@@ -82,7 +107,8 @@ function choose(data,label){
  if(/_qr_/.test(d))return 'qr'
  if(/install|servicos|admin_inicio/.test(d))return 'gear'
  if(/bundle|order|list_|historico/.test(d))return 'box'
- if(/sms|whatsapp/.test(d))return 'bell'
+ if(/^hero_sms_/.test(d))return null
+ if(/whatsapp/.test(d))return 'bell'
  if(/premium/.test(d))return 'rocket'
  if(/^esim_\d+|^esim_return/.test(d))return 'sim'
  if(d==='menu_esim')return 'cart'
@@ -93,9 +119,33 @@ function buttons(method,args,cfg){
  if(!cfg.enabled)return
  const edit=method.startsWith('edit'),idx=edit?1:2,o=args[idx],rows=o?.reply_markup?.inline_keyboard
  if(!Array.isArray(rows)||!/^\d+$/.test(String(edit?o.chat_id:args[0])))return
- let changed=false
- const keyboard=rows.map(row=>row.map(b=>{
-  if(!b.callback_data||b.icon_custom_emoji_id||b.callback_data.startsWith('nitro:'))return b
+ const tiled=grid(rows)
+ let changed=tiled.length!==rows.length
+ const keyboard=tiled.map(row=>row.map(b=>{
+  if(!b.callback_data||b.callback_data.startsWith('nitro:'))return b
+  if(/^cat37_|^prem_/.test(b.callback_data)){
+   const category=b.callback_data.match(/^cat37_page_[rg]_(\d+)_0$/)
+   if(!category)return b
+   const group=premiumGroups[Number(category[1])],id=cfg.sms?.['prem'+category[1]]
+   if(!group||!id||![group.name,group.icon+' '+group.name].includes(b.text))return b
+   changed=true
+   return {...b,text:group.name,icon_custom_emoji_id:id}
+  }
+  if(/^esim_cat32_/.test(b.callback_data)){
+   const key=choose(b.callback_data,b.text)
+   const id=key&&cfg.sms?.[key]
+   if(id){
+    changed=true
+    return {...b,text:b.text.replace(/^(?:🔵|🔴|🟣|📲|📱)\s*/u,'')||b.text,icon_custom_emoji_id:id}
+   }
+  }
+  if(b.icon_custom_emoji_id)return b
+  if(/^hero_sms_/.test(b.callback_data)&&/Voltar|Meus números|Outros aplicativos|Nova busca/.test(b.text))return b
+  const code=smsCode(b)
+  if(code&&Object.hasOwn(smsGlyphs,code)&&cfg.sms?.[code]){
+   changed=true
+   return {...b,text:b.callback_data.startsWith('hero_sms_app_')?b.text.replace(/^📲\s*/u,''):'⠀',icon_custom_emoji_id:cfg.sms[code]}
+  }
   const label=b.text.replace(/^(?:🔵|🔴|🟣|📲|📱|🔄|📦|🎲|📍|⬅️|🛒|🏠|✅|💠|💳|🎧|⚙️|💬|👑|👤)\s*/u,'')
   const k=choose(b.callback_data,label),id=k&&(cfg.panel?.[k]||cfg.ids[k]||cfg.ids[alternate[k]])
   if(!id||!label)return b
@@ -107,4 +157,4 @@ function buttons(method,args,cfg){
  out[idx]={...o,reply_markup:{...o.reply_markup,inline_keyboard:keyboard}}
  return out
 }
-module.exports={buttons,register,file,glyphs}
+module.exports={buttons,register,file,glyphs,smsGlyphs,grid}
