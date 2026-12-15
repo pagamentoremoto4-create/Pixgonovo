@@ -45,7 +45,7 @@ function create(d){
   const home=/^[1-9]\d*$/.test(String(chatId)) && find('cv44_devices_0') && find('cv_consultar');
   if(home && typeof bot().sendAnimation==='function'){
    const text=options.text||'💎 CONSULTAVIP';
-   const animation=path.join(__dirname,'consulta-diamante.gif');
+   const animation=path.join(__dirname,'consulta-diamante.mp4');
    const labels={cv44_devices_0:'📱 Consultar aparelho',cv_consultar:'🔎 Consultas gerais',cv44_history_0:'📚 Histórico',cv44_link:'🔗 WhatsApp',cv_suporte:'💬 Suporte'};
    const style={cv44_devices_0:'primary',cv_consultar:'primary',cv44_history_0:'success'};
    const keyboard=rows.map(row=>row.map(b=>({
@@ -55,7 +55,7 @@ function create(d){
    keyboard.splice(2,0,[{text:'📋 Copiar ID',copy_text:{text:String(chatId)}}]);
    if(fs.existsSync(animation)){
     try{
-     await bot().sendAnimation(chatId,animation,{caption:text,reply_markup:{inline_keyboard:keyboard}});
+     await bot().sendAnimation(chatId,animation,{width:1760,height:640,caption:text,reply_markup:{inline_keyboard:keyboard}},{filename:'consulta-diamante.mp4',contentType:'video/mp4'});
      return;
     }catch(error){
      // Avoid repeating a message when Telegram did not confirm delivery.
