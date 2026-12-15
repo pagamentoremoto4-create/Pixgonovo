@@ -41,7 +41,7 @@ module.exports=function install(app,admin,token,bot,api){
     [b('Voltar','home','VOLTAR','↩️','rocket')]
    ]:[
     [b('Comprar eSIM','menu_esim','ESIM','📲','cart'),b('Serviços','menu_servicos','SERVICOS','⚙️','gear')],
-    [b('Receber SMS','hero_sms_apps','WHATSAPP_SMS','💬','bell'),b('Assinaturas','menu_assinatura_premium','PREMIUM','👑','rocket')],
+    [b('Receber SMS','hero_sms_apps','WHATSAPP_SMS','💬','bell'),b('Assinaturas Premium','menu_assinatura_premium','PREMIUM','👑','rocket')],
     [b('Minha conta','account','CARTEIRA','👤','pix','success'),b('Meus eSIMs','esim_after_list_0','ESIM','📱','box','success')],
     [b('Pedidos','menu_historico','PEDIDOS','📦','box'),b('Suporte','menu_suporte','SUPORTE','🎧','horn')],
    ]
