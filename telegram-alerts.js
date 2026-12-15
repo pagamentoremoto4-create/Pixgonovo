@@ -84,10 +84,14 @@ async function register(bot,admin){
  catch(e){
   if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
   const formData={user_id:String(admin),name,title:'Central Unlocker • Nitro',sticker_type:'custom_emoji'}
-  formData.stickers=JSON.stringify(Object.entries(keys).map(([k,v])=>{
-   formData[k]={value:fs.readFileSync(path.join(__dirname,'cu-emoji',k+'.webm')),options:{filename:k+'.webm',contentType:'video/webm'}}
-   return {sticker:'attach://'+k,format:'video',emoji_list:[v]}
-  }))
+  const stickers=[]
+  for(const [k,v] of Object.entries(keys)){
+   const sticker={value:fs.readFileSync(path.join(__dirname,'cu-emoji',k+'.webm')),options:{filename:k+'.webm',contentType:'video/webm'}}
+   const uploaded=await bot._request('uploadStickerFile',{formData:{user_id:String(admin),sticker_format:'video',sticker}})
+   if(!uploaded?.file_id)throw Error('Falha no envio do emoji')
+   stickers.push({sticker:uploaded.file_id,format:'video',emoji_list:[v]})
+  }
+  formData.stickers=JSON.stringify(stickers)
   await bot._request('createNewStickerSet',{formData})
   set=await bot.getStickerSet(name)
  }

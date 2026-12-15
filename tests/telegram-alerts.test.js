@@ -20,7 +20,7 @@ test('reposição, compra, aviso e formatos preservados',()=>{
 test('registro automático simulado, pausa e teste só do administrador',async()=>{
  const sent=[];let set,saved
  const bot={sendMessage:async(...a)=>sent.push(a),getMe:async()=>({username:'cu_bot'}),getStickerSet:async()=>{if(!set)throw {response:{body:{description:'STICKERSET_INVALID'}}};return set},
- _request:async(k,{formData:f})=>{assert.equal(k,'createNewStickerSet');assert.equal(JSON.parse(f.stickers).length,12)
+ _request:async(k,{formData:f})=>{if(k==='uploadStickerFile'){assert(f.sticker.value.length<256*1024);return {file_id:f.sticker.options.filename}}assert.equal(k,'createNewStickerSet');assert.equal(JSON.parse(f.stickers).length,12)
  set={sticker_type:f.sticker_type,stickers:Object.entries(fx.keys).map(([k,emoji])=>({emoji,custom_emoji_id:ids[k]}))}}}
  const api=await fx.install(bot,{auto:true,admin:1,getConfig:async()=>'{}',setConfig:async(k,v)=>saved=JSON.parse(v)})
  await api.ready;assert.deepEqual(saved,cfg);assert.equal(sent.length,0)
