@@ -4765,7 +4765,7 @@ async function mostrarMeusEsims(from,cliente,offset=0){
  await esim38Bulk.init();
  const rows=await all(`SELECT p.*,u.unit_index,h.first_order_id,h.quantity FROM pedidos p LEFT JOIN esim38_units u ON u.order_id=p.id LEFT JOIN esim38_checkouts h ON h.checkout_key=u.checkout_key WHERE p.revenda_id=? AND p.entrada_label LIKE 'eSIM%' AND (h.first_order_id IS NOT NULL OR p.status!='CANCELADO') AND (u.order_id IS NULL OR u.unit_index=1) ORDER BY p.id DESC LIMIT 10 OFFSET ?`,[cliente.id,offset]);
  const text='📦 *MEUS eSIMs*\n\n'+(rows.length?rows.map((p,i)=>`${i+1}️⃣ Pedido #${p.id}${p.quantity?' • '+p.quantity+' eSIMs':''} • ${p.servico_nome}`).join('\n'):'Nenhum pedido encontrado.')+'\n\n0️⃣ Voltar';
- if(String(from).startsWith('tg:')){const kb=rows.map(p=>[{text:`Pedido #${p.id} • ${p.servico_nome}`.slice(0,62),callback_data:p.quantity?`esim38_bundle_${p.id}`:`esim_after_order_${p.id}`}]);if(rows.length===10)kb.push([{text:'Próximos',callback_data:`esim_after_list_${offset+10}`}]);if(offset)kb.push([{text:'Anteriores',callback_data:`esim_after_list_${Math.max(0,offset-10)}`}]);kb.push([{text:'Menu',callback_data:'menu_voltar'}]);return tgBot.sendMessage(String(from).slice(3),text,{reply_markup:{inline_keyboard:kb}});}
+ if(String(from).startsWith('tg:')){const kb=rows.map(p=>[{text:`Pedido #${p.id}${p.quantity?' • '+p.quantity+' eSIMs':''} • ${p.servico_nome}`.slice(0,62),callback_data:p.quantity?`esim38_bundle_${p.id}`:`esim_after_order_${p.id}`}]);if(rows.length===10)kb.push([{text:'Próximos',callback_data:`esim_after_list_${offset+10}`}]);if(offset)kb.push([{text:'Anteriores',callback_data:`esim_after_list_${Math.max(0,offset-10)}`}]);kb.push([{text:'Menu',callback_data:'menu_voltar'}]);return tgBot.sendMessage(String(from).slice(3),rows.length?'📦 Meus eSIMs':'📦 Meus eSIMs\n\nNenhum pedido encontrado.',{reply_markup:{inline_keyboard:kb}});}
  await salvarSessaoPedido(from,{etapa:'esim_after_list',esim_order_ids:rows.map(p=>p.id),esim_bulk_ids:rows.filter(p=>p.quantity).map(p=>p.id),offset});
  return enviarTexto(from,text+(rows.length===10?'\nDigite próximo para mais pedidos.':'')+(offset?'\nDigite anterior para voltar a página.':''));
 }
@@ -4782,7 +4782,7 @@ async function mostrarPedidoEsim(from,cliente,id){
 }
 async function instalarPedidoEsim(from,cliente,id){const order=await esimAfterSales.owned(id,cliente.id),item=await esimAfterSales.current(order);if(!item)throw Error('QR ainda indisponível.');const ready=item.id?await garantirDadosAtivacaoEsim(item):item;const text=tutorialInstalacaoEsimWhatsApp(ready,ready.nome_plano);if(String(from).startsWith('tg:'))return tgBot.sendMessage(String(from).slice(3),text,{reply_markup:{inline_keyboard:[[{text:'Voltar ao pedido',callback_data:`esim_after_order_${order.id}`}]]}});await salvarSessaoPedido(from,{etapa:'esim_after_install',esim_order_id:order.id});return enviarTexto(from,text+'\n\n0️⃣ Voltar ao pedido');}
 async function ajudaPedidoEsim(from,cliente,id){await esimAfterSales.owned(id,cliente.id);const text=`🔄 *SOLICITAR ANÁLISE*\n📦 Pedido #${Number(id)}\n\nO que aconteceu?\n\n1️⃣ QR Code ilegível\n2️⃣ Erro ao instalar\n3️⃣ Outro problema\n\nA troca depende de aprovação.\n0️⃣ Voltar`;
- if(String(from).startsWith('tg:'))return tgBot.sendMessage(String(from).slice(3),text,{reply_markup:{inline_keyboard:[...['QR Code ilegível','Erro ao instalar','Outro problema'].map((t,i)=>[{text:t,callback_data:`esim_after_reason_${id}_${i+1}`}]),[{text:'Voltar',callback_data:`esim_after_order_${id}`}]]}});
+ if(String(from).startsWith('tg:'))return tgBot.sendMessage(String(from).slice(3),`🔄 Ajuda ou troca\n📦 Pedido #${Number(id)}\n\nA troca depende de aprovação.`,{reply_markup:{inline_keyboard:[...['QR Code ilegível','Erro ao instalar','Outro problema'].map((t,i)=>[{text:t,callback_data:`esim_after_reason_${id}_${i+1}`}]),[{text:'Voltar',callback_data:`esim_after_order_${id}`}]]}});
  await salvarSessaoPedido(from,{etapa:'esim_after_help',esim_order_id:Number(id)});return enviarTexto(from,text);
 }
 async function tratarEsimAposVenda(from,cliente,text){
@@ -9823,10 +9823,10 @@ async function mostrarModalidadesEsimTelegram(chatId,msg,from,plano){
  if(opcoes.length===1){const rev=await getRevendaByJidOrNumber(from);if(rev)return esim38Flow.begin(from,rev,plano,opcoes[0].ddd);}
  if(!opcoes.length)return atualizarCardTelegram(chatId,msg,`🔴 *ESGOTADO*\n\n📱 ${plano.nome_plano}`,[[tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]]);
  await salvarSessaoPedido(from,{etapa:'esim_ddd',plano});
- const botoes=opcoes.map(r=>[tgBtn(r.aleatorio?`🎲 DDD ALEATÓRIO — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`:`📍 DDD ${r.ddd} — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`,r.aleatorio?`esim_aleatorio_${plano.id}`:`esim_ddd_${plano.id}_${r.ddd}`,'primary','TG_ICON_ESIM')]);
+ const botoes=opcoes.map(r=>[tgBtn(r.aleatorio?`🎲 DDD ALEATÓRIO — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`:`📍 DDD ${r.ddd} — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`,r.aleatorio?`esim_aleatorio_${plano.id}`:`esim_ddd_${plano.id}_${r.ddd}`,'primary')]);
  const category=(await esimMenu.groups(await planosEsimDisponiveis((await getRevendaByJidOrNumber(from))?.id))).find(g=>g.plans.some(p=>Number(p.id)===Number(plano.id)));
  botoes.push([tgBtn('Voltar',category?'esim_cat32_'+category.id:'menu_esim','danger','TG_ICON_VOLTAR','⬅️')]);
- return atualizarCardTelegram(chatId,msg,`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}\n\n📍 Escolha o DDD disponível ou 🎲 DDD ALEATÓRIO`,botoes);
+ return atualizarCardTelegram(chatId,msg,`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}`,botoes);
 }
 async function dddsEsimDisponiveis(plano) {
   const nome = String(plano?.nome_plano || plano || '').trim();
@@ -9860,9 +9860,9 @@ async function mostrarCategoriasEsim(from,cliente,message=null,offset=0){
  const start=wa?Math.min(Math.max(0,Math.floor(Number(offset)||0)),Math.max(0,Math.floor((groups.length-1)/8)*8)):0,visible=wa?groups.slice(start,start+8):groups;
  await salvarSessaoPedido(from,{etapa:'esim_categorias',category_ids:visible.map(g=>g.id),category_offset:start});
  if(from.startsWith('tg:')){
-  const title='📱 *Comprar eSIM*\n\n'+(groups.length?'Escolha uma categoria':'Nenhuma oferta disponível no momento.');
+  const title='📱 *Comprar eSIM*'+(groups.length?'':'\n\nNenhuma oferta disponível no momento.');
   const render=(custom)=>atualizarCardTelegram(from.slice(3),message,title,[
-   ...groups.map(g=>[tgBtn(g.nome,`esim_cat32_${g.id}`,'primary','',esimCategoryIcon(g.nome))]),
+   ...groups.map(g=>[tgBtn(g.nome,`esim_cat32_${g.id}`,'primary',custom?({'🔵':'TG_ICON_TIM','🔴':'TG_ICON_CLARO','🟣':'TG_ICON_VIVO'}[esimCategoryIcon(g.nome)]||''):'',esimCategoryIcon(g.nome))]),
    [tgBtn('Voltar','menu_voltar','danger',custom?'TG_ICON_VOLTAR':'','⬅️')]
   ]);
   try { await carregarVisualTelegram(); }
@@ -9885,7 +9885,7 @@ async function mostrarOfertasCategoriaEsim(from,cliente,categoryId,message=null)
  const label=p=>{const name=esimVariantLabel(p);return labels.filter(v=>v===name).length>1?name+' • '+p.nome_plano:name;};
  const text=`${esimCategoryIcon(group.nome)} *${group.nome}*\n\n`+group.plans.map((p,i)=>`${i+1}️⃣ ${label(p)} — ${brl(p.preco_revenda)}\n${Number(p.qtd)>0?'📦 Disponíveis: '+p.qtd:esimDeliveryNotice(p)}`).join('\n\n')+'\n\n0️⃣ Voltar';
  await salvarSessaoPedido(from,{etapa:'esim_ofertas',category_id:group.id,offer_ids:group.plans.map(p=>p.id)});
- if(from.startsWith('tg:'))return atualizarCardTelegram(from.slice(3),message,text,[...group.plans.map(p=>[tgBtn(`${label(p)} • ${brl(p.preco_revenda)}`,`esim_${p.id}`,'primary')]),[tgBtn('Voltar','menu_esim','danger')]]);
+ if(from.startsWith('tg:'))return atualizarCardTelegram(from.slice(3),message,`${esimCategoryIcon(group.nome)} *${group.nome}*`,[...group.plans.map(p=>[tgBtn(`${label(p)} • ${brl(p.preco_revenda)} • ${Number(p.qtd)>0?p.qtd+' disp.':esimDeliveryNotice(p)}`,`esim_${p.id}`,'primary')]),[tgBtn('Voltar','menu_esim','danger')]]);
  return enviarTexto(from,text);
 }
 async function voltarOfertasEsim(from,plano){const cliente=await getRevendaByJidOrNumber(from);const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id));const group=groups.find(g=>g.plans.some(p=>Number(p.id)===Number(plano?.id)));return group?mostrarOfertasCategoriaEsim(from,cliente,group.id):mostrarCategoriasEsim(from,cliente);}

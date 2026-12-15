@@ -75,6 +75,7 @@ function decorate(method,args,cfg,scope=context.getStore()){
  out[oi]=o
  return out
 }
+const panelIcons=require('./panel-icons')
 const setting='central_nitro_emojis_v1'
 function valid(ids){return Object.keys(keys).every(k=>/^\d{1,24}$/.test(ids?.[k]))}
 async function register(bot,admin){
@@ -110,7 +111,7 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
   const original=bot[name].bind(bot)
   bot[name]=async(...args)=>{
    let out
-   try{out=decorate(name,args,cfg)}catch{}
+   try{const decorated=decorate(name,args,cfg);out=panelIcons.buttons(name,decorated||args,cfg)||decorated}catch{}
    if(!out)return original(...args)
    const file=args[1]
    if(file?.pipe&&(!file.path||file.start!=null||Number.isFinite(file.end)))return original(...args)
@@ -118,6 +119,7 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
     const err=e.response?.body
     if(err?.error_code!==400||!/emoji|entit|premium|sticker|BUTTON_ICON/i.test(err.description))throw e
     if(file?.pipe)args[1]=fs.createReadStream(file.path)
+    console.warn('CU_PANEL_FALLBACK',name)
     return original(...args)
    }
   }
@@ -130,6 +132,15 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
   try{
    await ready
    let next={...cfg}
+   if(action==='painel'){
+    if(!valid(cfg.ids)){await reply('Ative o Nitro primeiro.');return true}
+    next.panel=await panelIcons.register(bot,admin)
+    next.enabled=true
+    await setConfig(setting,JSON.stringify(next))
+    cfg=next
+    await reply('Painel conectado com sete ícones animados.')
+    return true
+   }
    if(action==='registrar')next.ids=await register(bot,admin)
    else if(action==='desligar'&&!type)next.enabled=false
    else if(action&&!valid(cfg.ids)){await reply('Use /animacoes registrar para criar o pacote público da Central.');return true}
@@ -144,7 +155,7 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
     else return reply('Use estoque, compra, anuncio ou aviso.').then(()=>true)
    }
    if(action&&['registrar','ligar','desligar'].includes(action)){await setConfig(setting,JSON.stringify(next));cfg=next}
-   await reply('Nitro • '+(cfg.enabled?'ligado':'desligado')+'\nTipos pausados: '+(cfg.off.join(', ')||'nenhum')+'\n'+(valid(cfg.ids)?'Pacote conectado':'/animacoes registrar cria um pacote público')+'\n/animacoes teste\n/animacoes ligar\n/animacoes desligar\nPara um tipo, acrescente estoque, compra, anuncio ou aviso.')
+   await reply('Nitro • '+(cfg.enabled?'ligado':'desligado')+'\nTipos pausados: '+(cfg.off.join(', ')||'nenhum')+'\n'+(valid(cfg.ids)?'Pacote conectado':'/animacoes registrar cria um pacote público')+'\n/animacoes painel cria um pacote público com sete ícones e ativa o painel.\n/animacoes teste\n/animacoes ligar\n/animacoes desligar\nPara um tipo, acrescente estoque, compra, anuncio ou aviso.')
   }catch{await reply('Não consegui concluir a operação. Confira o pacote e as permissões do bot.')}
   return true
  }
@@ -161,7 +172,7 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
    console.warn('NITRO_CU_PENDING',desc.match(/STICKER[A-Z_]+|USER_[A-Z_]+|BUTTON_[A-Z_]+|Bad Request: [a-zA-Z ]+/)?.[0]||e.name)
   }
  }
- const ready=setup()
+ const ready=setup().then(()=>console.log('CU_PANEL_ICONS',cfg.enabled&&valid(cfg.ids)?'active':'inactive',Object.keys(cfg.panel||{}).length))
  return {command,ready}
 }
 module.exports={keys,run,hub,install,decorate}
