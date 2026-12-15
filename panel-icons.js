@@ -120,9 +120,16 @@ function buttons(method,args,cfg){
  if(!cfg.enabled)return
  const edit=method.startsWith('edit'),idx=edit?1:2,o=args[idx],rows=o?.reply_markup?.inline_keyboard
  if(!Array.isArray(rows)||!/^\d+$/.test(String(edit?o.chat_id:args[0])))return
+ // Keep the selector free of automatic icons except for the central Nitro box.
+ const selector=rows.some(row=>row.some(b=>b.callback_data==='esim38_qty_current'))
  const tiled=grid(rows)
  let changed=tiled.length!==rows.length
  const keyboard=tiled.map(row=>row.map(b=>{
+  if(selector){
+   if(b.callback_data!=='esim38_qty_current'||!cfg.ids?.box)return b
+   changed=true
+   return {...b,icon_custom_emoji_id:cfg.ids.box}
+  }
   if(!b.callback_data||b.callback_data.startsWith('nitro:'))return b
   if(/^cat37_|^prem_/.test(b.callback_data)){
    const category=b.callback_data.match(/^cat37_page_[rg]_(\d+)_0$/)

@@ -4705,7 +4705,21 @@ const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({run,get,all,bul
  prepare:async()=>{await esimAfterSales.init();await esimOffers.init();},
  save:salvarSessaoPedido,load:carregarSessaoPedido,price:precoEsimDaRevenda,
  available:contarEsimPorDdd,manual:esimPodeManual,postpaid:async c=>await modalidadeEsimRevenda(c)==='POS_PAGO',
- show:async(jid,text,rows=[])=>String(jid).startsWith('tg:')?tgBot.sendMessage(String(jid).slice(3),text,{reply_markup:{inline_keyboard:rows.map(row=>row.map(([text,callback_data])=>({text,callback_data})))}}):enviarTexto(jid,text),
+ show:async(jid,text,rows=[],messageId)=>{
+  if(!String(jid).startsWith('tg:'))return enviarTexto(jid,text);
+  const chat_id=String(jid).slice(3);
+  const reply_markup={inline_keyboard:rows.map(row=>row.map(([text,callback_data,style])=>
+   style?{text,callback_data,style}:{text,callback_data}))};
+  if(messageId){
+   try{return await tgBot.editMessageText(text,{chat_id,message_id:messageId,reply_markup});}
+   catch(error){
+    const reason=error.response?.body?.description||error.message||'';
+    if(/message is not modified/i.test(reason))return;
+    if(!/message (?:to edit not found|can't be edited|can not be edited)|message_id_invalid|no text in the message/i.test(reason))throw error;
+   }
+  }
+  return tgBot.sendMessage(chat_id,text,{reply_markup});
+ },
  pix:(jid,s,c)=>iniciarFluxoPagamento(jid,s,c,m=>enviarTexto(jid,m)),settle:x=>esimPixDebt.settle(x),deliver:enviarQrPedidoEsim,deliverManual:id=>esimFulfillment.deliver(id),
  alert:avisarAdminTelegram,delivered:(u,item)=>avisarEsimAutomaticoAdminTelegram({...u,id:u.unit_order_id,status:'FINALIZADO'},item),
  history:mostrarMeusEsims,order:mostrarPedidoEsim,help:ajudaPedidoEsim,
@@ -4818,8 +4832,8 @@ async function tratarEsimAposVenda(from,cliente,text){
   return false;
  }catch(e){await enviarTexto(from,'⚠️ '+e.message);return true;}
 }
-async function tratarCallbackEsimAposVenda(from,cliente,data){
- if(await esim38Flow.callback(from,cliente,data))return true;
+async function tratarCallbackEsimAposVenda(from,cliente,data,messageId){
+ if(await esim38Flow.callback(from,cliente,data,messageId))return true;
  if(!(data.startsWith('esim_after_')||data.startsWith('esim38_')))return false;
  try{let m=data.match(/^esim_after_list_(\d+)$/);if(m)await mostrarMeusEsims(from,cliente,Number(m[1]));
  else if((m=data.match(/^esim_after_(order|qr|install|help)_(\d+)$/))){const id=Number(m[2]);if(m[1]==='order')await mostrarPedidoEsim(from,cliente,id);if(m[1]==='qr'&&!await esimAfterSales.resend(id,from,cliente.id))await enviarTexto(from,'⏳ Não consegui reenviar o QR. Fale com o suporte.');if(m[1]==='install')await instalarPedidoEsim(from,cliente,id);if(m[1]==='help')await ajudaPedidoEsim(from,cliente,id);}
@@ -9059,7 +9073,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         await tgBot.answerCallbackQuery(q.id);
         if(/^esim_return32_\d+$/.test(data)){const p=await get('SELECT * FROM esim_planos WHERE id=?',[Number(data.split('_').pop())]);return voltarOfertasEsim(from,p);}
         if(/^esim_cat32_\d+$/.test(data))return mostrarOfertasCategoriaEsim(from,cliente,Number(data.split('_').pop()),q.message);
-        if(await tratarCallbackEsimAposVenda(from,cliente,data))return;
+        if(await tratarCallbackEsimAposVenda(from,cliente,data,q.message?.message_id))return;
         if(await premium.clientCallback(from,cliente,data))return;
 
         if (data === 'menu_voltar') {
