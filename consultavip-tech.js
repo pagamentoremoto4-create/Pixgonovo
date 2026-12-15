@@ -60,9 +60,15 @@ function create(d){
   const find=key=>buttons.find(b=>b.callback_data===key);
   const home=/^[1-9]\d*$/.test(String(chatId)) && find('cv44_devices_0') && find('cv_consultar');
   if(home && typeof bot().sendAnimation==='function'){
-   const summary=await lastCard(chatId);
-   const profile=(options.text||'💎 CONSULTAVIP').replace(/^💎 CONSULTAVIP\n\n/,'').replace(/^👤 Nome: .*\n/m,'').replace(/\n*Escolha uma opção abaixo:$/,'').trim();
-   const text=summary && profile.length<910?profile+'\n\n🕘 ÚLTIMA CONSULTA NO TELEGRAM\n'+summary:profile;
+   const full=options.text||'💎 CONSULTAVIP';
+   const lines=full.split('\n');
+   const greeting=lines.find(line=>line.startsWith('👋 Olá, '));
+   const states={'🟢 Plano: ativo':'💎 VIP ativo','🟠 Plano: vencido':'🟠 VIP vencido','⏸️ Plano: suspenso':'⏸️ VIP suspenso','💎 Nenhum plano ativo':'💎 Sem plano ativo'};
+   const state=lines.find(line=>Object.hasOwn(states,line));
+   const date=lines.find(line=>/^📅 Vencimento: \d{2}\/\d{2}\/\d{4}$/.test(line))?.slice(-10);
+   const until=state==='🟢 Plano: ativo'&&date?' até '+date:'';
+   const text=greeting&&state?[greeting,'🆔 ID: '+chatId,states[state]+until].join('\n'):full;
+   options={...options,text};
    const animation=path.join(__dirname,'consulta-diamante.mp4');
    const labels={cv44_devices_0:'📱 Consultar aparelho',cv_consultar:'🔎 Consultas gerais',cv44_history_0:'📚 Histórico',cv44_link:'🔗 WhatsApp',cv_suporte:'💬 Ajuda e suporte'};
    const used=new Set();
@@ -109,7 +115,7 @@ function create(d){
    }));
    if(fs.existsSync(animation)){
     const sendHome=keys=>bot().sendAnimation(chatId,animation,
-     {width:1760,height:640,caption:text,reply_markup:{inline_keyboard:keys}},
+     {width:1392,height:696,caption:text,reply_markup:{inline_keyboard:keys}},
      {filename:'consulta-diamante.mp4',contentType:'video/mp4'});
     if(count){
      try{

@@ -54,3 +54,16 @@ test('real menu layout preserves every current route',async()=>{
  assert.deepEqual(Array.from(rows,r=>Array.from(r,b=>b.callback_data||'copy')),[
  ['cv44_devices_0','cv_consultar'],['cv44_track'],['cv44_history_0','cv_status'],['cv44_link','cv_suporte'],['cv_planos_grupo'],['cv_planos_individual','copy'],['cv44_how','cva_home']]);
 });
+test('private caption contains only greeting, ID and actual VIP status',async()=>{
+ const {render}=require('../consultavip-profile');
+ for(const status of ['ATIVA','SEM_PLANO','VENCIDA','SUSPENSA']){
+ const {calls,menu}=setup();
+ const text=render({id:'321',name:'Ana',status,linked:true,license:status==='SEM_PLANO'?null:{vencimento_em:'2027-02-14 15:00:00',total_consultas:99},welcome:'Mensagem'});
+ await menu(321,markup,{text});
+ const caption=calls[0][2].caption;
+ assert.equal(caption.split('\n').length,3);
+ assert.match(caption,/Olá, Ana!\n🆔 ID: 321\n/);
+ assert.doesNotMatch(caption,/WhatsApp|99|Mensagem|Assinatura|ÚLTIMA/);
+ if(status==='ATIVA')assert.match(caption,/VIP ativo até 14\/02\/2027/);else assert.doesNotMatch(caption,/ativo até/);
+ }
+});
