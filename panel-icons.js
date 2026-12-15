@@ -28,17 +28,18 @@ async function register(bot,admin){
   if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
   const stickers=[]
   for(const [k,[emoji]] of Object.entries(glyphs)){
-   const sticker={value:file(k),options:{filename:k+'.tgs',contentType:'application/x-tgsticker'}}
-   const upload=await bot._request('uploadStickerFile',{formData:{user_id:String(admin),sticker_format:'animated',sticker}})
+   const sticker={value:require('node:fs').readFileSync(require('node:path').join(__dirname,'cu-emoji','panel-'+k+'.webm')),options:{filename:k+'.webm',contentType:'video/webm'}}
+   const upload=await bot._request('uploadStickerFile',{formData:{user_id:String(admin),sticker_format:'video',sticker}})
    if(!upload?.file_id)throw Error('upload')
-   stickers.push({sticker:upload.file_id,format:'animated',emoji_list:[emoji]})
+   stickers.push({sticker:upload.file_id,format:'video',emoji_list:[emoji]})
   }
+  console.log('CU_PANEL_VIDEOS_UPLOADED',stickers.length)
   await bot._request('createNewStickerSet',{formData:{user_id:String(admin),name,title:'Central Unlocker • Painel',sticker_type:'custom_emoji',stickers:JSON.stringify(stickers)}})
   set=await bot.getStickerSet(name)
  }
  const ids={}
  for(const [k,[emoji]] of Object.entries(glyphs)){
-  const match=set.stickers.find(x=>x.is_animated&&x.emoji?.replace(/️/g,'')===emoji.replace(/️/g,''))
+  const match=set.stickers.find(x=>x.is_video&&x.emoji?.replace(/️/g,'')===emoji.replace(/️/g,''))
   if(!match?.custom_emoji_id)throw Error('incomplete')
   ids[k]=match.custom_emoji_id
  }
