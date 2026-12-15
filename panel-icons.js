@@ -81,7 +81,7 @@ function grid(rows){
  for(const row of rows){
   if(row.length===1&&/^hero_sms_(select_[a-z0-9]+|app_\d+)$/.test(row[0]?.callback_data||'')&&!/voltar/i.test(row[0].text)){
    line.push(row[0])
-   if(line.length===3){result.push(line);line=[]}
+   if(line.length===2){result.push(line);line=[]}
   }else{
    if(line.length){result.push(line);line=[]}
    result.push(row)
@@ -152,7 +152,7 @@ function buttons(method,args,cfg){
   const code=smsCode(b)
   if(code&&Object.hasOwn(smsGlyphs,code)&&cfg.sms?.[code]){
    changed=true
-   return {...b,text:b.callback_data.startsWith('hero_sms_app_')?b.text.replace(/^📲\s*/u,''):'⠀',icon_custom_emoji_id:cfg.sms[code]}
+   return {...b,text:b.callback_data.startsWith('hero_sms_app_')?b.text.replace(/^📲\s*/u,''):({wa:'WhatsApp',tg:'Telegram',ig:'Instagram',lf:'TikTok',go:'Google',fb:'Facebook'}[code]||b.text),icon_custom_emoji_id:cfg.sms[code]}
   }
   const label=b.text.replace(/^(?:🔵|🔴|🟣|📲|📱|🔄|📦|🎲|📍|⬅️|🛒|🏠|✅|💠|💳|🎧|⚙️|💬|👑|👤)\s*/u,'')
   const k=choose(b.callback_data,label),id=k&&(cfg.panel?.[k]||cfg.ids[k]||cfg.ids[alternate[k]])
