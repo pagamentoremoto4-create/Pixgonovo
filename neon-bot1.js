@@ -43,7 +43,7 @@ module.exports=function install(app,admin,token,bot,api){
     [b('Comprar eSIM','menu_esim','ESIM','📲','cart','success')],
     [b('Receber SMS','hero_sms_apps','WHATSAPP_SMS','💬','bell')],
     [b('Assinaturas Premium','menu_assinatura_premium','PREMIUM','👑','rocket')],
-    [b('Outros serviços','menu_servicos','SERVICOS','⚙️','gear')],
+    [b('Desbloqueio em geral','menu_servicos','SERVICOS','⚙️','gear')],
     [b('Minha conta','account','CARTEIRA','👤','pix')],
     [b('Meus pedidos','menu_historico','PEDIDOS','📦','box')],
     [b('Suporte','menu_suporte','SUPORTE','🎧','horn')],
