@@ -5795,9 +5795,10 @@ async function garantirMenuNativoTelegram(chatId){
   }catch(e){console.log('⚠️ MENU NATIVO TELEGRAM:',e?.message||e)}
 }
 
-async function enviarMenuTelegram(chatId, cliente) {
+async function enviarMenuTelegram(chatId, cliente, forceStandard=false) {
   if (!tgBot) return;
   if(!await communityHub.access(chatId))return;
+  if (!forceStandard && await neonBot1.home(chatId)) return;
   const texto = menuTelegramTexto(cliente);
   await garantirMenuNativoTelegram(chatId);
   const opts = await tecladoTelegramMenu(cliente);
@@ -5855,6 +5856,7 @@ async function atualizarCardTelegram(chatId, message, texto, inline_keyboard) {
   return false;
 }
 async function voltarHomeNoMesmoCard(chatId, cliente, message) {
+  if(await neonBot1.home(chatId))return;
   const texto = menuTelegramTexto(cliente);
   // tecladoTelegramMenu e async: aguardar o resultado antes de acessar reply_markup.
   // O fallback evita derrubar o processo caso o teclado nao possa ser montado.
@@ -8721,6 +8723,7 @@ function adminTelegramKeyboard() {
     [{ text: '📢 Mensagens', callback_data: 'admin_mensagens' }, { text: '🖼️ Banners', callback_data: 'admin_banners' }],
     [{ text: '📣 Anúncios automáticos', callback_data: 'admin_campanhas' }],
     [{ text: '📊 Relatórios', callback_data: 'admin_relatorios' }, { text: '⚙️ Configurações', callback_data: 'admin_configuracoes' }],
+    [{ text: '✨ Meu menu', callback_data: 'nitro:choose' }],
     [{ text: '🎨 Layout Telegram', callback_data: 'admin_layout_tg' }],
     [{ text: '📥 Estoque', callback_data: 'admin_estoque' }, { text: '💾 Backup', callback_data: 'admin_backup' }],
     [{ text: '🛒 Menu do cliente', callback_data: 'admin_menucliente' }]
@@ -8754,7 +8757,72 @@ async function responderBotaoAdminTelegram(chatId, data) {
   return tgBot.sendMessage(chatId,'❌ Opção administrativa não reconhecida.',{reply_markup:adminVoltar()});
 }
 
-const neonBot1=require('./neon-bot1')(app,ADMIN_TELEGRAM_ID,TELEGRAM_BOT_TOKEN,()=>tgBot);
+const neonBot1=require('./neon-bot1')(app,ADMIN_TELEGRAM_ID,TELEGRAM_BOT_TOKEN,()=>tgBot,{
+ getConfig,setConfig,
+ customer: id=>get("SELECT * FROM revendas WHERE telegram_id=? AND status != 'REMOVIDA'",[String(id)]),
+ standard: (id,c)=>enviarMenuTelegram(id,c,true),
+ async open(data,chatId,cliente){
+  const from=tgJid(chatId);
+  if(data==='admin_inicio')return enviarPainelAdminTelegram(chatId);
+  if(!await communityHub.access(chatId))return;
+  if(data==='menu_assinatura_premium')return premium.list(from,cliente,true);
+  if(data==='hero_sms_apps')return heroTelegramApps(chatId,null,from,cliente);
+  if(data==='esim_after_list_0')return tratarCallbackEsimAposVenda(from,cliente,data);
+  if(data==='menu_esim'){
+          pedidoSessao.set(from, { etapa: 'esim_escolha' });
+          return enviarEsimBotoesTelegram(chatId, null);
+  }
+  if(data==='menu_servicos'){
+          pedidoSessao.set(from, { etapa: 'servico_escolha' });
+          return enviarServicosBotoesTelegram(chatId, cliente, null);
+  }
+  if(data==='menu_historico'){
+          pedidoSessao.delete(from);
+          return enviarHistoricoRevenda(from, cliente);
+  }
+  if(data==='menu_conta'){
+          pedidoSessao.delete(from);
+          return enviarContaRevenda(from, cliente);
+  }
+  if(data==='menu_cadastrar_pix'){
+          await apagarSessaoPedido(from);
+          const doc = await documentoPixCliente(cliente);
+          const botoes = doc
+            ? [[{ text: '✏️ Alterar', callback_data: 'pixdoc_alterar' }, { text: '🗑️ Remover', callback_data: 'pixdoc_remover' }], [{ text: '⬅️ Voltar', callback_data: 'menu_voltar' }]]
+            : [[{ text: '➕ Cadastrar', callback_data: 'pixdoc_cadastrar' }], [{ text: '⬅️ Voltar', callback_data: 'menu_voltar' }]];
+          return tgBot.sendMessage(chatId, doc ? `🧾 *Cadastrar PIX*\n\n✅ Documento vinculado: ${mascararDocumentoPix(doc)}` : '🧾 *Cadastrar PIX*\n\nNenhum CPF/CNPJ está vinculado.', { parse_mode: 'Markdown', reply_markup: { inline_keyboard: botoes } });
+  }
+  if(data==='menu_pagar'){
+          await salvarSessaoPedido(from, { etapa: 'menu_pagamento' });
+          return tgBot.sendMessage(chatId, `💳 ADICIONAR SALDO
+
+Escolha um valor abaixo:`, {
+            reply_markup: { inline_keyboard: [
+              [tgBtn('R$ 20', 'pagar_20', 'success', 'TG_ICON_PAGAR'), tgBtn('R$ 50', 'pagar_50', 'success', 'TG_ICON_PAGAR')],
+              [tgBtn('R$ 100', 'pagar_100', 'success', 'TG_ICON_PAGAR'), tgBtn('Outro valor', 'pagar_outro', 'primary', 'TG_ICON_PAGAR')],
+              [tgBtn('Voltar', 'menu_voltar', 'danger', 'TG_ICON_VOLTAR', '⬅️')]
+            ] }
+          });
+  }
+  if(data==='menu_suporte'){
+          pedidoSessao.delete(from);
+          return enviarSuporteTelegram(chatId, null);
+  }
+  if(data==='menu_vincular_whatsapp'){
+          pedidoSessao.delete(from);
+          const codigo = await criarCodigoVinculoWhatsApp(cliente);
+          return tgBot.sendMessage(chatId, `🔗 *Vincular WhatsApp*
+
+Envie este código para o WhatsApp da CentralUnlocker:
+
+*${codigo}*
+
+⏳ O código é válido por 10 minutos.
+
+O número que enviar o código será vinculado automaticamente à sua conta do Telegram.`, { parse_mode: 'Markdown' });
+  }
+ }
+});
 async function iniciarTelegram() {
   await initDB();
   await heroCountriesInit();await heroCommerce.init();await esimFulfillment.init();await esimOffers.init();await esimMenu.init();await esimAfterSales.init();await esim38Bulk.init();await esim38Restock.init();await waStock39.init();
