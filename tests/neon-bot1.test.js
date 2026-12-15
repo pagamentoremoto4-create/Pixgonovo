@@ -14,15 +14,15 @@ function sample(id,time=now){
  return new URLSearchParams({hash,...data}).toString();
 }
 const post=(path,body)=>posts['/bot1/neon'+path]({body},{set(){},status(n){return {send:()=>n}},send:html=>html});
-test('Nitro por conta, com retorno individual',async()=>{
+test('Nitro único por conta, inclusive para botões anteriores',async()=>{
  assert(await menu.home(71));assert(await menu.home(72))
  assert.equal(await menu.home(2**52+72),false)
  assert.equal(await msg(71,'/novo','group'),false)
- await msg(72,'/antigo');assert.equal(await menu.home(72),false);assert(await menu.home(71))
+ await msg(72,'/antigo');assert(await menu.home(72));assert(await menu.home(71))
  await callback(72,'nitro:premium');assert(await menu.home(72))
- await callback(71,'nitro:standard');assert.equal(await menu.home(71),false);assert(await menu.home(72))
+ await callback(71,'nitro:standard');assert(await menu.home(71));assert.equal(store.size,0);assert(await menu.home(72))
  const html=await post('',{initData:sample(72)})
- assert.match(html,/id="clientId">72</);assert(!html.includes("admin_inicio"));assert(!html.includes("'Admin'"))
+ assert.match(html,/id="clientId">72</);assert(!html.includes("/antigo"));assert(!html.includes("admin_inicio"));assert(!html.includes("'Admin'"))
  const script=html.split('<script>')[1].split('</script>')[0];new Function(script)
  const ticket=JSON.parse(script.match(/const profile=(.*?);/)[1]).ticket
  await msg(71,'/antigo')
