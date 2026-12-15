@@ -8889,10 +8889,6 @@ Use o menu abaixo para solicitar serviços, comprar eSIM, consultar histórico, 
 
 Todos os avisos dos seus pedidos chegarão aqui no Telegram.`;
         await tgBot.sendMessage(msg.chat.id, texto);
-      } else {
-        await tgBot.sendMessage(msg.chat.id, `👋 Bem-vindo de volta, ${cliente.nome}!
-
-Escolha uma opção abaixo.`);
       }
       await enviarMenuTelegram(msg.chat.id, cliente);
     } catch(e) { console.log('❌ /start TG:', e); }

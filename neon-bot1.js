@@ -25,7 +25,9 @@ module.exports=function install(app,admin,token,bot,api){
   try{await api.prepare();const config=JSON.parse(await api.getConfig('central_nitro_emojis_v1','{}'));icons=config.ids||{};if(config.enabled)panel=config.panel||{}}catch{}
   const name=String(c.nome||'Cliente').trim().split(/\s/)[0].slice(0,28).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
   const money=Number(c.saldo||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
-  const text=(account?'👤 MINHA CONTA':'⚡ CENTRAL UNLOCKER')+'\n\nOlá, '+name+'!\nID  <code>'+id+'</code>   •   Saldo  '+money
+  const clientId=String(c.id||id)
+  const text=account?'👤 MINHA CONTA\n\nOlá, '+name+'!\nID  <code>'+id+'</code>   •   Saldo  '+money:
+   'Olá, <b>'+name+'</b>! 👋\n🆔 ID do cliente · <code>'+clientId+'</code>\n💰 Saldo · <b>'+money+'</b>'
   function keyboard(simple){
    function b(label,action,key,fallback,emoji,style='primary'){
     const callback_data='nitro:'+action

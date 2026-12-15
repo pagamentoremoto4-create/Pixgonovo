@@ -197,6 +197,15 @@ async function install(bot,{admin,getConfig,setConfig,auto=false}){
     cfg=next
    }catch{console.warn('CU_SMS_PENDING')}
   }
+  if(auto&&admin&&cfg.enabled&&valid(cfg.ids)&&!['tim','vivo','claro'].every(k=>cfg.brands?.[k])){
+   try{
+    const brands=await panelIcons.register(bot,admin,'brands')
+    const next={...cfg,brands}
+    await setConfig(setting,JSON.stringify(next))
+    cfg=next
+   }catch{console.warn('CU_BRANDS_PENDING')}
+  }
+  console.log('CU_BRANDS_READY',Object.keys(cfg.brands||{}).length)
   console.log('CU_SMS_ICONS',Object.keys(cfg.sms||{}).length)
   console.log('CU_PANEL_ICONS',cfg.enabled&&valid(cfg.ids)?'active':'inactive',Object.keys(cfg.panel||{}).length)
  })

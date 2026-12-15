@@ -25,7 +25,8 @@ const smsGlyphs={wa:['💚'],tg:['✈️'],ig:['📷'],lf:['🎵'],go:['🔍'],f
 const premiumGroups=require('./premium-categories.json')
 premiumGroups.forEach((g,i)=>{smsGlyphs['prem'+i]=[g.icon]})
 async function register(bot,admin,sms=false){
- const symbols=sms?smsGlyphs:glyphs
+ const brands=sms==='brands'
+ const symbols=brands?{tim:['🔵'],vivo:['🟣'],claro:['🔴']}:sms?smsGlyphs:glyphs
  let stage='bot'
  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
  async function request(step,fn){
@@ -39,17 +40,17 @@ async function register(bot,admin,sms=false){
   }
  }
  try{
-  const name=(sms?'AppsCU_v1_by_':'PainelCU_v2_by_')+(await request('info',()=>bot.getMe())).username
+  const name=(brands?'MarcasCU_v1_by_':sms?'AppsCU_v1_by_':'PainelCU_v2_by_')+(await request('info',()=>bot.getMe())).username
   const lookup=()=>request('lookup',()=>bot.getStickerSet(name))
   let set
   try{set=await lookup()}catch(e){
    if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
    const create=async()=>{
-    const formData={user_id:String(admin),name,title:sms?'Central Unlocker • Apps e serviços':'Central Unlocker • Painel',sticker_type:'custom_emoji'}
+    const formData={user_id:String(admin),name,title:brands?'Central Unlocker • Operadoras':sms?'Central Unlocker • Apps e serviços':'Central Unlocker • Painel',sticker_type:'custom_emoji'}
     const stickers=[]
     for(const [k,[emoji]] of Object.entries(symbols)){
      const field='icon_'+k
-     formData[field]={value:require('node:fs').readFileSync(require('node:path').join(__dirname,'cu-emoji',(sms?'sms-':'panel-')+k+'.webm')),options:{filename:k+'.webm',contentType:'video/webm'}}
+     formData[field]={value:require('node:fs').readFileSync(require('node:path').join(__dirname,'cu-emoji',(brands?'brand-':sms?'sms-':'panel-')+k+'.webm')),options:{filename:k+'.webm',contentType:'video/webm'}}
      stickers.push({sticker:'attach://'+field,format:'video',emoji_list:[emoji]})
     }
     formData.stickers=JSON.stringify(stickers)
@@ -133,7 +134,7 @@ function buttons(method,args,cfg){
   }
   if(/^esim_cat32_/.test(b.callback_data)){
    const key=choose(b.callback_data,b.text)
-   const id=key&&cfg.sms?.[key]
+   const id=key&&(cfg.brands?.[key]||cfg.sms?.[key])
    if(id){
     changed=true
     return {...b,text:b.text.replace(/^(?:🔵|🔴|🟣|📲|📱)\s*/u,'')||b.text,icon_custom_emoji_id:id}
