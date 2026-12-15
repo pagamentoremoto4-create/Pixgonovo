@@ -68,7 +68,11 @@ function create(d){
    const date=lines.find(line=>/^📅 Vencimento: \d{2}\/\d{2}\/\d{4}$/.test(line))?.slice(-10);
    const until=state==='🟢 Plano: ativo'&&date?' até '+date:'';
    const text=greeting&&state?[greeting,'🆔 ID: '+chatId,states[state]+until].join('\n'):full;
-   options={...options,text};
+   // Telegram offsets and JS string lengths both count UTF-16 code units.
+   const entity=greeting&&state?{caption_entities:JSON.stringify([{
+    type:'code',offset:greeting.length+'\n🆔 ID: '.length,length:String(chatId).length
+   }])}:{};
+   options={...options,text,...entity};
    const animation=path.join(__dirname,'consulta-diamante.mp4');
    const labels={cv44_devices_0:'📱 Consultar aparelho',cv_consultar:'🔎 Consultas gerais',cv44_history_0:'📚 Histórico',cv44_link:'🔗 WhatsApp',cv_suporte:'💬 Ajuda e suporte'};
    const used=new Set();
@@ -84,7 +88,7 @@ function create(d){
     row('cv44_history_0','cv_status'),
     row('cv44_link','cv_suporte'),
     row('cv_planos_grupo'),
-    row('cv_planos_individual').concat({text:'📋 Copiar ID',copy_text:{text:String(chatId)}}),
+    row('cv_planos_individual'),
     row('cv44_how','cva_home')
    ].filter(r=>r.length);
    for(const r of rows){
@@ -115,7 +119,7 @@ function create(d){
    }));
    if(fs.existsSync(animation)){
     const sendHome=keys=>bot().sendAnimation(chatId,animation,
-     {width:1392,height:696,caption:text,reply_markup:{inline_keyboard:keys}},
+     {width:1392,height:696,caption:text,...entity,reply_markup:{inline_keyboard:keys}},
      {filename:'consulta-diamante.mp4',contentType:'video/mp4'});
     if(count){
      try{
@@ -139,7 +143,7 @@ function create(d){
   }
   return classicMenu(chatId,markup,options);
  }
- async function classicMenu(chatId,markup,options={}){const text=options.text||'💎 CONSULTAVIP\n\nSua central de consultas no privado.\nEscolha uma opção abaixo:';const asset=options.imagePath||path.join(d.dataDir,'consultavip44-banner-1.jpg');try{if(fs.existsSync(asset))return await bot().sendPhoto(chatId,asset,{caption:text,reply_markup:markup});}catch(_){}return send(chatId,text,markup);}
+ async function classicMenu(chatId,markup,options={}){const text=options.text||'💎 CONSULTAVIP\n\nSua central de consultas no privado.\nEscolha uma opção abaixo:';const asset=options.imagePath||path.join(d.dataDir,'consultavip44-banner-1.jpg');try{if(fs.existsSync(asset))return await bot().sendPhoto(chatId,asset,{caption:text,...(options.caption_entities?{caption_entities:options.caption_entities}:{}),reply_markup:markup});}catch(_){}return send(chatId,text,markup);}
  function clear(uid){prompts.delete(String(uid));}
  return {init,license,usage,confirm,callback,message,menu,clear,feedback,commands,retry};
 }

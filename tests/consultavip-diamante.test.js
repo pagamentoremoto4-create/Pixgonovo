@@ -8,11 +8,11 @@ function setup(code){
  const bot={async sendAnimation(id,path,opts){calls.push(['gif',id,opts]);if(code)throw Object.assign(new Error('rejected'),{response:{statusCode:code}})},async sendMessage(id,text,opts){calls.push(['text',id,opts])}};
  return {calls,menu:create({dataDir:__dirname,bot:()=>bot}).menu};
 }
-test('private home retains all routes and copies only the private ID',async()=>{
+test('private home retains all routes and omits the extra copy button',async()=>{
  const {calls,menu}=setup();await menu(321,markup,{text:'Perfil'});
  assert.equal(calls.length,1);assert.equal(calls[0][0],'gif');
  const opts=calls[0][2],items=opts.reply_markup.inline_keyboard.flat();
- assert.equal(opts.caption,'Perfil');assert.equal(items.find(x=>x.copy_text).copy_text.text,'321');
+ assert.equal(opts.caption,'Perfil');assert.ok(!items.some(x=>x.copy_text));
  assert.deepEqual(items.map(x=>x.callback_data).filter(x=>x&&x!=='cv44_track'),buttons);
 });
 test('group and plan link keep classic delivery',async()=>{
@@ -35,7 +35,7 @@ for(const status of [200,400,502])test('custom icons, response '+status,async()=
  assert.equal(calls.length,status===400?2:1);
  assert.equal(calls[0][0].icon_custom_emoji_id,'1234567890123456789');
  assert.equal(calls[0][0].text,'Consultar aparelho');
- assert.equal(calls[0].find(b=>b.copy_text).copy_text.text,'321');
+ assert.ok(!calls[0].some(b=>b.copy_text));
  assert.equal(calls[0][3].icon_custom_emoji_id,undefined);
  if(status===400)assert.equal(calls[1][0].text,'📱 Consultar aparelho');
 });
@@ -52,7 +52,7 @@ test('real menu layout preserves every current route',async()=>{
  const input=build('321'),{calls,menu}=setup();await menu('321',input);
  const rows=calls[0][2].reply_markup.inline_keyboard;
  assert.deepEqual(Array.from(rows,r=>Array.from(r,b=>b.callback_data||'copy')),[
- ['cv44_devices_0','cv_consultar'],['cv44_track'],['cv44_history_0','cv_status'],['cv44_link','cv_suporte'],['cv_planos_grupo'],['cv_planos_individual','copy'],['cv44_how','cva_home']]);
+ ['cv44_devices_0','cv_consultar'],['cv44_track'],['cv44_history_0','cv_status'],['cv44_link','cv_suporte'],['cv_planos_grupo'],['cv_planos_individual'],['cv44_how','cva_home']]);
 });
 test('private caption contains only greeting, ID and actual VIP status',async()=>{
  const {render}=require('../consultavip-profile');
@@ -66,4 +66,14 @@ test('private caption contains only greeting, ID and actual VIP status',async()=
  assert.doesNotMatch(caption,/WhatsApp|99|Mensagem|Assinatura|ÚLTIMA/);
  if(status==='ATIVA')assert.match(caption,/VIP ativo até 14\/02\/2027/);else assert.doesNotMatch(caption,/ativo até/);
  }
+});
+test('inline code covers only the ID after emoji and special characters',async()=>{
+ const {calls,menu}=setup();
+ const text=require('../consultavip-profile').render({id:'1234567890',name:'🎉 Ana & <VIP> 1234567890',status:'SEM_PLANO'});
+ await menu('1234567890',markup,{text});
+ const opts=calls[0][2], [e]=JSON.parse(opts.caption_entities);
+ assert.equal(e.type,'code');
+ assert.equal(opts.caption.slice(e.offset,e.offset+e.length),'1234567890');
+ assert.equal(e.offset,opts.caption.lastIndexOf('1234567890'));
+ assert.ok(!opts.reply_markup.inline_keyboard.flat().some(b=>b.copy_text));
 });
