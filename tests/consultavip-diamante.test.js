@@ -13,7 +13,7 @@ test('private home retains all routes and copies only the private ID',async()=>{
  assert.equal(calls.length,1);assert.equal(calls[0][0],'gif');
  const opts=calls[0][2],items=opts.reply_markup.inline_keyboard.flat();
  assert.equal(opts.caption,'Perfil');assert.equal(items.find(x=>x.copy_text).copy_text.text,'321');
- assert.deepEqual(items.map(x=>x.callback_data).filter(Boolean),buttons);
+ assert.deepEqual(items.map(x=>x.callback_data).filter(x=>x&&x!=='cv44_track'),buttons);
 });
 test('group and plan link keep classic delivery',async()=>{
  const {calls,menu}=setup();await menu(-55,markup);await menu(321,{inline_keyboard:[]});
@@ -35,7 +35,22 @@ for(const status of [200,400,502])test('custom icons, response '+status,async()=
  assert.equal(calls.length,status===400?2:1);
  assert.equal(calls[0][0].icon_custom_emoji_id,'1234567890123456789');
  assert.equal(calls[0][0].text,'Consultar aparelho');
- assert.equal(calls[0][2].copy_text.text,'321');
+ assert.equal(calls[0].find(b=>b.copy_text).copy_text.text,'321');
  assert.equal(calls[0][3].icon_custom_emoji_id,undefined);
  if(status===400)assert.equal(calls[1][0].text,'📱 Consultar aparelho');
+});
+test('tracking reads only the requesting private chat and never triggers a new order',async()=>{
+ const reads=[],messages=[];
+ const api=create({bot:()=>({answerCallbackQuery:async()=>{},sendMessage:async(id,text)=>messages.push(text)}),get:async(sql,args)=>{assert.match(sql,/WHERE uid=\?/);reads.push(args);return {kind:'d',request_id:42,phase:'processing'}}});
+ const q={data:'cv44_track',from:{id:321},message:{chat:{id:321,type:'private'}}};
+ await api.callback(q);assert.match(messages[0],/#42 · Em processamento/);
+ q.message.chat.id=456;await api.callback(q);assert.deepEqual(reads,[['321']]);
+});
+test('real menu layout preserves every current route',async()=>{
+ const src=require('node:fs').readFileSync(require.resolve('../index.js'),'utf8');
+ const build=require('node:vm').runInNewContext('('+src.slice(src.indexOf('function consultavipMenuMarkup'),src.indexOf('const consultaPdf47=')).trim()+')',{consultaVipAdmin:{isAdmin:()=>true}});
+ const input=build('321'),{calls,menu}=setup();await menu('321',input);
+ const rows=calls[0][2].reply_markup.inline_keyboard;
+ assert.deepEqual(Array.from(rows,r=>Array.from(r,b=>b.callback_data||'copy')),[
+ ['cv44_devices_0','cv_consultar'],['cv44_track'],['cv44_history_0','cv_status'],['cv44_link','cv_suporte'],['cv_planos_grupo'],['cv_planos_individual','copy'],['cv44_how','cva_home']]);
 });

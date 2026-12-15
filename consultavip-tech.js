@@ -37,25 +37,57 @@ function create(d){
  async function retry(row,uid,onCreated){const c=(await commands()).find(x=>Number(x.id)===Number(row.comando_id)&&Number(x.servico_id)===Number(row.servico_id));if(!c)return send(uid,'Serviço alterado ou desativado. Escolha a consulta novamente.');const p=await d.product(c.servico_id);if(!p)return;const original=await d.get('SELECT uuid FROM consultavip47_product_snapshots WHERE id=?',[row.id]);if(original&&original.uuid!==p.product_uuid)return send(uid,'Serviço alterado. Escolha a consulta novamente.');let values;try{values=JSON.parse(row.entrada);for(const f of d.fields(p)){if(f.required!==false&&!String(values[f.name]||'').trim())throw Error('Dados incompletos');if(values[f.name]!=null)values[f.name]=d.validate(f,values[f.name]);}}catch(_){return send(uid,'Confira os dados e escolha a consulta novamente.');}return execute({from:{id:uid,first_name:row.cliente_nome},chat:{type:'private',id:uid}},{c,p,values},onCreated);}
  async function history(uid,page=0){const link=await linked(uid),wa=link?link.phone+'@s.whatsapp.net':'';const rows=await d.all(`SELECT 'd' kind,id,status,criado_em,entrada title FROM consulta_dhru_execucoes WHERE cliente_jid IN (?,?) UNION ALL SELECT 'y' kind,id,status,criado_em,comando title FROM consultas_assinatura WHERE cliente_jid IN (?,?,?) ORDER BY criado_em DESC LIMIT 9 OFFSET ?`,['cvtg:'+uid,wa,'tg:'+uid,wa,link?'wa:'+link.phone:'',Math.max(0,page)*8]);const kb=rows.slice(0,8).map(r=>[{text:'#'+r.id+' • '+String(r.status).slice(0,20)+' • '+String(r.criado_em).slice(0,16),callback_data:'cv44_result_'+r.kind+'_'+r.id}]);const nav=[];if(page)nav.push({text:'⬅️ Anterior',callback_data:'cv44_history_'+(page-1)});if(rows.length>8)nav.push({text:'Próxima ➡️',callback_data:'cv44_history_'+(page+1)});if(nav.length)kb.push(nav);kb.push(back.inline_keyboard[0]);return send(uid,'📚 MEU HISTÓRICO\n'+(rows.length?'Escolha uma consulta:':'Nenhuma consulta registrada.'),{inline_keyboard:kb});}
  async function result(uid,kind,id){const link=await linked(uid),row=await d.get(`SELECT * FROM ${kind==='d'?'consulta_dhru_execucoes':'consultas_assinatura'} WHERE id=?`,[id]);const owns=row&&['cvtg:'+uid,'tg:'+uid,...(link?[link.phone+'@s.whatsapp.net','wa:'+link.phone]:[])].includes(row.cliente_jid);if(!owns)return send(uid,'Consulta não encontrada.');if(kind==='y')return d.historyResult(uid,row);if(d.ui&&['CONCLUIDA','ERRO'].includes(row.status))return d.ui().result('d',row.id,uid,d.format(row.resultado||row.erro||'O serviço não retornou resultado.'));if(d.ui&&row.cliente_jid==='cvtg:'+uid)return send(uid,'Consulta #'+id+' • '+row.status,d.ui().actions('d',id,'uncertain'));await send(uid,'Consulta #'+id+' • '+row.status);for(const part of chunks(d.format(row.resultado||row.erro||'Resultado ainda não disponível.')))await send(uid,part);}
- async function callback(q){const key=String(q.data||'');if(!key.startsWith('cv44_'))return false;await bot().answerCallbackQuery(q.id).catch(()=>{});if(!privateOwner(q)){await send(q.message.chat.id,'Abra o bot no privado para continuar.');return true;}const uid=String(q.from.id);let m;if(key==='cv44_skip')await message({from:q.from,chat:q.message.chat,text:'__skip_optional__'});else if(key==='cv44_link')await linkCode(q);else if(key==='cv44_cancel'){if(!prompts.has(uid)){await send(uid,'A solicitação já foi enviada ou encerrada. Confira o andamento.');return true;}prompts.delete(uid);d.cancel(uid);if(d.ui)await d.ui().cancel(uid);await send(uid,'Consulta cancelada antes do envio.');}else if(key==='cv44_how')await send(uid,'🔎 COMO USAR\n\n1. Ative um plano ou vincule seu WhatsApp.\n2. Escolha a categoria e a consulta pelos botões.\n3. Envie somente o dado solicitado.\n4. Receba o resultado neste privado.\n\nAparelhos e consultas gerais usam as opções habilitadas pelo administrador.');else if((m=key.match(/^cv44_devices_(\d+)$/)))await devices(uid,Number(m[1]));else if((m=key.match(/^cv44_device_(\d+)$/)))await begin(q,Number(m[1]));else if((m=key.match(/^cv44_history_(\d+)$/)))await history(uid,Math.min(10000,Number(m[1])));else if((m=key.match(/^cv44_result_([dy])_(\d+)$/)))await result(uid,m[1],Number(m[2]));return true;}
+ async function lastCard(uid){
+  if(!d.get)return null;
+  try{
+   const row=await d.get('SELECT kind,request_id,phase FROM consultavip47_cards WHERE uid=? ORDER BY rowid DESC LIMIT 1',[String(uid)]);
+   if(!row)return null;
+   const phases={sending:'Enviando',pending:'Aguardando',processing:'Em processamento',rendering:'Preparando resultado',done:'Concluída',failed:'Falha',uncertain:'Em conferência',delivery_uncertain:'Entrega em conferência'};
+   return (row.kind==='d'?'Aparelho':'Consulta geral')+' #'+row.request_id+' · '+(phases[row.phase]||'Em conferência');
+  }catch(_){return null;}
+ }
+ async function track(uid){
+  const summary=await lastCard(uid);
+  return send(uid,summary?'🕘 Última consulta no Telegram\n\n'+summary:'Nenhuma consulta recente disponível. Confira o histórico.',{inline_keyboard:[
+   [{text:'🔄 Atualizar',callback_data:'cv44_track'},{text:'📚 Histórico',callback_data:'cv44_history_0'}],
+   [{text:'💬 Suporte',callback_data:'cv_suporte'},{text:'🏠 Menu principal',callback_data:'cv_menu'}]
+  ]});
+ }
+ async function callback(q){const key=String(q.data||'');if(!key.startsWith('cv44_'))return false;await bot().answerCallbackQuery(q.id).catch(()=>{});if(!privateOwner(q)){await send(q.message.chat.id,'Abra o bot no privado para continuar.');return true;}const uid=String(q.from.id);let m;if(key==='cv44_track')await track(uid);else if(key==='cv44_skip')await message({from:q.from,chat:q.message.chat,text:'__skip_optional__'});else if(key==='cv44_link')await linkCode(q);else if(key==='cv44_cancel'){if(!prompts.has(uid)){await send(uid,'A solicitação já foi enviada ou encerrada. Confira o andamento.');return true;}prompts.delete(uid);d.cancel(uid);if(d.ui)await d.ui().cancel(uid);await send(uid,'Consulta cancelada antes do envio.');}else if(key==='cv44_how')await send(uid,'🔎 COMO USAR\n\n1. Ative um plano ou vincule seu WhatsApp.\n2. Escolha a categoria e a consulta pelos botões.\n3. Envie somente o dado solicitado.\n4. Receba o resultado neste privado.\n\nAparelhos e consultas gerais usam as opções habilitadas pelo administrador.');else if((m=key.match(/^cv44_devices_(\d+)$/)))await devices(uid,Number(m[1]));else if((m=key.match(/^cv44_device_(\d+)$/)))await begin(q,Number(m[1]));else if((m=key.match(/^cv44_history_(\d+)$/)))await history(uid,Math.min(10000,Number(m[1])));else if((m=key.match(/^cv44_result_([dy])_(\d+)$/)))await result(uid,m[1],Number(m[2]));return true;}
  async function menu(chatId,markup,options={}){
   const rows=markup?.inline_keyboard||[];
   const buttons=rows.flat();
   const find=key=>buttons.find(b=>b.callback_data===key);
   const home=/^[1-9]\d*$/.test(String(chatId)) && find('cv44_devices_0') && find('cv_consultar');
   if(home && typeof bot().sendAnimation==='function'){
-   const text=options.text||'💎 CONSULTAVIP';
+   const summary=await lastCard(chatId);
+   const profile=(options.text||'💎 CONSULTAVIP').replace(/^💎 CONSULTAVIP\n\n/,'').replace(/^👤 Nome: .*\n/m,'').replace(/\n*Escolha uma opção abaixo:$/,'').trim();
+   const text=summary && profile.length<910?profile+'\n\n🕘 ÚLTIMA CONSULTA NO TELEGRAM\n'+summary:profile;
    const animation=path.join(__dirname,'consulta-diamante.mp4');
-   const labels={cv44_devices_0:'📱 Consultar aparelho',cv_consultar:'🔎 Consultas gerais',cv44_history_0:'📚 Histórico',cv44_link:'🔗 WhatsApp',cv_suporte:'💬 Suporte'};
-   const style={cv44_devices_0:'primary',cv_consultar:'primary',cv44_history_0:'success'};
-   const keyboard=rows.map(row=>row.map(b=>({
-    ...b,text:labels[b.callback_data]||b.text,
-    ...(style[b.callback_data]?{style:style[b.callback_data]}:{})
-   })));
-   keyboard.splice(2,0,[{text:'📋 Copiar ID',copy_text:{text:String(chatId)}}]);
+   const labels={cv44_devices_0:'📱 Consultar aparelho',cv_consultar:'🔎 Consultas gerais',cv44_history_0:'📚 Histórico',cv44_link:'🔗 WhatsApp',cv_suporte:'💬 Ajuda e suporte'};
+   const used=new Set();
+   function row(...keys){
+    return keys.map(find).filter(Boolean).map(b=>{
+     used.add(b.callback_data);
+     return {...b,text:labels[b.callback_data]||b.text};
+    });
+   }
+   const keyboard=[
+    row('cv44_devices_0','cv_consultar').map(b=>({...b,style:'primary'})),
+    [{text:'🕘 Acompanhar consulta',callback_data:'cv44_track',style:'success'}],
+    row('cv44_history_0','cv_status'),
+    row('cv44_link','cv_suporte'),
+    row('cv_planos_grupo'),
+    row('cv_planos_individual').concat({text:'📋 Copiar ID',copy_text:{text:String(chatId)}}),
+    row('cv44_how','cva_home')
+   ].filter(r=>r.length);
+   for(const r of rows){
+    const extra=r.filter(b=>!used.has(b.callback_data));
+    if(extra.length)keyboard.push(extra);
+   }
    const slots={
     cv44_devices_0:['ESIM','WHATSAPP_SMS'],cv_consultar:['SERVICOS'],
-    cv44_history_0:['PEDIDOS'],cv_status:['PREMIUM'],cv44_link:['WHATSAPP'],
+    cv44_track:['PEDIDOS','SERVICOS'],cv44_history_0:['PEDIDOS'],cv_status:['PREMIUM'],cv44_link:['WHATSAPP'],
     cv_planos_individual:['PAGAR','PREMIUM'],cv44_how:['SERVICOS'],
     cv_suporte:['SUPORTE'],cv_planos_grupo:['PREMIUM'],cva_home:['ADMIN']
    };
