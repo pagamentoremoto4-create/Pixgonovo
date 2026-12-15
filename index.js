@@ -8768,7 +8768,7 @@ async function responderBotaoAdminTelegram(chatId, data) {
 const neonBot1=require('./neon-bot1')(app,ADMIN_TELEGRAM_ID,TELEGRAM_BOT_TOKEN,()=>tgBot,{
  getConfig,setConfig,
  customer: id=>get("SELECT * FROM revendas WHERE telegram_id=? AND status != 'REMOVIDA'",[String(id)]),
-
+ standard: (id,c)=>enviarMenuTelegram(id,c,true),
  async open(data,chatId,cliente){
   const from=tgJid(chatId);
   if(data==='admin_inicio'){if(String(chatId)!==String(ADMIN_TELEGRAM_ID))return;return enviarPainelAdminTelegram(chatId)}
