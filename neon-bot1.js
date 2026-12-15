@@ -44,7 +44,7 @@ module.exports=function install(app,admin,token,bot){
    const cmd=String(msg.text||'').trim().toLowerCase();
    if(!['/novo','/preview','/antigo'].includes(cmd))return false;
    if(cmd==='/antigo')await bot().sendMessage(owner,'Use /menu para abrir o menu original.');
-   else await bot().sendMessage(owner,'◆ Central Unlocker • Neon Premium\n\nPrévia exclusiva do administrador. O ID é real. Saldo, cadastro e compras são simulados.',{reply_markup:{inline_keyboard:[[{text:'✨ Abrir Neon Premium',web_app:{url}}]]}});
+   else await bot().sendMessage(owner,'◆ Central Unlocker • Aurora Premium\n\nPrévia exclusiva do administrador. O ID é real. Saldo, cadastro e compras são simulados.',{reply_markup:{inline_keyboard:[[{text:'✨ Abrir Aurora Premium',web_app:{url}}]]}});
    return true;
   },
   async callback(q){
