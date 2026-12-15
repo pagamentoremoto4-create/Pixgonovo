@@ -40,7 +40,8 @@ let jsQR = null;
 try { sharp = require('sharp'); } catch (e) { console.log('⚠️ sharp não instalado ainda. Leitura automática de QR eSIM ficará indisponível.'); }
 try { jsQR = require('jsqr'); } catch (e) { console.log('⚠️ jsqr não instalado ainda. Leitura automática de QR eSIM ficará indisponível.'); }
 let TelegramBot = null;
-let tgBot = null; // Instância global: o painel pode consultar com segurança durante a inicialização.
+let tgBot = null;
+const cuFX=require('./telegram-alerts');let cuAlerts; // Instância global: o painel pode consultar com segurança durante a inicialização.
 try { TelegramBot = require('node-telegram-bot-api'); } catch (e) { console.log('⚠️ node-telegram-bot-api não instalado ainda.'); }
 let TelegramClient = null, StringSession = null, NewMessage = null;
 try { ({ TelegramClient } = require('telegram')); ({ StringSession } = require('telegram/sessions')); ({ NewMessage } = require('telegram/events')); } catch (e) { console.log('⚠️ GramJS (pacote telegram) não instalado ainda. Consultas via conta Telegram ficarão indisponíveis.'); }
@@ -4697,7 +4698,7 @@ const esim38Restock=require('./esim-restock').createEsimRestock({run,get,all,fil
  defaultGroup:async()=>{try{return JSON.parse((await get('SELECT body FROM community_settings WHERE id=1'))?.body||'{}').tg_sales||'';}catch{return ''; }},
  customers:async()=>(await all("SELECT DISTINCT telegram_id FROM revendas WHERE status='ATIVA' AND telegram_id IS NOT NULL")).map(r=>r.telegram_id),
  purchaseUrl:async id=>integratedTelegram.context.run({mirror:false},async()=>{if(!esim38PrimaryUsername)esim38PrimaryUsername=(await tgBot.getMe()).username;if(!esim38PrimaryUsername)throw Error('Bot principal sem usuário.');return 'https://t.me/'+esim38PrimaryUsername+'?start=esim_'+Number(id);}),
- connected:()=>!!tgBot,send:(id,text,options)=>tgBot.sendMessage(id,text,options),
+ connected:()=>!!tgBot,send:(id,text,options)=>cuFX.run('estoque',()=>tgBot.sendMessage(id,text,options)),
  validateGroup:async id=>{if(!tgBot)throw Error('Telegram desconectado.');const chat=await tgBot.getChat(id);if(!['group','supergroup','channel'].includes(chat.type))throw Error('Selecione um grupo ou canal de avisos.');}
 });
 const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({run,get,all,bulk:esim38Bulk,restock:esim38Restock,
@@ -4896,7 +4897,8 @@ const COLUNA_AVISO_POR_TIPO = {
   FINALIZADO: 'finalizados',
   CANCELADO: 'cancelados'
 };
-async function enviarAvisoDestinatarios(tipo, texto) {
+async function enviarAvisoDestinatarios(...args){return cuFX.run('aviso',()=>cuOriginal_enviarAvisoDestinatarios(...args))}
+async function cuOriginal_enviarAvisoDestinatarios(tipo, texto) {
   const coluna = COLUNA_AVISO_POR_TIPO[String(tipo || 'NOVO_SERVICO').toUpperCase()];
   if (!coluna) return { total: 0, enviados: 0, falhas: 0 };
   const rows = await all(`SELECT * FROM destinatarios_avisos WHERE ativo=1 AND ${coluna}=1 ORDER BY id ASC`);
@@ -4932,7 +4934,8 @@ async function enviarAvisoDestinatarios(tipo, texto) {
 async function enviarParaAdmins(texto, tipo='NOVO_SERVICO') {
   return enviarAvisoDestinatarios(tipo, texto);
 }
-async function enviarMensagemRevendas({ texto, revendaId=null, imagemPath=null, enviarWhatsapp=true, enviarTelegram=true }) {
+async function enviarMensagemRevendas(...args){return cuFX.run('anuncio',()=>cuOriginal_enviarMensagemRevendas(...args))}
+async function cuOriginal_enviarMensagemRevendas({ texto, revendaId=null, imagemPath=null, enviarWhatsapp=true, enviarTelegram=true }) {
   const rows = revendaId
     ? await all('SELECT * FROM revendas WHERE id=? AND status="ATIVA"', [revendaId])
     : await all('SELECT * FROM revendas WHERE status="ATIVA"');
@@ -4987,7 +4990,8 @@ function mensagemCampanhaVariada(campanha) {
   const n = Number(campanha.ciclos_enviados || campanha.total_envios || 0);
   return `${aberturas[n % aberturas.length]}\n\n${base}`;
 }
-async function enviarCampanhaAnuncio(campanha) {
+async function enviarCampanhaAnuncio(...args){return cuFX.run('anuncio',()=>cuOriginal_enviarCampanhaAnuncio(...args))}
+async function cuOriginal_enviarCampanhaAnuncio(campanha) {
   const clientes = await all(`SELECT id,nome,whatsapp,jid,telegram_id FROM revendas WHERE status='ATIVA' ORDER BY id ASC`);
   const imagemPath = imagemCampanhaCentral(campanha);
   const texto = mensagemCampanhaVariada(campanha);
@@ -5160,7 +5164,8 @@ async function textoCampanhaPorCanal(campanha,canal){
   }
   return texto;
 }
-async function enviarTelegramCentral(campanha, texto, imagemPath) {
+async function enviarTelegramCentral(...args){return cuFX.run('anuncio',()=>cuOriginal_enviarTelegramCentral(...args))}
+async function cuOriginal_enviarTelegramCentral(campanha, texto, imagemPath) {
   if (!tgBot) throw new Error('Bot do Telegram não está conectado.');
   texto=await textoCampanhaPorCanal(campanha,'telegram');
   const clientes=await all(`SELECT telegram_id FROM revendas WHERE status='ATIVA' AND telegram_id IS NOT NULL AND TRIM(telegram_id)<>''`);
@@ -5177,7 +5182,8 @@ async function enviarTelegramCentral(campanha, texto, imagemPath) {
   }
   return {total,enviadas,falhas};
 }
-async function enviarUmGrupoCentral(campanha, grupoId, texto, imagemPath){
+async function enviarUmGrupoCentral(...args){return cuFX.run('anuncio',()=>cuOriginal_enviarUmGrupoCentral(...args))}
+async function cuOriginal_enviarUmGrupoCentral(campanha, grupoId, texto, imagemPath){
   texto=await textoCampanhaPorCanal(campanha,'whatsapp');
   const sessao=await sessaoParaAnuncios();
   if(!sessao?.socket||!sessao.conectado) throw new Error('Nenhum WhatsApp habilitado para Anúncios em Grupos está conectado.');
@@ -5922,6 +5928,7 @@ async function processarMensagemTelegram(msg){
  const prev=telegramStockQueue40.get(id)||Promise.resolve(),job=prev.catch(()=>{}).then(()=>processarMensagemTelegramInterna40(msg));telegramStockQueue40.set(id,job);const clean=()=>{if(telegramStockQueue40.get(id)===job)telegramStockQueue40.delete(id);};job.then(clean,clean);return job;
 }
 async function processarMensagemTelegramInterna40(msg) {
+  if(await cuAlerts?.command(msg))return;
   if(await neonBot1.command(msg))return;
   if(msg?.chat?.type!=='private')return;
   if(await premium.adminMessage(msg))return;
@@ -8680,7 +8687,8 @@ async function verClienteTG(chatId,id){const x=await get('SELECT * FROM revendas
 async function menuMensagensTG(chatId){return tgBot.sendMessage(chatId,'📢 *MENSAGENS LIVRES*\n\nEscolha por onde deseja enviar:',{parse_mode:'Markdown',reply_markup:{inline_keyboard:[[{text:'WhatsApp',callback_data:'admmsg_canal_wa'},{text:'Telegram',callback_data:'admmsg_canal_tg'}],[{text:'WhatsApp + Telegram',callback_data:'admmsg_canal_ambos'}],[{text:'📦 Anunciar produto agora',callback_data:'admcamp_escolher'}],[{text:'⬅️ Painel',callback_data:'admin_inicio'}]]}})}
 async function menuBannersTG(chatId){const rows=await all('SELECT * FROM banners_catalogo ORDER BY id DESC');const kb=[[{text:'➕ Novo banner',callback_data:'admban_novo'}]];rows.forEach(x=>kb.push([{text:`${x.ativo?'✅':'⛔'} ${x.nome}`,callback_data:`admban_${x.id}`}])) ;kb.push([{text:'⬅️ Painel',callback_data:'admin_inicio'}]);return tgBot.sendMessage(chatId,'🖼️ *BANNERS*\n\nCadastre imagens para reutilizar em anúncios.',{parse_mode:'Markdown',reply_markup:{inline_keyboard:kb}})}
 async function verBannerTG(chatId,id){const x=await get('SELECT * FROM banners_catalogo WHERE id=?',[id]);if(!x)return tgBot.sendMessage(chatId,'❌ Banner não encontrado.');const fp=caminhoImagemCampanha(x.imagem);const opts={caption:`🖼️ *${x.nome}*\n\n${x.legenda||''}`,parse_mode:'Markdown',reply_markup:{inline_keyboard:[[{text:'📣 Enviar agora',callback_data:`admban_send_${id}`}],[{text:'🗑️ Excluir',callback_data:`admban_del_${id}`}],[{text:'⬅️ Banners',callback_data:'admin_banners'}]]}};if(fp&&fs.existsSync(fp))return tgBot.sendPhoto(chatId,fs.createReadStream(fp),opts);return tgBot.sendMessage(chatId,opts.caption,opts)}
-async function transmitirTodosTG(texto,imagem=null,canais={whatsapp:true,telegram:true}){const cs=await all('SELECT * FROM revendas WHERE status="ATIVA" OR status IS NULL');let total=0,enviadas=0,falhas=0;const fp=caminhoImagemCampanha(imagem);for(const c of cs){if(canais.whatsapp){const numero=c.whatsapp||c.numero||jidToNumber(c.jid||'');if(numero){total++;try{if(fp&&fs.existsSync(fp))await enviarImagemWhatsApp(numero,fp,texto);else await enviarWhatsAppTexto(numero,texto);enviadas++}catch(e){falhas++}}}if(canais.telegram&&c.telegram_id&&tgBot){total++;try{if(fp&&fs.existsSync(fp))await tgBot.sendPhoto(String(c.telegram_id),fs.createReadStream(fp),{caption:texto});else await tgBot.sendMessage(String(c.telegram_id),texto);enviadas++}catch(e){falhas++}}await new Promise(r=>setTimeout(r,100))}return{total,enviadas,falhas}}
+async function transmitirTodosTG(...args){return cuFX.run('anuncio',()=>cuOriginal_transmitirTodosTG(...args))}
+async function cuOriginal_transmitirTodosTG(texto,imagem=null,canais={whatsapp:true,telegram:true}){const cs=await all('SELECT * FROM revendas WHERE status="ATIVA" OR status IS NULL');let total=0,enviadas=0,falhas=0;const fp=caminhoImagemCampanha(imagem);for(const c of cs){if(canais.whatsapp){const numero=c.whatsapp||c.numero||jidToNumber(c.jid||'');if(numero){total++;try{if(fp&&fs.existsSync(fp))await enviarImagemWhatsApp(numero,fp,texto);else await enviarWhatsAppTexto(numero,texto);enviadas++}catch(e){falhas++}}}if(canais.telegram&&c.telegram_id&&tgBot){total++;try{if(fp&&fs.existsSync(fp))await tgBot.sendPhoto(String(c.telegram_id),fs.createReadStream(fp),{caption:texto});else await tgBot.sendMessage(String(c.telegram_id),texto);enviadas++}catch(e){falhas++}}await new Promise(r=>setTimeout(r,100))}return{total,enviadas,falhas}}
 async function relatoriosTG(chatId){const [p,c,e,v]=await Promise.all([get('SELECT COUNT(*) qtd FROM pedidos'),get('SELECT COUNT(*) qtd FROM revendas'),get("SELECT COUNT(*) qtd FROM esim_estoque WHERE status='DISPONIVEL'"),get("SELECT COALESCE(SUM(valor),0) total FROM pagamentos WHERE status='approved' OR status='PAGO'")]);return tgBot.sendMessage(chatId,`📊 *RELATÓRIOS*\n\n📋 Pedidos: ${p?.qtd||0}\n👥 Clientes: ${c?.qtd||0}\n📥 Estoque disponível: ${e?.qtd||0}\n💰 Pagamentos: ${brl(v?.total||0)}`,{parse_mode:'Markdown',reply_markup:adminVoltar()})}
 async function configuracoesTG(chatId){const ai=await getConfig('ia_ativa','0');return tgBot.sendMessage(chatId,`⚙️ *CONFIGURAÇÕES*\n\n🤖 IA: ${ai==='1'?'Ativada':'Desativada'}\n🌐 Painel: ${BASE_URL||'-'}\n🔐 Admin ID: ${ADMIN_TELEGRAM_ID||'não definido'}`,{parse_mode:'Markdown',reply_markup:{inline_keyboard:[[{text:'💾 Fazer backup',callback_data:'admin_backup'}],[{text:'⬅️ Painel',callback_data:'admin_inicio'}]]}})}
 
@@ -8763,7 +8771,7 @@ const neonBot1=require('./neon-bot1')(app,ADMIN_TELEGRAM_ID,TELEGRAM_BOT_TOKEN,(
  standard: (id,c)=>enviarMenuTelegram(id,c,true),
  async open(data,chatId,cliente){
   const from=tgJid(chatId);
-  if(data==='admin_inicio')return enviarPainelAdminTelegram(chatId);
+  if(data==='admin_inicio'){if(String(chatId)!==String(ADMIN_TELEGRAM_ID))return;return enviarPainelAdminTelegram(chatId)}
   if(!await communityHub.access(chatId))return;
   if(data==='menu_assinatura_premium')return premium.list(from,cliente,true);
   if(data==='hero_sms_apps')return heroTelegramApps(chatId,null,from,cliente);
@@ -8850,7 +8858,9 @@ async function iniciarTelegram() {
     console.log('ℹ️ Bot Telegram já estava iniciado.');
     return;
   }
-  tgBot = integratedTelegram.wrap(new TelegramBot(TELEGRAM_BOT_TOKEN||'0:INTEGRATED_PLACEHOLDER',{polling:!!TELEGRAM_BOT_TOKEN}));
+  const cuPrimary = new TelegramBot(TELEGRAM_BOT_TOKEN||'0:INTEGRATED_PLACEHOLDER',{polling:!!TELEGRAM_BOT_TOKEN});
+  cuAlerts=await cuFX.install(cuPrimary,{getConfig,setConfig,admin:ADMIN_TELEGRAM_ID,auto:!!TELEGRAM_BOT_TOKEN});
+  tgBot=integratedTelegram.wrap(cuPrimary);
   tgBot.on('polling_error', (erro) => {
     console.log('❌ TELEGRAM POLLING:', erro?.message || erro);
   });
@@ -14152,7 +14162,7 @@ const whatsAppUiTest=createWhatsAppUiTest({run,get,all,html:safeHtml,qrBuffer:co
 });
 whatsAppUiTest.mount(app,page);
 const customerBilling=createCustomerBilling({run,get,all,filename:DB_PATH,legacyMode:modalidadeServicoRevenda,esimMode:modalidadeEsimRevenda,html:safeHtml,brl});
-const communityHub=createHub({run,get,all,adminId:ADMIN_TELEGRAM_ID,bot:()=>tgBot,
+const communityHub=createHub({run,get,all,adminId:ADMIN_TELEGRAM_ID,bot:()=>cuFX.hub(tgBot),
  socket:async()=> (await sessaoParaAnuncios())?.socket||null,groups:listarGruposAnuncios,
  excludeCustomer:async(id,row)=>{if(row?.cliente_jid&&mirrorRealId(tgIdFromJid(row.cliente_jid)))return true;const r=id?await get('SELECT telegram_id FROM revendas WHERE id=?',[id]):null;return !!mirrorRealId(r?.telegram_id);},links:communityPurchaseLinks,orderPayload:communityOrderPayload,adLinks:async c=>communityPurchaseLinks(communityCampaignPayload(c))});
 const consultaVipCampaign=require('./consultavip-campaign').create({run,get,all,getConfig,setConfig,DATA_DIR,assets:require('./consultavip-art.json'),community:communityHub,artFiles:()=>consultaVipAdverts.files(),adTexts:require('./consultavip-adverts').texts});

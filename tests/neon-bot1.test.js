@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),test=require('node:test'),crypto=requ
 const install=require('../neon-bot1');
 const posts={},store=new Map(),calls=[];
 let button;
-const api={getConfig:(k,d)=>store.get(k)||d,setConfig:(k,v)=>store.set(k,v),customer:async()=>({telegram_id:71,saldo:24.35,nome:'Teste'}),standard:async()=>{button=undefined},open:async(action,id)=>calls.push([action,id])};
+const api={getConfig:(k,d)=>store.get(k)||d,setConfig:(k,v)=>store.set(k,v),customer:async id=>({telegram_id:id,status:"ATIVA",saldo:24.35,nome:'Teste'}),standard:async()=>{button=undefined},open:async(action,id)=>calls.push([action,id])};
 const menu=install({get(){},post(k,fn){posts[k]=fn}},'71','mock',()=>({answerCallbackQuery:async()=>{},sendMessage:async(_,text,opts)=>{button=opts?.reply_markup.inline_keyboard[0][0]}}),api);
 const msg=(id,text,type='private')=>menu.command({from:{id},chat:{id,type},text});
 const callback=(id,data,type='private')=>menu.callback({id:'id',data,from:{id},message:{chat:{id,type}}});
@@ -14,20 +14,25 @@ function sample(id,time=now){
  return new URLSearchParams({hash,...data}).toString();
 }
 const post=(path,body)=>posts['/bot1/neon'+path]({body},{set(){},status(n){return {send:()=>n}},send:html=>html});
-test('Bot 1: padrão, isolamento do administrador e retorno',async()=>{
- assert.equal(await msg(71,'/menu'),false);
- assert.equal(await msg(72,'/novo'),false);assert.equal(await msg(71,'/novo','group'),false);
- assert.equal(await menu.home(71),false);
- await callback(72,'nitro:premium');await callback(71,'nitro:premium','group');assert.equal(store.size,0);
- assert.equal(button,undefined);
- for(const c of ['/novo','/preview']){assert(await msg(71,c));assert.equal(button.web_app.url,'https://pixgonovo.onrender.com/bot1/neon')}
- await callback(71,'nitro:premium');assert.equal(await menu.home(71),true);assert.equal(await menu.home(72),false);
- assert(await msg(71,'/antigo'));assert.equal(button,undefined);assert.equal(await menu.home(71),false);
- assert.equal(await menu.callback({data:'menu_esim'}),false);
+test('Nitro por conta, com retorno individual',async()=>{
+ assert(await menu.home(71));assert(await menu.home(72))
+ assert.equal(await menu.home(2**52+72),false)
+ assert.equal(await msg(71,'/novo','group'),false)
+ await msg(72,'/antigo');assert.equal(await menu.home(72),false);assert(await menu.home(71))
+ await callback(72,'nitro:premium');assert(await menu.home(72))
+ await callback(71,'nitro:standard');assert.equal(await menu.home(71),false);assert(await menu.home(72))
+ const html=await post('',{initData:sample(72)})
+ assert.match(html,/id="clientId">72</);assert(!html.includes("admin_inicio"));assert(!html.includes("'Admin'"))
+ const script=html.split('<script>')[1].split('</script>')[0];new Function(script)
+ const ticket=JSON.parse(script.match(/const profile=(.*?);/)[1]).ticket
+ await msg(71,'/antigo')
+ assert.equal(await post('/open',{ticket,action:'admin_inicio'}),403)
+ assert.equal(await post('/open',{ticket,action:'menu_conta'}),'ok')
+ assert.deepEqual(calls.pop(),['menu_conta',72])
 });
 test('Perfil autenticado, saldo da conta e ações de navegação',async()=>{
  const open=initData=>post('',{initData});
- for(const v of [undefined,'',sample(72),sample(71,now-600)])assert.equal(await open(v),403);
+ for(const v of [undefined,'',sample(71,now-600)])assert.equal(await open(v),403);
  const html=await open(sample(71));assert.match(html,/id="clientId">71</);assert.match(html,/data:video\/mp4;base64,/);assert(!html.includes('__TELEGRAM_ID__'));assert(html.includes('24,35'));
  const script=html.split('<script>')[1].split('</script>')[0];new Function(script);
  const ticket=JSON.parse(script.match(/const profile=(.*?);\n/)[1]).ticket;
