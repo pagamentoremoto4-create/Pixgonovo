@@ -9862,7 +9862,7 @@ async function mostrarCategoriasEsim(from,cliente,message=null,offset=0){
  if(from.startsWith('tg:')){
   const title='📱 *Comprar eSIM*\n\n'+(groups.length?'Escolha uma categoria':'Nenhuma oferta disponível no momento.');
   const render=(custom)=>atualizarCardTelegram(from.slice(3),message,title,[
-   ...groups.map(g=>[tgBtn(g.nome,`esim_cat32_${g.id}`,'primary',custom?'TG_ICON_ESIM':'',esimCategoryIcon(g.nome))]),
+   ...groups.map(g=>[tgBtn(g.nome,`esim_cat32_${g.id}`,'primary','',esimCategoryIcon(g.nome))]),
    [tgBtn('Voltar','menu_voltar','danger',custom?'TG_ICON_VOLTAR':'','⬅️')]
   ]);
   try { await carregarVisualTelegram(); }
