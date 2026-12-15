@@ -46,7 +46,7 @@ module.exports=function install(app,admin,token,bot,api){
     [b('Pedidos','menu_historico','PEDIDOS','📦','box'),b('Suporte','menu_suporte','SUPORTE','🎧','horn')],
    ]
    if(!account&&owner(id))rows.push([b('Administração','admin_inicio','ADMIN','🔐','gear','danger')])
-   return {inline_keyboard:rows}
+   return {inline_keyboard:rows.flat().map(button=>[button])}
   }
   async function send(simple){
    const reply_markup=keyboard(simple)

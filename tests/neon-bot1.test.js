@@ -16,6 +16,7 @@ test('Nitro no chat, vídeo aprovado, dados individuais, sem links',async()=>{
  assert.equal(sent[1].file,'clip')
  for(const s of sent){
   assert(s.caption.includes('25,65'));assert(s.caption.includes('ID  <code>'+s.id+'</code>'));assert.equal(s.parse_mode,'HTML');assert(!s.caption.includes('NITRO'));assert(s.caption.includes('A&amp;B&lt;'))
+  assert(s.reply_markup.inline_keyboard.every(row=>row.length===1))
   const rows=s.reply_markup.inline_keyboard.flat()
   assert(rows.every(b=>!b.url&&!b.web_app))
   assert(!rows.some(b=>b.copy_text))
@@ -28,6 +29,7 @@ test('Nitro no chat, vídeo aprovado, dados individuais, sem links',async()=>{
 test('Minha conta e serviços usam os fluxos do Bot 1',async()=>{
  const {tap,sent,calls}=fixture()
  await tap(72,'account')
+ assert(sent[0].reply_markup.inline_keyboard.every(row=>row.length===1))
  const buttons=sent[0].reply_markup.inline_keyboard.flat()
  assert(!buttons.some(b=>b.copy_text));assert(sent[0].text.includes('<code>72</code>'))
  for(const action of ['menu_pagar','menu_cadastrar_pix','menu_vincular_whatsapp','menu_conta']){
