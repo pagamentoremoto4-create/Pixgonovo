@@ -2,7 +2,7 @@
 const {tx}=require('./esim-fulfillment');
 const {validatePurchase,cents}=require('./esim-pix-debt');
 const {snapshot}=require('./esim-offers');
-const safeQty=n=>Number.isSafeInteger(Number(n))&&Number(n)>=1&&Number(n)<=100;
+const safeQty=(n,limit=100)=>Number.isSafeInteger(Number(n))&&Number(n)>=1&&Number(n)<=limit;
 function createEsimBulk(d){let ready;
  async function init(){if(!ready)ready=(async()=>{
   await d.prepare?.();
@@ -14,7 +14,7 @@ function createEsimBulk(d){let ready;
   await d.run("UPDATE esim38_legacy_ready SET state='uncertain' WHERE state='sending'");
   await d.run("UPDATE esim38_units SET state='uncertain',error='Envio interrompido. Confira antes de reenviar o mesmo QR.' WHERE state='sending'");
  })().catch(e=>{ready=null;throw e});return ready;}
- function context(x){if(!String(x.key||'').startsWith('bulk38:')||!safeQty(x.quantity)||!Number.isSafeInteger(Number(x.planId))||!Number(x.customerId)||!x.jid||!Number.isFinite(Number(x.total))||cents(x.total)<=0)throw Error('Compra em quantidade inválida.');return {...x,quantity:Number(x.quantity),planId:Number(x.planId),customerId:Number(x.customerId),totalCents:cents(x.total),ddd:String(x.ddd||'')};}
+ function context(x){if(!String(x.key||'').startsWith('bulk38:')||!safeQty(x.quantity,x.stockOnly?Number.MAX_SAFE_INTEGER:100)||!Number.isSafeInteger(Number(x.planId))||!Number(x.customerId)||!x.jid||!Number.isFinite(Number(x.total))||cents(x.total)<=0)throw Error('Compra em quantidade inválida.');return {...x,quantity:Number(x.quantity),planId:Number(x.planId),customerId:Number(x.customerId),totalCents:cents(x.total),ddd:String(x.ddd||'')};}
  function match(h,x){return h&&h.customer_id===x.customerId&&h.jid===x.jid&&h.plan_id===x.planId&&h.ddd===x.ddd&&h.quantity===x.quantity&&h.total_cents===x.totalCents;}
  async function reserve(input){await init();const x=context(input);return tx(d.filename,async({get,run})=>{
   const old=await get('SELECT * FROM esim38_checkouts WHERE checkout_key=?',[x.key]);if(old){if(!match(old,x))throw Error('Esta reserva pertence a outra compra.');return old;}
@@ -25,7 +25,7 @@ function createEsimBulk(d){let ready;
    const stock=await get("SELECT * FROM esim_estoque WHERE plano_id=? AND status='DISPONIVEL' AND (?='' OR COALESCE(ddd,'')=?) ORDER BY id LIMIT 1",[x.planId,x.ddd,x.ddd]);if(!stock)break;
    const r=await run("UPDATE esim_estoque SET status='RESERVADO',reserva_token=?,reservado_por=?,reservado_em=CURRENT_TIMESTAMP WHERE id=? AND status='DISPONIVEL'",[x.key,x.jid,stock.id]);if(!r.changes)throw Error('Estoque ocupado. Tente novamente.');claimed++;
   }
-  if(claimed<x.quantity&&!manual)throw Error('Estoque insuficiente para esta quantidade. Nenhuma cobrança foi realizada.');
+  if(claimed<x.quantity&&(input.stockOnly||!manual))throw Error('Estoque insuficiente para esta quantidade. Nenhuma cobrança foi realizada.');
   const unit=x.totalCents/x.quantity;if(!Number.isSafeInteger(unit))throw Error('Preço unitário divergente.');
   await run('INSERT INTO esim38_checkouts(checkout_key,customer_id,jid,plan_id,ddd,quantity,total_cents,unit_cents,expires_at) VALUES(?,?,?,?,?,?,?,?,?)',[x.key,x.customerId,x.jid,x.planId,x.ddd,x.quantity,x.totalCents,unit,expires]);return get('SELECT * FROM esim38_checkouts WHERE checkout_key=?',[x.key]);
  });}
