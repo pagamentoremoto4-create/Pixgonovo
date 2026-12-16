@@ -56,14 +56,22 @@ function create(d){
    }
   }catch(e){await bot.sendMessage(q.from.id,'⚠️ '+String(e.message).slice(0,220));}finally{locks.delete(lock);}return true;
  }
- async function claim(c,target,send){const round=Math.max(0,Number(c.ciclos_enviados)||0);const row=await d.run("INSERT OR IGNORE INTO consultavip57_outbox(campaign_id,round,destination,state) VALUES(?,?,?,'sending')",[c.id,round,target]);if(!row.changes)return {duplicate:1};try{const r=await send();await d.run("UPDATE consultavip57_outbox SET state='sent' WHERE campaign_id=? AND round=? AND destination=?",[c.id,round,target]);return r&&r.total!==undefined?r:{enviadas:1,total:1};}catch(e){await d.run("UPDATE consultavip57_outbox SET state='uncertain',error=? WHERE campaign_id=? AND round=? AND destination=?",[String(e.message).slice(0,160),c.id,round,target]);return {falhas:1,total:1};}}
+ async function claim(c,target,send){const round=Math.max(0,Number(c.ciclos_enviados)||0);const row=await d.run("INSERT OR IGNORE INTO consultavip57_outbox(campaign_id,round,destination,state) VALUES(?,?,?,'sending')",[c.id,round,target]);if(!row.changes)return {duplicate:1};try{const r=await send();await d.run("UPDATE consultavip57_outbox SET state='sent' WHERE campaign_id=? AND round=? AND destination=?",[c.id,round,target]);return r&&r.total!==undefined?r:{enviadas:1,total:1};}catch(e){await d.run("UPDATE consultavip57_outbox SET state='uncertain',error=? WHERE campaign_id=? AND round=? AND destination=?",['Falha sem confirmação',c.id,round,target]);return {falhas:1,total:1};}}
  async function extras(c,text,image){
   const x=await settings();let total=0,enviadas=0,falhas=0;const detalhes=[];
   const add=(r,label)=>{total+=Number(r.total||0);enviadas+=Number(r.enviadas||0);falhas+=Number(r.falhas||0);detalhes.push(label+': '+(r.duplicate?'já processado':`${r.enviadas||0} enviado(s), ${r.falhas||0} falha(s)`));};
   if(x.status)add(await claim(c,'status',async()=>{const r=await d.status(text,image);return {total:r.enviados+r.falhas,enviadas:r.enviados,falhas:r.falhas};}),'Status');
   const send=(bot,id)=>image?d.sendPhoto(bot,id,image,{caption:text,reply_markup:button}):bot.sendMessage(id,text,{reply_markup:button});
   if(x.clients){let recipients=[];try{recipients=await d.recipients();}catch(e){falhas++;total++;}const seen=new Set();for(const r of recipients){const id=String(r.id);if(!/^[1-9]\d*$/.test(id)||seen.has(id))continue;seen.add(id);add(await claim(c,'client:'+id,()=>send(r.bot,id)),'Telegram');await d.wait(250);}}
-  if(x.central){let centers=[];try{centers=await d.centers();}catch(e){falhas++;total++;}const seen=new Set();for(const r of centers){const id=String(r.id);if(!id||seen.has(id))continue;seen.add(id);add(await claim(c,'central:'+id,()=>send(r.bot,id)),'Central de avisos');}}
+  const routed=new Set();
+  if(d.publicAds){
+   add(await d.publicAds(c,text,image),'Central e Canal Oficial');
+   const conf=await d.publicConfig();
+   routed.add(require('./official-channel').id);
+   if(conf.tg_sales)routed.add(String(conf.tg_sales));
+   if(Number(c.community_tg_ads)&&conf.tg_ads)routed.add(String(conf.tg_ads));
+  }
+  if(x.central){let centers=[];try{centers=await d.centers();}catch(e){falhas++;total++;}const seen=new Set();for(const r of centers){const id=String(r.id);if(!id||routed.has(id)||seen.has(id))continue;seen.add(id);add(await claim(c,'central:'+id,()=>send(r.bot,id)),'Central de avisos');}}
   return {total,enviadas,falhas,detalhes:[`Status → clientes Telegram → central de avisos. ${enviadas} enviados; ${falhas} falhas.`]};
  }
  function mount(app,page,html){

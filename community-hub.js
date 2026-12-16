@@ -21,9 +21,10 @@ function createHub(d){
  await d.run(`CREATE TABLE IF NOT EXISTS community_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,event_key TEXT NOT NULL,slot TEXT NOT NULL,destination TEXT NOT NULL,body TEXT NOT NULL,fingerprint TEXT NOT NULL,sent_fingerprint TEXT,ref TEXT,state TEXT NOT NULL DEFAULT 'pending',attempts INTEGER DEFAULT 0,error TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(event_key,slot,destination))`);
  // An interrupted send may have reached the provider. Require human review, never blind replay.
  await d.run("UPDATE community_outbox SET state=CASE WHEN body=? AND ref IS NOT NULL THEN 'retry' ELSE 'uncertain' END,error='Envio interrompido; confira o destino antes de reenviar.' WHERE state='sending'",[JSON.stringify({action:'delete'})]);
+ await d.run('CREATE TABLE IF NOT EXISTS community_retry(id INTEGER PRIMARY KEY,due INTEGER NOT NULL)');
  await migratePublicPolicy();
  })().catch(e=>{ready=null;throw e});return ready;}
- async function config(){await init();const c={enabled:false,required:false,...JSON.parse((await d.get('SELECT body FROM community_settings WHERE id=1'))?.body||'{}')};return {...c,officialSales:c.tg_ads==='-1001923840588'&&c.officialSales!==false};}
+ async function config(){await init();const c={enabled:false,required:false,...JSON.parse((await d.get('SELECT body FROM community_settings WHERE id=1'))?.body||'{}')};return {...c,officialSales:!!(d.officialChannel||c.tg_ads==='-1001923840588')&&c.officialSales!==false};}
  async function hasTable(name){return !!await d.get("SELECT name FROM sqlite_master WHERE type='table' AND name=?",[name]);}
  const sources={pedido:'pedidos',hero:'hero_sms_orders',consulta:'consulta_assinatura_pagamentos'};
  async function baseline(){for(const [s,t]of Object.entries(sources)){const n=await hasTable(t)?Number((await d.get(`SELECT MAX(id) n FROM ${t}`))?.n||0):0;await d.run('INSERT OR IGNORE INTO community_baselines VALUES(?,?)',[s,n]);}}
@@ -41,7 +42,7 @@ function createHub(d){
  if(c.required&&(!c.tg_sales||!/^https:\/\/t.me\/[A-Za-z0-9_+/-]+$/.test(c.invite)))throw Error('Informe o grupo Telegram de vendas e seu link de entrada t.me.');
  if(c.enabled&&!c.tg_sales&&!c.wa_sales)throw Error('Selecione pelo menos um grupo de vendas.');
  if(c.enabled&&!old.enabled)await baseline();
- if(old.officialSales&&(!c.officialSales||c.tg_ads!==old.tg_ads)){
+ if(old.officialSales&&(!c.officialSales||(!d.officialChannel&&c.tg_ads!==old.tg_ads))){
   await d.run("DELETE FROM community_baselines WHERE source LIKE 'official:%'");
   await d.run("UPDATE community_outbox SET state='removed' WHERE slot='tg_official' AND ref IS NULL AND state IN ('retry','pending')");
  }
@@ -54,7 +55,10 @@ function createHub(d){
  async function takeIntent(id){const r=await d.get('SELECT payload FROM community_intents WHERE user_id=?',[String(id)]);await d.run('DELETE FROM community_intents WHERE user_id=?',[String(id)]);return r?.payload;}
  async function links(payload){return d.links(payload);}
  async function enqueue(key,slot,destination,body){await init();const b=JSON.stringify(body),f=digest(b);await d.run(`INSERT INTO community_outbox(event_key,slot,destination,body,fingerprint) VALUES(?,?,?,?,?) ON CONFLICT(event_key,slot,destination) DO UPDATE SET body=excluded.body,fingerprint=excluded.fingerprint,state=CASE WHEN community_outbox.state IN ('sent','pending','retry') AND community_outbox.fingerprint<>excluded.fingerprint THEN 'pending' ELSE community_outbox.state END`,[key,slot,destination,b,f]);}
- function saleText(p){return `🔓 CENTRALUNLOCKER\n✅ Compra realizada\n\n📦 ${p.service}\n👤 ${p.name}${p.contact?'\n📞 '+p.contact:''}`;}
+ function saleText(p){
+  const category=p.payload==='hero'?'Número SMS':p.payload==='consulta'||/^premium_/.test(p.payload)?'Assinatura':/^esim_/.test(p.payload)||/^eSIM\b/i.test(p.service)?'eSIM':'Serviço digital';
+  return '🔓 CENTRALUNLOCKER\n✅ Compra realizada\n\n📦 '+category;
+ }
  function publicBody(p,url){return p.canceled?{action:'delete'}:{text:saleText(p),url:url||''};}
  async function migratePublicPolicy(){
   // Upgrade existing public posts as well as pending ones; never change financial tables.
@@ -69,7 +73,7 @@ function createHub(d){
    // An orphaned price-bearing row must not be published without a trusted event.
    if(!p){if(/💰|R\$|Pedido cancelado|Crédito devolvido/.test(old.text||'')){const body=JSON.stringify({action:'delete'});await d.run("UPDATE community_outbox SET body=?,fingerprint=?,state=?,error=? WHERE id=?",[body,digest(body),row.ref?'pending':row.state==='uncertain'?'uncertain':'removed',row.ref?null:'Aviso antigo sem referência: confira e remova manualmente no destino.',row.id]);}continue;}
    const body=JSON.stringify(publicBody(p,old.url)),fingerprint=digest(body);
-   if(row.body===body)continue;
+   if(row.body===body||(!p.canceled&&row.state==='sent'&&!/💰|R\$/.test(old.text||'')))continue;
    const state=p.canceled&&!row.ref?(row.state==='uncertain'?'uncertain':'removed'):
     row.state==='dismissed'?'dismissed':row.state==='uncertain'&&!row.ref?'uncertain':'pending';
    await d.run('UPDATE community_outbox SET body=?,fingerprint=?,state=?,error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',
@@ -94,7 +98,7 @@ function createHub(d){
  await d.run('INSERT OR REPLACE INTO community_events(event_key,body) VALUES(?,?)',[key,JSON.stringify(p)]);
  if(p.canceled){await removePublicPosts(key);return;}
  if(!c.enabled||!groups)return;
- for(const slot of ['tg_sales','wa_sales'])if(c[slot]){const l=await links(p.payload);await enqueue(key,slot,c[slot],publicBody(p,slot==='tg_sales'?l.telegram:l.whatsapp));}
+ for(const slot of ['tg_sales','wa_sales'])if(c[slot]&&!(slot==='tg_sales'&&c[slot]===d.officialChannel)){const l=await links(p.payload);await enqueue(key,slot,c[slot],publicBody(p,slot==='tg_sales'?l.telegram:l.whatsapp));}
  }
  async function collect(){const c=await config();if(c.enabled)await baseline();
  for(const [source,t]of Object.entries(sources)){if(!await hasTable(t))continue;const b=(await d.get('SELECT last_id FROM community_baselines WHERE source=?',[source]))?.last_id||0;
@@ -113,13 +117,17 @@ function createHub(d){
  if(p.canceled&&!await d.get('SELECT event_key FROM community_events WHERE event_key=?',[key]))continue;
  const official=floor!=null&&r.id>floor;
  if(official&&(source!=='pedido'||Number(r.cobrado)>0)&&!p.canceled&&!p.refunded&&!/ESTORN|REFUND|CANCEL|REJEIT|FALH|FAILED/i.test(r.status)){
+  if(!c.enabled&&d.officialChannel&&c.tg_sales&&c.tg_sales!==d.officialChannel){
+   const link=(await links(p.payload)).telegram;
+   if(link)await enqueue(key,'tg_sales',c.tg_sales,publicBody(p,link));
+  }
   const existing=await d.get("SELECT id FROM community_outbox WHERE event_key=? AND slot='tg_official'",[key]);
   if(!existing){
    const product=/^(menu|hero|consulta|(?:esim|premium|servico)_\d+)$/.test(p.payload)?p.payload:'menu';
    const label=source==='hero'?'Número SMS':source==='consulta'||product.startsWith('premium_')?'Assinatura':product.startsWith('esim_')||/^eSIM\b/i.test(p.service)?'eSIM':'Serviço digital';
    const link=(await links(product)).telegram;
    if(/^https:\/\/t\.me\/[a-zA-Z0-9_]+(?:\?start=[a-zA-Z0-9_-]+)?$/.test(link||'')){
-    await enqueue(key,'tg_official',c.tg_ads,{text:'✅ NOVA VENDA REALIZADA\n\n📦 '+label+'\n\nConfira as opções disponíveis no bot.',url:link});
+    await enqueue(key,'tg_official',d.officialChannel||c.tg_ads,{text:'✅ NOVA VENDA REALIZADA\n\n📦 '+label+'\n\nConfira as opções disponíveis no bot.',url:link});
    }
   }
  }
@@ -135,20 +143,29 @@ function createHub(d){
  if(row.slot.startsWith('tg_')){const bot=d.bot();if(!bot)throw Object.assign(Error('Telegram desconectado.'),{beforeSend:true});const text=body.text;
  const buttons=body.url?{reply_markup:{inline_keyboard:[[{text:row.slot==='tg_official'?'🛒 Comprar agora':'🛒 Comprar também',url:body.url}]]}}:{reply_markup:{inline_keyboard:[]}};
  if(old){await bot.editMessageText(text,{chat_id:row.destination,message_id:old.message_id,disable_web_page_preview:true,...buttons});return old;}
- const m=body.image?await bot.sendPhoto(row.destination,body.image,{caption:text.slice(0,1024),...buttons}):await bot.sendMessage(row.destination,text,{disable_web_page_preview:true,...buttons});return {message_id:m.message_id};}
+ const m=body.image?await bot.sendPhoto(row.destination,body.image,{caption:text.slice(0,1024),...buttons}):await bot.sendMessage(row.destination,text,{disable_web_page_preview:true,...buttons});if(!m?.message_id)throw Error('Envio sem confirmação');return {message_id:m.message_id};}
  const sock=await d.socket();if(!sock)throw Object.assign(Error('WhatsApp desconectado.'),{beforeSend:true});const text=body.text+(body.url?'\n\n🛒 Comprar também: '+body.url:'');
  if(old){await sock.sendMessage(row.destination,{text,edit:old.key});return old;}
  const m=await sock.sendMessage(row.destination,body.image?{image:fs.readFileSync(body.image),caption:text}:{text});if(!m?.key)throw Error('WhatsApp não retornou a referência da mensagem.');return {key:m.key};}
- async function flush(){const c=await config();for(const row of await d.all("SELECT * FROM community_outbox WHERE state IN ('pending','retry') ORDER BY id LIMIT 30")){
+ async function flush(){const c=await config();for(const row of await d.all("SELECT * FROM community_outbox WHERE state IN ('pending','retry') AND id NOT IN (SELECT id FROM community_retry WHERE due>?) ORDER BY attempts,id LIMIT 30",[Date.now()])){
  const deleting=JSON.parse(row.body).action==='delete';
- if(row.slot!=='tg_official'&&!c.enabled&&!row.event_key.startsWith('ad:')&&!row.ref&&!deleting)continue;
+ if(row.slot!=='tg_official'&&!(row.slot==='tg_sales'&&d.officialChannel&&c.officialSales)&&!c.enabled&&!row.event_key.startsWith('ad:')&&!row.ref&&!deleting)continue;
  if(row.slot==='tg_official'){
-  if(!deleting&&(!c.officialSales||c.tg_ads!==row.destination))continue;
+  if(!deleting&&(!c.officialSales||(d.officialChannel||c.tg_ads)!==row.destination))continue;
+ }else if(row.slot==='tg_public'){
+  if(![c.tg_sales,d.officialChannel,c.tg_ads].includes(row.destination)){
+   await d.run("UPDATE community_outbox SET state='removed',error='Destino alterado' WHERE id=? AND state IN ('pending','retry')",[row.id]);
+   continue;
+  }
  }else if(c[row.slot]!==row.destination&&!(deleting&&row.ref))continue;
  if(deleting&&!row.ref){if(row.state!=='uncertain')await d.run("UPDATE community_outbox SET state='removed',error=NULL WHERE id=?",[row.id]);continue;}
  const claim=await d.run("UPDATE community_outbox SET state='sending',attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND state IN ('pending','retry') AND fingerprint=?",[row.id,row.fingerprint]);if(!claim.changes)continue;
  try{const ref=await send(row);await d.run("UPDATE community_outbox SET ref=?,sent_fingerprint=?,state=CASE WHEN fingerprint=? THEN ? ELSE 'pending' END,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",[JSON.stringify(ref),row.fingerprint,row.fingerprint,deleting?'removed':'sent',row.id]);}
- catch(e){const code=e.response?.body?.error_code||e.response?.statusCode;let state=e.beforeSend?'retry':code===429?'retry':code>=400&&code<500?'failed':deleting?'retry':'uncertain';if(/message is not modified/i.test(e.message)){state='sent';}
+ catch(e){const code=Number(e.response?.body?.error_code||e.response?.statusCode)||0;let state=e.beforeSend?'retry':code===429?'retry':code>=400&&code<500?'failed':deleting?'retry':'uncertain';if(/message is not modified/i.test(e.message)){state='sent';}
+ if(state==='retry'){
+  const seconds=Math.max(30,Number(e.response?.body?.parameters?.retry_after)||0,Math.min(900,2**Math.min(10,row.attempts)));
+  await d.run('INSERT OR REPLACE INTO community_retry VALUES(?,?)',[row.id,Date.now()+seconds*1000]);
+ }
  await d.run('UPDATE community_outbox SET state=?,error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[state,state==='sent'?null:(deleting?'Falha ao remover aviso; verifique permissões e prazo da plataforma. Resultado: ':'Falha no envio; verifique conexão e permissões. Resultado: ')+(code||state),row.id]);}
  }}
  async function tick(){if(busy)return;busy=true;try{await collect();await flush();}finally{busy=false;}}
@@ -159,8 +176,33 @@ function createHub(d){
   try{const status=await require('./welcome').welcome(d,config);if(status)console.log('CHANNEL_WELCOME',status);welcomeDone=['done','pinned','uncertain'].includes(status);}
   catch(e){console.log('CHANNEL_WELCOME error',e.response?.body?.error_code||'unavailable');}finally{welcomeBusy=false;}
  }
- function start(){if(timer)return;timer=setInterval(()=>{publishWelcome();return tick().catch(e=>console.log('COMMUNITY_WORKER',e.message))},30000);timer.unref();}
- async function ads(campaign,text,image){const c=await config();for(const s of ['tg_ads','wa_ads'])if(Number(campaign['community_'+s])===1){if(!c[s])throw Error('Configure o destino em Canais e vendas.');const l=await d.adLinks(campaign);const round=campaign.community_round||campaign.proximo_envio||campaign.ultimo_envio||'manual';await enqueue('ad:'+campaign.id+':'+round,s,c[s],{text,url:s==='tg_ads'?l.telegram:l.whatsapp,image:image||null});}return {total:0,enviadas:0,falhas:0,detalhes:['Canais públicos: envio registrado na fila.']};}
+ function start(){if(timer)return;timer=setInterval(()=>{publishWelcome();return tick().catch(e=>console.log('COMMUNITY_WORKER','unavailable'))},30000);timer.unref();}
+ async function checkPublic(){
+  const c=await config();
+  for(const [slot,id] of [['tg_ads',d.officialChannel],['tg_sales',c.tg_sales]]){
+   const status=!id?'missing':await validate(slot,id).then(()=> 'ready',()=> 'unavailable');
+   console.log('PUBLIC_ROUTES',slot,status);
+  }
+  console.log('PUBLIC_ROUTES sales',c.officialSales?'enabled':'disabled');
+ }
+ async function ads(campaign,text,image){
+  const c=await config();
+  const destinations=new Set(d.officialChannel?[c.tg_sales,d.officialChannel].filter(Boolean):[]);
+  if(Number(campaign.community_tg_ads)&&c.tg_ads)destinations.add(c.tg_ads);
+  const round=campaign.community_round||campaign.proximo_envio||campaign.ultimo_envio||'manual';
+  const key='ad:'+campaign.id+':'+round;
+  const l=await d.adLinks(campaign);
+  for(const id of destinations){
+   const slot=d.officialChannel?'tg_public':'tg_ads';
+   if(await d.get("SELECT id FROM community_outbox WHERE event_key=? AND destination=? AND slot IN ('tg_public','tg_ads')",[key,id]))continue;
+   await enqueue(key,slot,id,{text,url:l.telegram,image:image||null});
+  }
+  if(Number(campaign.community_wa_ads)){
+   if(!c.wa_ads)throw Error('Configure o destino em Canais e vendas.');
+   await enqueue(key,'wa_ads',c.wa_ads,{text,url:l.whatsapp,image:image||null});
+  }
+  return {total:0,enviadas:0,falhas:0,detalhes:['Destinos Telegram na fila: '+destinations.size]};
+ }
  function mount(app,page){const wrap=fn=>async(req,res)=>{try{await init();await fn(req,res);}catch(e){res.status(400).send(page('Canais e vendas',`<p>${html(e.message)}</p><a href="/admin/comunidade">Voltar</a>`));}};
  app.get('/admin/comunidade',wrap(async(req,res)=>{const c=await config();let groups=[];try{groups=await d.groups();}catch(_){}const rows=await d.all('SELECT id,event_key,slot,state,attempts,error,updated_at FROM community_outbox ORDER BY id DESC LIMIT 80');const field=s=>`<label>${slots[s]}</label>${s==='wa_sales'?`<select name="${s}"><option value="">Desativado</option>${!groups.some(g=>g.id===c[s])&&c[s]?`<option selected>${html(c[s])}</option>`:''}${groups.map(g=>`<option value="${html(g.id)}" ${g.id===c[s]?'selected':''}>${html(g.nome)}</option>`).join('')}</select>`:`<input name="${s}" value="${html(c[s]||'')}" placeholder="${s.startsWith('tg')?'ID negativo ou @canal':'Link whatsapp.com/channel/... ou JID @newsletter'}">`}`;
  res.send(page('Canais e vendas',`<h1>Canais e vendas</h1><p>Configure quatro destinos separados. O bot Telegram deve ser administrador. No WhatsApp, utilize a sessão habilitada para anúncios. Salvar valida permissões sem publicar mensagens.</p><form method="post" action="/admin/comunidade">${Object.keys(slots).map(field).join('')}<input type="hidden" name="officialForm" value="1"><label><input type="checkbox" name="officialSales" ${c.officialSales?'checked':''}> Publicar novas vendas anônimas no CentralUnlocker Oficial</label><p>Disponível com o canal oficial configurado. Apenas categoria e botão de compra, sem dados do cliente ou valores.</p><label>Link de entrada no grupo Telegram</label><input name="invite" value="${html(c.invite||'')}" placeholder="https://t.me/+..."><label><input type="checkbox" name="enabled" ${c.enabled?'checked':''}> Publicar novas vendas confirmadas nos grupos</label><br><label><input type="checkbox" name="required" ${c.required?'checked':''}> Exigir entrada no grupo Telegram para novas compras</label><button>Validar e salvar</button></form><h2>Exemplo público</h2><pre>${html(saleText({service:'Número WhatsApp SMS',name:maskName('Adriano Silva'),contact:maskPhone('5575999991234'),key:'hero:21'}))}</pre><p>As recargas não são publicadas. Nenhum pedido antigo será anunciado ao ativar. Configure os canais de anúncios nas campanhas.</p><h2>Testar destinos</h2><p>Cada botão abaixo envia uma mensagem de teste ao destino configurado.</p>${Object.keys(slots).map(s=>`<form method="post" action="/admin/comunidade/teste/${s}"><button ${c[s]?'':'disabled'}>Enviar teste: ${slots[s]}</button></form>`).join('')}<h2>Fila e histórico</h2><p>uncertain: confira a mensagem no destino antes de autorizar reenvio. Os avisos públicos não mostram valores. Cancelamentos removem o aviso original; falhas de remoção ficam visíveis aqui.</p><table><tr><th>Evento</th><th>Destino</th><th>Estado</th><th>Tentativas</th><th>Detalhe</th><th>Ação</th></tr>${rows.map(r=>`<tr><td>${html(r.event_key)}</td><td>${html(r.slot)}</td><td>${html(r.state)}</td><td>${r.attempts}</td><td>${html(r.error||r.updated_at)}</td><td>${['uncertain','failed'].includes(r.state)?`<form method="post" action="/admin/comunidade/fila/${r.id}"><button name="action" value="retry">Reenviar após conferir</button><button name="action" value="dismiss">Arquivar sem reenviar</button></form>`:''}</td></tr>`).join('')}</table><a href="/admin/anuncios">Campanhas</a>`));}));
@@ -168,7 +210,7 @@ function createHub(d){
  app.post('/admin/comunidade/teste/:slot',wrap(async(req,res)=>{const c=await config(),s=req.params.slot;if(!slots[s]||!c[s])throw Error('Destino não configurado.');await validate(s,c[s]);await send({slot:s,destination:c[s],body:JSON.stringify({text:'🔓 CENTRALUNLOCKER — Teste de conexão. Nenhuma compra foi realizada.'})});res.redirect('/admin/comunidade');}));
  app.post('/admin/comunidade/fila/:id',wrap(async(req,res)=>{if(!['retry','dismiss'].includes(req.body.action))throw Error('Ação inválida.');await d.run("UPDATE community_outbox SET state=?,error=NULL WHERE id=? AND state IN ('failed','uncertain')",[req.body.action==='retry'?'pending':'dismissed',Number(req.params.id)]);res.redirect('/admin/comunidade');}));
  }
- return {init,config,save,validate,access,takeIntent,record,collect,enqueue,flush,tick,start,ads,mount,stop:()=>clearInterval(timer)};
+ return {init,checkPublic,config,save,validate,access,takeIntent,record,collect,enqueue,flush,tick,start,ads,mount,stop:()=>clearInterval(timer)};
 }
 module.exports={createHub,maskName,maskPhone,target,member,allowedCallback};
 

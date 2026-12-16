@@ -9,12 +9,12 @@ test('masking hides customer identity and rejects JIDs as contact',()=>{assert.e
 test('destination types preserve negative Telegram IDs and WhatsApp JIDs',()=>{assert.equal(target('tg_sales','-100200'),'-100200');assert.equal(target('wa_sales','123-456@g.us'),'123-456@g.us');assert.equal(target('wa_ads','123@newsletter'),'123@newsletter');assert.throws(()=>target('tg_sales','123456'));assert.throws(()=>target('wa_sales','55750000'));});
 test('membership supports restricted members and rejects departed users',()=>{assert(member({status:'member'}));assert(member({status:'restricted',is_member:true}));for(const status of ['left','kicked','restricted'])assert.equal(member({status}),false);});
 test('paid order controls stay accessible; new purchases need membership',()=>{for(const s of ['hero_sms_orders','hero_sms_status_21','hero_sms_codes_21_0','hero_sms_finish_confirm_21','hero_sms_replace_21','hero_sms_cancel_21','menu_historico','menu_suporte','esim_manual_2'])assert(allowedCallback(s),s);for(const s of ['hero_sms_buy_1','hero_sms_cat_whatsapp','prem_buy_12_x','esim_pay_saldo_1'])assert.equal(allowedCallback(s),false,s);});
-test('activation skips historical sales; unpaid and deposits are not announced',async t=>{const f=await fixture(t);await f.run("INSERT INTO pedidos(id,cobrado,status,revenda_id,valor) VALUES(1,1,'FINALIZADO',1,25)");await f.hub.save(f.settings);await f.run("INSERT INTO pedidos(id,cobrado,status,revenda_id,valor) VALUES(2,0,'PENDENTE',1,25)");await f.hub.tick();assert.equal(f.calls.length,0);await f.run('UPDATE pedidos SET cobrado=1 WHERE id=2');await f.hub.tick();assert.equal(f.calls.length,1);assert.match(f.calls[0][2],/Ad\*\*\* Si\*\*\*/);assert(!f.calls[0][2].includes('5575999991234'));assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,100);});
+test('activation skips historical sales; unpaid and deposits are not announced',async t=>{const f=await fixture(t);await f.run("INSERT INTO pedidos(id,cobrado,status,revenda_id,valor) VALUES(1,1,'FINALIZADO',1,25)");await f.hub.save(f.settings);await f.run("INSERT INTO pedidos(id,cobrado,status,revenda_id,valor) VALUES(2,0,'PENDENTE',1,25)");await f.hub.tick();assert.equal(f.calls.length,0);await f.run('UPDATE pedidos SET cobrado=1 WHERE id=2');await f.hub.tick();assert.equal(f.calls.length,1);assert.doesNotMatch(f.calls[0][2],/Adriano|Ad\*|Si\*|📞|👤/);assert(!f.calls[0][2].includes('5575999991234'));assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,100);});
 test('duplicate scans send once; cancellation and refund delete original',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.run("INSERT INTO pedidos(id,cobrado,status,revenda_id,valor,servico_nome) VALUES(5,1,'FINALIZADO',1,25,'eSIM')");await f.hub.tick();await f.hub.tick();assert.equal(f.calls.length,1);await f.run("UPDATE pedidos SET status='CANCELADO',estornado=1 WHERE id=5");await f.hub.tick();assert.equal(f.calls[1][0],'delete');assert.equal(f.calls[1][1],'-100200');assert.equal(f.calls[1][2],1);assert.equal((await f.get('SELECT state FROM community_outbox')).state,'removed');});
 test('Hero requires receipt, excludes external/test and never exposes purchased number or OTP',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.run("INSERT INTO hero_sms_orders VALUES(19,1,'saldo','number_received','none',25,'5518981976165','999888','123')");await f.hub.tick();assert.equal(f.calls.length,0);await f.run('INSERT INTO hero_sms_wallet_debits VALUES(19)');await f.hub.tick();assert.equal(f.calls.length,1);assert(!f.calls[0][2].includes('5518981976165'));assert(!f.calls[0][2].includes('999888'));await f.run("INSERT INTO hero_sms_orders VALUES(20,1,'external','number_received','none',25,'123','456','456')");await f.run('INSERT INTO hero_sms_wallet_debits VALUES(20)');await f.hub.tick();assert.equal(f.calls.length,1);});
 test('membership prompt retains intent and admin access, read errors fail closed',async t=>{const f=await fixture(t);await f.hub.save({...f.settings,required:true,invite:'https://t.me/+example'});f.setMember({status:'left'});assert.equal(await f.hub.access(123,'hero'),false);assert.equal(await f.hub.takeIntent(123),'hero');assert.equal(await f.hub.access(77),true);f.setMember({status:'member'});assert.equal(await f.hub.access(123),true);f.setConnected(false);assert.equal(await f.hub.access(123),false);});
 test('ambiguous send is held across scans and process restart',async t=>{const f=await fixture(t);await f.hub.save(f.settings);f.setError(Error('timeout'));await f.hub.record('pedido:1',{name:'Cliente',amount:25});await f.hub.flush();await f.hub.flush();assert.equal(f.calls.length,1);assert.equal((await f.get('SELECT state FROM community_outbox')).state,'uncertain');const again=createHub(f.deps);await again.init();await again.flush();assert.equal(f.calls.length,1);});
-test('disconnected transport can retry without losing or duplicating sale',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.hub.record('pedido:1',{name:'Cliente',amount:25});f.setConnected(false);await f.hub.flush();assert.equal((await f.get('SELECT state FROM community_outbox')).state,'retry');f.setConnected(true);await f.hub.flush();await f.hub.flush();assert.equal(f.calls.length,1);});
+test('disconnected transport can retry without losing or duplicating sale',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.hub.record('pedido:1',{name:'Cliente',amount:25});f.setConnected(false);await f.hub.flush();assert.equal((await f.get('SELECT state FROM community_outbox')).state,'retry');f.setConnected(true);await f.hub.flush();assert.equal(f.calls.length,0);await f.run("UPDATE community_retry SET due=0");await f.hub.flush();await f.hub.flush();assert.equal(f.calls.length,1);});
 test('interrupted in-flight sends require review on restart',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.hub.record('pedido:1',{amount:25});await f.run("UPDATE community_outbox SET state='sending'");const again=createHub(f.deps);await again.init();assert.equal((await f.get('SELECT state FROM community_outbox')).state,'uncertain');await again.flush();assert.equal(f.calls.length,0);});
 test('sales use both groups, advertisements only explicit channels',async t=>{const f=await fixture(t);await f.hub.save({...f.settings,wa_sales:'123@g.us',tg_ads:'-100100',wa_ads:'123@newsletter'});await f.hub.record('pedido:4',{amount:25});await f.hub.flush();assert.deepEqual(f.calls.map(c=>c[1]),['-100200','123@g.us']);await f.hub.ads({id:1,community_tg_ads:0},'Promoção');assert.equal((await f.all('SELECT * FROM community_outbox')).length,2);await f.hub.ads({id:1,community_tg_ads:1,community_wa_ads:1},'Promoção');await f.hub.flush();assert.deepEqual(f.calls.slice(2).map(c=>c[1]),['-100100','123@newsletter']);assert(!f.calls[2][2].includes('t.me/'));assert.match(f.calls[2][3].reply_markup.inline_keyboard[0][0].url,/start=hero/);});
 test('settings validate destination type and group invitation before enabling gate',async t=>{const f=await fixture(t);await assert.rejects(f.hub.save({...f.settings,tg_sales:'-100100'}),/grupo/);await assert.rejects(f.hub.save({...f.settings,required:true,invite:'javascript:alert(1)'}),/t.me/);assert.equal((await f.hub.config()).required,false);assert.equal(f.calls.length,0);});
@@ -81,3 +81,79 @@ test('welcome uses official channel once and retries only pin',async t=>{
  assert.equal(await f.hub.access(222,'canal_suporte'),false)
  assert.equal(f.calls[1][1],222)
 })
+
+const official=require('../official-channel');
+async function dual(t){
+ const f=await fixture(t);
+ const hub=createHub({...f.deps,officialChannel:official.id});
+ await hub.init();
+ await f.run("INSERT INTO community_settings VALUES(1,?)",[JSON.stringify({tg_sales:'-100200',tg_ads:official.id})]);
+ return {...f,hub};
+}
+test('manual e agendado usam a mesma fila e separam rodadas',async t=>{
+ const f=await dual(t);
+ for(const round of ['manual','2026-12-20','2026-12-21']){
+  const c={id:1,community_tg_ads:1,proximo_envio:round};
+  await Promise.all([f.hub.ads(c,'Oferta'),f.hub.ads(c,'Oferta')]);
+  await Promise.all([f.hub.flush(),f.hub.flush()]);
+  await f.hub.ads(c,'Oferta');await f.hub.flush();
+ }
+ for(const id of [official.id,'-100200'])assert.equal(f.calls.filter(c=>c[1]===id).length,3);
+ assert.equal(f.calls.length,6);
+});
+test('venda confirmada sem identificação e remoção nos dois destinos',async t=>{
+ const f=await dual(t);await f.hub.tick();
+ await f.run("INSERT INTO pedidos(id,cobrado,status,servico_nome,valor) VALUES(7,0,'PENDENTE','eSIM CLIENTE 998877',40)");
+ await f.hub.tick();assert.equal(f.calls.length,0);
+ await f.run("UPDATE pedidos SET cobrado=1,status='FINALIZADO'");
+ await f.hub.tick();await f.hub.tick();
+ assert.equal(f.calls.length,2);
+ for(const c of f.calls)assert.doesNotMatch(c[2],/CLIENTE|998877|40|📞|👤/);
+ await f.run("UPDATE pedidos SET estornado=1");await f.hub.tick();
+ assert.equal(f.calls.filter(c=>c[0]==='delete').length,2);
+});
+test('falha incerta não gera repetição nem grava a mensagem de erro bruta',async t=>{
+ const f=await dual(t);await f.hub.ads({id:99},'Oferta');
+ f.setError(Error('sensitive-example'));await f.hub.flush();f.setError(null);
+ await f.hub.flush();assert.equal(f.calls.length,2);
+ for(const r of await f.all('SELECT * FROM community_outbox')){
+  assert.equal(r.state,'uncertain');assert.doesNotMatch(r.error,/sensitive-example/);
+ }
+});
+test('reposição usa o mesmo texto mesmo se o saldo mudar entre envios',async t=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'restock-'));
+ const filename=path.join(dir,'test.db'),db=new sqlite3.Database(filename);
+ t.after(()=>new Promise(resolve=>db.close(()=>{fs.rmSync(dir,{recursive:true});resolve()})));
+ const query=method=>(sql,p=[])=>new Promise((resolve,reject)=>db[method](sql,p,function(e,row){e?reject(e):resolve(method==='run'?this:row)}));
+ const run=query('run'),calls=[];
+ await run('CREATE TABLE esim_planos(id INTEGER,ativo INTEGER,nome_plano TEXT,internet TEXT)');
+ await run("INSERT INTO esim_planos VALUES(1,1,'teste','5GB')");
+ await run('CREATE TABLE esim_estoque(plano_id INTEGER,status TEXT)');
+ await run("INSERT INTO esim_estoque VALUES(1,'DISPONIVEL')");
+ const queue=require('../esim-restock').createEsimRestock({
+  filename,run,get:query('get'),all:query('all'),officialChannel:official.id,
+  getConfig:async()=>JSON.stringify({followSales:false,group:official.id}),
+  defaultGroup:async()=>'-100200',customers:async()=>[],connected:()=>true,
+  purchaseUrl:async()=>'https://t.me/shop_bot?start=esim_1',wait:async()=>{},
+  send:async(id,text)=>{calls.push([id,text]);await run("INSERT INTO esim_estoque VALUES(1,'DISPONIVEL')");return {message_id:calls.length}}
+ });
+ await queue.record('batch',1,1);await queue.record('batch',1,1);
+ await queue.materialize();await queue.flush();await queue.flush();
+ assert.equal(calls.length,2);assert.equal(calls[0][1],calls[1][1]);
+ assert.deepEqual(new Set(calls.map(c=>c[0])),new Set([official.id,'-100200']));
+});
+test('limite do Telegram pausa apenas o destino afetado',async t=>{
+ const f=await dual(t);
+ const bot=f.deps.bot(),original=bot.sendMessage;
+ let first=true;
+ bot.sendMessage=async(...args)=>{
+  if(first){first=false;throw {response:{body:{error_code:429,parameters:{retry_after:90}}}};}
+  return original(...args);
+ };
+ await f.hub.ads({id:5},'Oferta');await f.hub.flush();await f.hub.flush();
+ assert.equal(f.calls.length,1);
+ assert.ok((await f.get('SELECT due FROM community_retry')).due>Date.now()+80000);
+ await f.run('UPDATE community_retry SET due=0');await f.hub.flush();
+ assert.equal(new Set(f.calls.map(c=>c[1])).size,2);
+});
