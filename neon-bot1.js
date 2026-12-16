@@ -37,12 +37,65 @@ function movie(){
  }
  return clip
 }
+const startEmoji={menu_esim:'📶',hero_sms_apps:'✉️',menu_assinatura_premium:'👑',menu_servicos:'🔑',account:'👛',menu_historico:'🛍️',menu_suporte:'🎧',admin_inicio:'🛡️'}
+function startSticker(index){
+ const art=require('./menu-art')
+ const doc=art.render(['phone','sms','crown','key','user','orders','headset','shield'][index])
+ const layer=doc.layers[0]
+ const prop=k=>({a:0,k})
+ function shape(points,hex){
+  const v=points.map(([x,y])=>[(x-32)*8,(y-32)*8]),z=v.map(()=>[0,0])
+  return {ty:'gr',it:[{ty:'sh',ks:prop({v,i:z,o:z,c:true})},
+   {ty:'fl',c:prop(hex.match(/../g).map(x=>parseInt(x,16)/255).concat(1)),o:prop(100),r:1},
+   {ty:'tr',p:prop([0,0]),a:prop([0,0]),s:prop([100,100]),r:prop(0),o:prop(100)}]}
+ }
+ const box=(x,y,w,h,c)=>shape([[x,y],[x+w,y],[x+w,y+h],[x,y+h]],c)
+ if(index===0)layer.shapes=[0,1,2,3].map(i=>box(6+14*i,42-11*i,10,12+11*i,i===3?'ffdf76':'ffffff'))
+ if(index===1)layer.shapes=[shape([[6,18],[32,38],[58,18],[58,24],[32,44],[6,24]],'276abe'),box(6,14,52,36,'ffffff')]
+ if(index===4)layer.shapes=[box(37,29,22,13,'ffcf5a'),box(7,18,48,34,'ff76aa'),shape([[8,19],[44,8],[44,19]],'ffffff')]
+ if(index===5)layer.shapes=[box(25,34,33,22,'ffcf5a'),box(31,24,4,12,'ffffff'),box(48,24,4,12,'ffffff'),box(31,23,21,4,'ffffff'),box(6,20,30,31,'ff76aa'),box(12,10,4,11,'ffffff'),box(26,10,4,11,'ffffff'),box(12,8,18,4,'ffffff')]
+ if([0,1,4,5].includes(index))layer.ks.s=art.render('crown').layers[0].ks.s
+ return require('node:zlib').gzipSync(JSON.stringify(doc))
+}
+async function loadStartIcons(client,admin){
+ const name='PixGoMenu_v1_by_'+(await client.getMe()).username
+ let set
+ try{set=await client.getStickerSet(name)}catch(e){
+  if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
+  const formData={name,user_id:String(admin),title:'PixGo • Menu',sticker_type:'custom_emoji'}
+  formData.stickers=JSON.stringify(Object.values(startEmoji).map((emoji,i)=>{
+   const field='menu'+i
+   formData[field]={value:startSticker(i),options:{filename:field+'.tgs',contentType:'application/x-tgsticker'}}
+   return {sticker:'attach://'+field,format:'animated',emoji_list:[emoji]}
+  }))
+  await client._request('createNewStickerSet',{formData})
+  set=await client.getStickerSet(name)
+ }
+ const ids={}
+ for(const [key,emoji] of Object.entries(startEmoji)){
+  const sticker=set.stickers.find(s=>s.is_animated&&s.emoji?.replace(/️/g,'')===emoji.replace(/️/g,''))
+  if(!sticker?.custom_emoji_id)throw Error('incomplete')
+  ids[key]=sticker.custom_emoji_id
+ }
+ console.log('PIXGO_MENU animated 8/8')
+ return ids
+}
 module.exports=function install(app,admin,token,bot,api){
  const retired=(_,res)=>res.status(410).send('Volte à conversa e envie /menu.')
  app.get('/bot1/neon',retired)
  for(const p of ['/bot1/neon','/bot1/neon/open'])app.post(p,retired)
  const owner=id=>String(id)===String(admin)
- let fileId
+ let fileId,startIds={},loading=false
+ function prepareStart(){
+  if(loading||startIds.account)return
+  loading=true
+  Promise.resolve().then(()=>loadStartIcons(bot(),admin)).then(ids=>{startIds=ids}).catch(e=>{
+   console.warn('PIXGO_MENU fallback',String(e.response?.body?.description||e.name).slice(0,120))
+   setTimeout(()=>{loading=false},60000).unref()
+  })
+ }
+ setTimeout(prepareStart,10000).unref()
+
  async function customer(id){
   const c=await api.customer(id)
   return c&&String(c.telegram_id)===String(id)&&c.status==='ATIVA'?c:null
@@ -54,11 +107,14 @@ module.exports=function install(app,admin,token,bot,api){
   const money=Number(c.saldo||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
   const clientId=String(id)
   const text=account?'👤 MINHA CONTA\n\nOlá, '+name+'!\nID  <code>'+id+'</code>   •   Saldo  '+money:
-   'Olá, <b>'+name+'</b>! 👋\n🆔 ID do cliente · <code>'+clientId+'</code>\n💰 Saldo · <b>'+money+'</b>'
+   '<b>Menu inicial</b> · Escolha uma opção\nOlá, <b>'+name+'</b>! 👋\n🆔 ID do cliente · <code>'+clientId+'</code>\n💰 Saldo · <b>'+money+'</b>'
+  if(!account)prepareStart()
   function keyboard(simple){
    function b(label,action,key,fallback,emoji,style='primary'){
     const callback_data='nitro:'+action
-    if(simple)return {text:fallback+' '+label,callback_data}
+    if(!account)fallback=startEmoji[action]||fallback
+    if(simple)return {text:fallback+' '+label,callback_data,style}
+    if(!account&&startIds[action])return {text:label,callback_data,style,icon_custom_emoji_id:startIds[action]}
     const symbol={menu_esim:'phone',hero_sms_apps:'sms',menu_assinatura_premium:'crown',menu_servicos:'key',account:'user',menu_historico:'orders',menu_suporte:'headset',esim_after_list_0:'chip',admin_inicio:'shield',home:'back',menu_pagar:'wallet',menu_conta:'user'}[action]
     if(symbol&&panel[symbol])return {text:label,callback_data,style,icon_custom_emoji_id:panel[symbol]}
     const btn=api.button(label,callback_data,style,'TG_ICON_'+key,fallback)
@@ -73,15 +129,14 @@ module.exports=function install(app,admin,token,bot,api){
    ]:[
     [b('Comprar eSIM','menu_esim','ESIM','📲','cart','success')],
     [b('Receber SMS','hero_sms_apps','WHATSAPP_SMS','💬','bell')],
-    [b('Assinaturas','menu_assinatura_premium','PREMIUM','👑','rocket')],
+    [b('Assinatura Premium','menu_assinatura_premium','PREMIUM','👑','rocket')],
     [b('Desbloqueios','menu_servicos','SERVICOS','⚙️','gear')],
     [b('Minha conta','account','CARTEIRA','👤','pix')],
     [b('Meus pedidos','menu_historico','PEDIDOS','📦','box')],
     [b('Suporte','menu_suporte','SUPORTE','🎧','horn')],
    ]
    if(!account&&owner(id))rows.push([b('Administração','admin_inicio','ADMIN','🔐','gear','danger')])
-   if(account)return {inline_keyboard:rows.flat().map(button=>[button])}
-   return {inline_keyboard:[... [0,2,4].map(i=>[...rows[i],...rows[i+1]]),...rows.slice(6)]}
+   return {inline_keyboard:rows.flat().map(button=>[button])}
   }
   async function send(simple){
    const reply_markup=keyboard(simple)
