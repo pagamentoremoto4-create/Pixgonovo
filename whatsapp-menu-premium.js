@@ -36,26 +36,33 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
     if(row.description===row.title)delete row.description;
    }
    const flow=content.viewOnceMessage.message.interactiveMessage.nativeFlowMessage;
+   // Keep the same business metadata as Android, but use a direct interactive message.
+   content={interactiveMessage:content.viewOnceMessage.message.interactiveMessage};
    flow.messageVersion=1;
    flow.buttons=[{name:'single_select',buttonParamsJson:JSON.stringify(params)}];
   }
-  const kind=iphone?'ios_card':prepared.map(b=>b.name).join(',');diagnostic('SENDING',{kind,image:header.hasMediaAttachment,session:String(session.id)});
+  const kind=iphone?'ios_direct':prepared.map(b=>b.name).join(',');diagnostic('SENDING',{kind,image:header.hasMediaAttachment,session:String(session.id)});
   const envelope=sdk.generateWAMessageFromContent(destination,sdk.proto.Message.fromObject(content),{userJid:session.socket.user?.id});
   let stop=()=>{};
   if(iphone&&session.socket.ev?.on){
    const ev=session.socket.ev;
    const pending=new Promise(resolve=>{
-    let timer;
+    let timer,serverAccepted=false;
     const update=changes=>{
      for(const item of changes){
       if(item.key?.id!==envelope.key.id)continue;
       const status=item.update?.status;
-      if(status===0||status>=2){stop();resolve(status);break;}
+      if(status===0){stop();resolve(0);break;}
+      if(status>=3&&/:\d+@/.test(item.key.remoteJid||'')){
+       diagnostic('IOS_LINKED_ACK',{status});continue;
+      }
+      if(status>=3){stop();resolve(status);break;}
+      if(status===2)serverAccepted=true;
      }
     };
     stop=()=>{clearTimeout(timer);ev.off('messages.update',update);};
     ev.on('messages.update',update);
-    timer=setTimeout(()=>{stop();resolve(null);},5000);
+    timer=setTimeout(()=>{stop();resolve(serverAccepted?2:null);},1500);
 
    });
    let receipt;
