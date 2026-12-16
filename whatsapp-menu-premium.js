@@ -28,45 +28,24 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
   if(payload)await d.run('INSERT INTO whatsapp_menu_cards(token,phone,session_id,context_hash,payload,created_ms,expires_ms) VALUES(?,?,?,?,?,?,?)',[token,phone,String(session.id),contextHash(context),JSON.stringify(payload),stamp,stamp+30*60*1000]);
   let header={hasMediaAttachment:false};if(imageBuffer||(imagePath&&fs.existsSync(imagePath))){try{const media=await sdk.prepareWAMessageMedia({image:imageBuffer||fs.readFileSync(imagePath)},{upload:session.socket.waUploadToServer});header={hasMediaAttachment:true,imageMessage:media.imageMessage};}catch(_){if(imageBuffer)return {handled:false};diagnostic('PHOTO_UNAVAILABLE',{kind:payload?'list':'copy'});}}
   const prepared=buttons(token);let content={viewOnceMessage:{message:{messageContextInfo:{deviceListMetadata:{},deviceListMetadataVersion:2},interactiveMessage:{header,body:{text:String(body).slice(0,5000)},footer:{text:footer},nativeFlowMessage:{buttons:prepared,messageParamsJson:'{}'}}}}};
-  const traditional=context?.etapa==='hub_menu'&&prepared.length===1&&prepared[0].name==='single_select'&&
+  const iphone=context?.etapa==='hub_menu'&&prepared.length===1&&prepared[0].name==='single_select'&&
    !!await d.get('SELECT 1 AS active FROM whatsapp_menu_compat WHERE phone=?',[phone]);
-  if(traditional){
+  if(iphone){
    const params=JSON.parse(prepared[0].buttonParamsJson);
-   const sections=params.sections.map(section=>({
-    title:section.title,rows:section.rows.map(({id,title,description})=>({
-     rowId:id,title,...(description&&description!==title?{description}:{})
-    }))
-   }));
-   content={listMessage:{title:'CENTRALUNLOCKER',description:String(body),buttonText:params.title,
-    listType:1,footerText:footer,sections}};
-   header={hasMediaAttachment:false};
+   for(const section of params.sections)for(const row of section.rows){
+    if(row.description===row.title)delete row.description;
+   }
+   // Send the interactive card directly, outside the view-once envelope.
+   content={interactiveMessage:{header,body:{text:String(body)},footer:{text:footer},
+    nativeFlowMessage:{messageVersion:1,buttons:[{name:'single_select',buttonParamsJson:JSON.stringify(params)}]}}};
   }
-  const kind=traditional?'listMessage':prepared.map(b=>b.name).join(',');diagnostic('SENDING',{kind,image:header.hasMediaAttachment,session:String(session.id)});
+  const kind=iphone?'ios_card':prepared.map(b=>b.name).join(',');diagnostic('SENDING',{kind,image:header.hasMediaAttachment,session:String(session.id)});
   const envelope=sdk.generateWAMessageFromContent(destination,sdk.proto.Message.fromObject(content),{userJid:session.socket.user?.id});
-  try{await session.socket.relayMessage(destination,envelope.message,{messageId:envelope.key.id,...(traditional?{}:{additionalNodes:[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{name:'mixed',v:'9'}}]}]}]})});if(payload)await d.run("UPDATE whatsapp_menu_cards SET state='sent',message_id=? WHERE token=? AND state='ready'",[envelope.key.id,token]);diagnostic('SENT',{kind,image:header.hasMediaAttachment,id:envelope.key.id,edit:false});return {handled:true,reference:{transport:'whatsapp',key:envelope.key,sessionId:session.id,sentAt:stamp},token};}
+  try{await session.socket.relayMessage(destination,envelope.message,{messageId:envelope.key.id,additionalNodes:[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{name:iphone?'single_select':'mixed',v:iphone?'1':'9'}}]}]}]});if(payload)await d.run("UPDATE whatsapp_menu_cards SET state='sent',message_id=? WHERE token=? AND state='ready'",[envelope.key.id,token]);diagnostic('SENT',{kind,image:header.hasMediaAttachment,id:envelope.key.id,edit:false});return {handled:true,reference:{transport:'whatsapp',key:envelope.key,sessionId:session.id,sentAt:stamp},token};}
   catch(_){diagnostic('SEND_FAILED',{kind,image:header.hasMediaAttachment});if(payload)await d.run("UPDATE whatsapp_menu_cards SET state='failed',error='Envio não confirmado; texto usado como alternativa.' WHERE token=?",[token]);return {handled:false};}
  }
  async function list(phone,{body,options,context,page=0,imagePath=null,search=true}){if(!await enabled(phone)||!options?.length)return {handled:false};const presentation=await settings();if(presentation.listFormat!=='with_image'){if(imagePath&&presentation.listFormat==='separate'){try{const c=await d.connection(phone),to=c&&await d.resolve(phone,c.socket);if(c?.socket&&to)await c.socket.sendMessage(to,{image:fs.readFileSync(imagePath)});}catch(_){diagnostic('SEPARATE_BANNER_FAILED',{});}}imagePath=null;}const root=context?.etapa==='hub_menu',back=options.find(o=>o.command==='0'),choices=back?options.filter(o=>o!==back):options;const size=root?10:6,pages=Math.max(1,Math.ceil(choices.length/size));page=Math.max(0,Math.min(Number(page)||0,pages-1));const rows=choices.slice(page*size,(page+1)*size).map(o=>({...o}));if(page>0)rows.push({title:'⬅️ Página anterior',internal:'page',page:page-1});if(page<pages-1)rows.push({title:'Próxima página ➡️',internal:'page',page:page+1});if(search&&choices.length>6)rows.push({title:'🔎 Pesquisar nesta lista',internal:'search'});if(back)rows.push({...back});const payload={body,options,page,imagePath,search,rows};const result=await native(phone,body+(pages>1?`\n\nPágina ${page+1}/${pages}`:''),token=>[{name:'single_select',buttonParamsJson:JSON.stringify({title:context?.etapa==='hub_menu'?'📋 Abrir menu':'📋 Ver opções',sections:(()=>{const output=rows.map((r,i)=>({id:`cu_menu_${token}_${i}`,title:Array.from(r.title).slice(0,24).join(''),description:clean(r.description||r.title).slice(0,72)}));if(root&&rows.every((r,i)=>!i||rows[i-1].group!== 'Sua conta e atendimento'||r.group==='Sua conta e atendimento'))return ['Produtos e serviços','Sua conta e atendimento'].map(title=>({title,rows:output.filter((_,i)=>rows[i].group===title)})).filter(s=>s.rows.length);return [{title:'Escolha uma opção',rows:output}];})()})}],{context,payload,imagePath});if(!result.handled&&String(context?.etapa||'').startsWith('ui_'))await raw(phone,'Não foi possível exibir as opções. Digite menu texto para continuar pelo menu numérico.');return result;}
  async function main(phone,customer,items,context){if(!await enabled(phone))return {handled:false};const c=await settings(),options=items.filter(x=>x.ativo).map(x=>({title:c.theme==='premium'&&d.defaultNames[x.id]===x.nome?LABELS[x.id]:`${x.emoji||''} ${x.nome}`.trim(),action:{kind:'hub',id:x.id},group:['conta','cancelamento','suporte'].includes(x.id)?'Sua conta e atendimento':'Produtos e serviços'}));
-  if(await d.get('SELECT 1 AS active FROM whatsapp_menu_compat WHERE phone=?',[phone])){
-   const banner=c.listFormat==='text_only'?null:image(c.theme);
-   const caption=['🔓 *CENTRALUNLOCKER*','Olá, '+String(customer.nome||'Cliente').split(' ')[0]+'! 👋','💳 Saldo: '+d.brl(customer.saldo||0),'',...options.map((o,i)=>(i+1)+'. '+o.title),'','Digite o número da opção desejada.'].join('\n');
-   let sent=false;
-   if(banner)try{
-    const conn=await d.connection(phone);
-    if(conn?.socket){
-     const to=await d.resolve(phone,conn.socket);
-     if(to){await conn.socket.sendMessage(to,{image:fs.readFileSync(banner),caption});sent=true;}
-    }
-   }catch(_){diagnostic('COMPAT_BANNER_FAILED',{});}
-   if(!sent)await raw(phone,caption);
-   diagnostic('COMPAT_MAIN',{banner:sent});
-   try{
-    const card=await list(phone,{body:'Ou toque abaixo para escolher um serviço.',options,context,search:false});
-    if(card.handled)return card;
-   }catch(_){diagnostic('COMPAT_LIST_FAILED',{});}
-   return {handled:true};
-  }
   return list(phone,{body:`🔓 CENTRALUNLOCKER\n\nOlá, ${String(customer.nome||'Cliente').split(' ')[0]}! 👋\n💳 Saldo: ${d.brl(customer.saldo||0)}\n\nO que você deseja fazer hoje?`,options,context,imagePath:image(c.theme),search:false});}
  async function text(phone,text,options={}){if(options.messageReference||!await enabled(phone))return {handled:false};const context=await d.loadSession('wa:'+phone);if(!knownStage(context?.etapa)||context.etapa==='hub_menu')return {handled:false};let menu=parseTextMenu(text);
   if(['servico_oferta','premium_product','cancelamento_confirmar','confirmacao_servico'].includes(context.etapa)){const marker=context.etapa==='servico_oferta'?'1️⃣ 🛒 COMPRAR AGORA':context.etapa==='premium_product'?(String(text).includes('1️⃣ Comprar')?'1️⃣ Comprar':'0️⃣ Voltar'):context.etapa==='cancelamento_confirmar'?'Deseja cancelar':'1️⃣ ✅ CONFIRMAR';const index=String(text).lastIndexOf(marker);if(index<0)return {handled:false};const tail=parseTextMenu(String(text).slice(index));menu={body:String(text).slice(0,index)+tail.body,options:tail.options};}
