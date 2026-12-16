@@ -1,0 +1,47 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {EventEmitter}=require('node:events');
+const {recovery,watchMenus,menuFallback,protectLogs}=require('../wa-recovery');
+const jid='123@lid',key={remoteJid:jid,id:'abc',fromMe:true};
+test('real Baileys codec restores only matching device, recipient and unexpired payload',async()=>{
+ const baileys=await import('@whiskeysockets/baileys');
+ const {DatabaseSync}=require('node:sqlite');
+ const db=new DatabaseSync(':memory:');
+ const run=async(sql,args=[])=>db.prepare(sql).run(...args);
+ const get=async(sql,args=[])=>db.prepare(sql).get(...args);
+ let time=0;
+ const open=(n=1)=>recovery({baileys,state:{creds:{noiseKey:{private:Buffer.alloc(32,n)}}},run,get,now:()=>time});
+ const sock={ev:new EventEmitter(),sendMessage:async()=>({key,message:{imageMessage:{caption:'MENU PRIVADO'}}})};
+ open().attach(sock);await sock.sendMessage();sock.ev.emit('connection.update',{connection:'close'});
+ const row=await get('SELECT * FROM wa_retry_cache');
+ assert.ok(!Buffer.from(row.data).includes('MENU PRIVADO'));
+ const fresh=open();
+ assert.equal((await fresh.config.getMessage(key)).imageMessage.caption,'MENU PRIVADO');
+ assert.equal(await open(2).config.getMessage(key),undefined);
+ assert.equal(await fresh.config.getMessage({...key,remoteJid:'124@lid'}),undefined);
+ assert.equal(await fresh.config.getMessage({...key,fromMe:false}),undefined);
+ time=600001;
+ assert.equal(await fresh.config.getMessage(key),undefined);
+ await fresh.clean();assert.equal(await get('SELECT * FROM wa_retry_cache'),undefined);
+ db.close();
+});
+test('one fallback for server ACK only, none after delivery, reply, or socket close',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const sent=[],ev=new EventEmitter(),sock={ev,sendMessage:async(...args)=>sent.push(args)};
+ const close=watchMenus(sock);
+ const schedule=id=>menuFallback(sock,jid,id,'menu');
+ const ack=(id,status)=>ev.emit('messages.update',[{key:{...key,id},update:{status}}]);
+ schedule('a');ack('a',2);t.mock.timers.tick(19999);assert.equal(sent.length,0);
+ t.mock.timers.tick(1);assert.deepEqual(sent,[[jid,{text:'menu'}]]);
+ schedule('b');ack('b',3);t.mock.timers.tick(21000);
+ ack('c',4);schedule('c');t.mock.timers.tick(21000);
+ schedule('d');ev.emit('messages.upsert',{type:'notify',messages:[{key:{remoteJid:jid}}]});t.mock.timers.tick(21000);
+ schedule('e');close();t.mock.timers.tick(21000);
+ assert.equal(sent.length,1);
+});
+test('libsignal session dumps are suppressed without dropping normal logs',()=>{
+ const out=[],logger={log:(...args)=>out.push(args)};
+ protectLogs(logger);logger.log('Closing session:',{privKey:'test'});logger.log({rootKey:'test'});logger.log('ok');
+ assert.deepEqual(out,[['ok']]);
+});

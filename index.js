@@ -1,3 +1,5 @@
+const waRecovery=require('./wa-recovery');
+waRecovery.protectLogs(console);
 const {purchasePhrase,parsePurchasePhrase,availableEsimPlan}=require('./purchase-short-links');
 require('dotenv').config();
 const APP_RELEASE='10.1.58';
@@ -4560,6 +4562,7 @@ async function enviarImagemWhatsApp(numero, filePath, caption='', options={}) {
         caption: String(caption || '')
       });
       if(!envio?.key?.id)throw new Error('WhatsApp não retornou identificador do envio da imagem');
+      if(options.menuFallback)waRecovery.menuFallback(sock,destino,envio.key.id,String(caption));
       console.log(`✅ V4.9.5.4 WhatsApp imagem enviada para ${number} (${destino}) id=${envio?.key?.id || 'sem-id'}`);
       return true;
     }
@@ -4579,7 +4582,7 @@ async function enviarImagemWhatsApp(numero, filePath, caption='', options={}) {
   } catch (e) { console.log('❌ ERRO ENVIAR IMAGEM WHATSAPP:', e.response?.data || e.message); }
   return false;
 }
-async function enviarImagem(to, filePath, caption='') {
+async function enviarImagem(to, filePath, caption='',options={}) {
   try {
     if (!to || !filePath || !fs.existsSync(filePath)) return false;
     if (isTgJid(to) || /^\d+$/.test(String(to))) {
@@ -4589,7 +4592,7 @@ async function enviarImagem(to, filePath, caption='') {
       await tgBot.sendPhoto(chatId, fs.createReadStream(filePath), { caption: String(caption || '') });
       return true;
     }
-    if (String(to).startsWith('wa:')) return await enviarImagemWhatsApp(String(to).slice(3), filePath, caption);
+    if (String(to).startsWith('wa:')) return await enviarImagemWhatsApp(String(to).slice(3), filePath, caption,options);
     if (String(to).includes('@s.whatsapp.net')) return await enviarImagemWhatsApp(jidToNumber(to), filePath, caption);
     return await enviarImagemWhatsApp(to, filePath, caption);
   } catch (e) { console.log('❌ ERRO ENVIAR IMAGEM:', e.message); }
@@ -7002,7 +7005,7 @@ async function enviarMenuWhatsApp(from, cliente, primeiroAcesso=false, semSaudac
   // Mantém o banner embarcado como padrão até o administrador trocar/remover pelo painel.
   const fotoMenu = photo.classic;
   if (fotoMenu && fs.existsSync(fotoMenu)) {
-    const ok = await enviarImagem(from, fotoMenu, texto);
+    const ok = options.menuFallback ? await enviarImagem(from, fotoMenu, texto,{menuFallback:true}) : await enviarImagem(from, fotoMenu, texto);
     if (ok) return;
   }
   return await enviarTexto(from, texto);
@@ -7575,7 +7578,7 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null })
       const enviado = await enviarTexto(from, textoMenu);
       console.log(`🏠 V243 MENU TEXTO SEGURO: +${numeroNorm} | aceitoPeloSocket=${!!enviado}`);
     } else {
-      await enviarMenuWhatsApp(from, cliente, false);
+      await enviarMenuWhatsApp(from, cliente, false,false,{menuFallback:true});
     }
     return;
   }
@@ -11610,7 +11613,7 @@ function v237LoggerBaileys(pino, contexto) {
           return;
         }
       } catch (_) {}
-      if (configurado !== 'silent') process.stdout.write(linha);
+      if (configurado !== 'silent' && !waRecovery.sensitive.test(linha)) process.stdout.write(linha);
     }
   };
   return pino({ level: nivel }, stream);
@@ -11870,13 +11873,16 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
     const { state, saveCreds } = await comTimeoutWhatsApp(baileys.useMultiFileAuthState(sessao.sessionDir), 15000, `carregar sessão #${sessao.id}`);
     const versaoWeb = await obterVersaoWebWhatsApp(baileys, sessao.nome);
     if (!versaoWeb) throw new Error('V153: não foi possível resolver uma versão WA Web válida.');
+    const retryStore=waRecovery.recovery({state,baileys,run,get});
     const socketAtual = makeWASocket({
+      ...retryStore.config,
       auth: state, logger: v237LoggerBaileys(pino, sessao.nome), printQRInTerminal: false,
       ...(versaoWeb ? { version: versaoWeb } : {}),
       browser: baileys.Browsers?.ubuntu ? baileys.Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04.4'],
       mediaCache:createMediaUploadCache(), markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false,
       connectTimeoutMs: 30000, defaultQueryTimeoutMs: 30000, keepAliveIntervalMs: 20000, retryRequestDelayMs: 500
     });
+    retryStore.attach(socketAtual);
     sessao.socket = socketAtual;
     console.log(`🧩 V151 ${sessao.nome}: socket único #${socketGeneration} iniciado em modo ${sessao.connectionMode}.`);
     socketAtual.ev.on('creds.update', async () => {
@@ -12222,12 +12228,15 @@ async function iniciarWhatsAppExtra(key, opcoes = {}) {
     const makeWASocket = baileys.default || baileys.makeWASocket;
     const { state, saveCreds } = await comTimeoutWhatsApp(baileys.useMultiFileAuthState(sessao.sessionDir), 15000, `carregar sessão ${key}`);
     const versaoWeb = await obterVersaoWebWhatsApp(baileys, sessao.label);
-    const socketAtual = makeWASocket({ auth: state, logger: v237LoggerBaileys(pino, sessao.label), printQRInTerminal: false,
+    const retryStore=waRecovery.recovery({state,baileys,run,get});
+    const socketAtual = makeWASocket({
+      ...retryStore.config, auth: state, logger: v237LoggerBaileys(pino, sessao.label), printQRInTerminal: false,
       ...(versaoWeb ? { version: versaoWeb } : {}),
       browser: baileys.Browsers?.ubuntu ? baileys.Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04.4'],
       mediaCache:createMediaUploadCache(), markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false, connectTimeoutMs: 30000, defaultQueryTimeoutMs: 30000, keepAliveIntervalMs: 20000 });
+    retryStore.attach(socketAtual);
     sessao.socket = socketAtual;
-    socketAtual.ev.on('creds.update', async () => { try { await v237SalvarCredenciaisWA(sessao.sessionDir, saveCreds, sessao.label); } catch (e) { console.log(`⚠️ V150 SAVE CREDS ${sessao.label}:`, e.message); } });
+    socketAtual.ev.on('creds.update', async () => { if(sessao.socket!==socketAtual)return; try { await v237SalvarCredenciaisWA(sessao.sessionDir, saveCreds, sessao.label); } catch (e) { console.log(`⚠️ V150 SAVE CREDS ${sessao.label}:`, e.message); } });
     socketAtual.ev.on('connection.update', async update => {
       const { connection, lastDisconnect, qr } = update || {};
       if(sessao.socket!==socketAtual)return;
@@ -12527,7 +12536,9 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
     console.log('🔌 Criando conexão do WhatsApp...');
     // Não consulta fetchLatestBaileysVersion: essa consulta externa pode travar no Render.
     // O Baileys usa sua versão compatível padrão quando "version" não é informada.
+    const retryStore=waRecovery.recovery({state,baileys,run,get});
     const socketAtual = makeWASocket({
+      ...retryStore.config,
       auth: state,
       logger,
       printQRInTerminal: false,
@@ -12541,10 +12552,11 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
       keepAliveIntervalMs: 20000,
       retryRequestDelayMs: 500
     });
+    retryStore.attach(socketAtual);
     whatsappSocket = socketAtual;
     console.log('✅ Conexão criada; aguardando QR Code ou restauração da sessão');
 
-    socketAtual.ev.on('creds.update', async () => { try { await v237SalvarCredenciaisWA(WHATSAPP_SESSION_DIR, saveCreds, 'Bot de Serviços'); if (state?.creds?.registered) console.log('🔐 V150 Bot de Serviços: credenciais registradas e salvas.'); } catch (e) { console.log('⚠️ V150 SAVE CREDS BOT:', e.message); } });
+    socketAtual.ev.on('creds.update', async () => { if(whatsappSocket!==socketAtual)return; try { await v237SalvarCredenciaisWA(WHATSAPP_SESSION_DIR, saveCreds, 'Bot de Serviços'); if (state?.creds?.registered) console.log('🔐 V150 Bot de Serviços: credenciais registradas e salvas.'); } catch (e) { console.log('⚠️ V150 SAVE CREDS BOT:', e.message); } });
     socketAtual.ev.on('connection.update', async update => {
       try {
         const { connection, lastDisconnect, qr } = update || {};
