@@ -41,6 +41,16 @@ try { sharp = require('sharp'); } catch (e) { console.log('⚠️ sharp não ins
 try { jsQR = require('jsqr'); } catch (e) { console.log('⚠️ jsqr não instalado ainda. Leitura automática de QR eSIM ficará indisponível.'); }
 let TelegramBot = null;
 let tgBot = null;
+let primaryPollingErrorAt=0;
+const {collectChannels,channelCard}=require('./admin-channel-signals');
+function readProChannels(){
+  return collectChannels({
+    configured:!!TELEGRAM_BOT_TOKEN,bot:tgBot,lastError:primaryPollingErrorAt,
+    vip:consultaVipBotStatus,whatsapp:proWhatsAppState(),getConfig,get,
+    processActive:integratedTelegram?.processActive?.(),
+    officialId:require('./official-channel').id
+  });
+}
 const cuFX=require('./telegram-alerts');let cuAlerts; // Instância global: o painel pode consultar com segurança durante a inicialização.
 try { TelegramBot = require('node-telegram-bot-api'); } catch (e) { console.log('⚠️ node-telegram-bot-api não instalado ainda.'); }
 let TelegramClient = null, StringSession = null, NewMessage = null;
@@ -3104,13 +3114,72 @@ function clienteEntradaHtml(s) {
   return `<label>${label}</label><textarea name="entrada" rows="3" required placeholder="Digite aqui."></textarea>`;
 }
 
+function proWhatsAppState() {
+  try {
+    const sessions = Array.from(whatsappSessoes.values());
+    if (!sessions.length) return 'Desconhecido';
+    const count = sessions.filter(s => s.conectado && s.socket).length;
+    return count ? 'Conectado (' + count + ')' : 'Desconectado';
+  } catch {
+    return 'Desconhecido';
+  }
+}
+
 function page(title, body, options={}) {
   const themeId = TEMAS_PAINEL[options.themeOverride] ? options.themeOverride : temaAtual();
   const bgMode = ['strong','soft','none'].includes(options.bgModeOverride) ? options.bgModeOverride : PAINEL_BG_MODE;
   const efeitos = typeof options.effectsOverride === 'boolean' ? options.effectsOverride : PAINEL_EFEITOS;
   const isProTheme = ['central-hacker-pro','command-blue','cyber-purple','security-red','gold-premium'].includes(themeId);
-  const sidebarHtml = isProTheme ? `<aside class="side pro-side" id="adminSide"><div class="pro-logo"><div class="pro-lock">🔐</div><div><strong>CENTRAL<br><em>UNLOCKER</em></strong><small>UNLOCK EVERYTHING</small></div></div><nav class="pro-nav"><a href="/admin">⌂ <span>Dashboard</span></a><a href="/admin/pedidos">▣ <span>Pedidos</span></a><a href="/admin/dados-internos-imei">⌕ <span>Base Dados IMEI</span></a><a href="/admin/revendas">♙ <span>Clientes</span></a><a href="/admin/servicos">⚒ <span>Serviços</span></a><a href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a><a href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a><a href="/admin/esim">▤ <span>eSIM</span></a><a href="/admin/esim-compartilhado">⇄ <span>Estoque compartilhado</span></a><a href="/admin/mensagens">◉ <span>Mensagens</span></a><a href="/admin/comunidade">📣 Canais e vendas</a><a href="/admin/anuncios">◈ <span>Anúncios automáticos</span></a> <a href="/admin/diagnostico-trafego">📊 Tráfego</a> <a href="/admin/bot-telegram-integrado">🤖 Bot eSIM integrado</a><a href="/admin/financeiro">◉ <span>Financeiro</span></a><a href="/admin/pagamentos-config">▣ <span>Formas de pagamento</span></a><a href="/admin/relatorios">▥ <span>Relatórios</span></a><a href="/admin/backup">▤ <span>Backup</span></a><a href="/admin/whatsapp">◉ <span>Conectar WhatsApp</span></a><a href="/admin/destinatarios-avisos">♢ <span>Destinatários de avisos</span></a><a href="/admin/temas">◈ <span>Temas do Painel</span></a><a href="/admin/premium">⭐ Assinaturas Premium</a><a href="/admin/apis">🔌 <span>APIs</span></a><a href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a><a href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a><a href="/admin/config">⚙ <span>Configurações</span></a><a href="/admin/logout">↪ <span>Sair</span></a></nav><div class="pro-quote-card"><img src="/theme-banner/central-hacker-pro-side.jpg?v=106" alt="Hacker CentralUnlocker"><blockquote>“A persistência<br>é o caminho do êxito.”</blockquote><small>— Central Unlocker</small></div></aside>` : `<aside class="side" id="adminSide"><div class="brand"><span class="brand-text">CentralUnlocker</span></div><div class="nav-title">Painel</div><a href="/admin">📊 <span>Dashboard</span></a><a href="/admin/pedidos">📋 <span>Pedidos</span></a><a href="/admin/dados-internos-imei">🔎 <span>Base Dados IMEI</span></a><a href="/admin/revendas">👥 <span>Clientes</span></a><a href="/admin/servicos">🛠 <span>Serviços</span></a><a href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a><a href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a><a href="/admin/esim">📱 <span>eSIM</span></a><a href="/admin/esim-compartilhado">🔗 <span>Estoque compartilhado</span></a><a href="/admin/mensagens">📢 <span>Mensagens</span></a><a href="/admin/comunidade">📣 Canais e vendas</a><a href="/admin/anuncios">📣 <span>Anúncios automáticos</span></a><a href="/admin/financeiro">💰 <span>Financeiro</span></a><a href="/admin/pagamentos-config">💳 <span>Formas de pagamento</span></a><a href="/admin/relatorios">📈 <span>Relatórios</span></a><a href="/admin/backup">💾 <span>Backup</span></a><div class="nav-title">Sistema</div><a href="/admin/whatsapp">📲 <span>Conectar WhatsApp</span></a><a href="/admin/destinatarios-avisos">🔔 <span>Destinatários de avisos</span></a><a href="/admin/temas">🎨 <span>Temas do Painel</span></a><a href="/admin/apis">🔌 <span>APIs</span></a><a href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a><a href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a><a href="/admin/config">⚙️ <span>Configurações</span></a><a href="/admin/logout">🚪 <span>Sair</span></a><div class="side-profile"><b>Admin Master</b></div></aside>`;
-  const headerHtml = isProTheme ? `<div class="admin-head pro-head"><button type="button" class="menu-toggle" id="menuToggle" aria-label="Abrir ou recolher menu">☰</button><div class="pro-search">⌕ <span>Buscar no sistema...</span></div><div class="pro-head-items"><span>🟢 <b>BOT WHATSAPP</b><small>Conectado</small></span><span>◷ <b class="head-clock" id="headClock"></b></span><span>🔔</span><span class="pro-admin">🧑‍💻 <b>Admin</b><small>MASTER</small></span></div></div>` : `<div class="admin-head"><button type="button" class="menu-toggle" id="menuToggle" aria-label="Abrir ou recolher menu">☰</button><div class="head-brand"><b>CentralUnlocker</b><span>Central de administração</span></div><div class="head-status"><span class="system-dot" id="systemDot"></span><span id="systemText">Sistema online</span><span class="head-clock" id="headClock"></span></div></div>`;
+  const sidebarHtml = isProTheme ? `<aside class="side pro-side" id="adminSide"><div class="pro-logo"><div class="pro-lock">🔐</div><div><strong>CENTRAL<br><em>UNLOCKER</em></strong><small>UNLOCK EVERYTHING</small></div></div><nav class="pro-nav" aria-label="Navegação administrativa">
+<input type="search" id="navFilter" placeholder="Buscar no menu" aria-label="Buscar no menu" autocomplete="off">
+<small id="navEmpty" role="status" hidden>Nenhuma página encontrada</small>
+<div class="nav-block"><strong>Visão geral</strong>
+<a title="Dashboard" aria-label="Dashboard" href="/admin">⌂ <span>Dashboard</span></a>
+<a title="Tráfego" aria-label="Tráfego" href="/admin/diagnostico-trafego">📊 <span>Tráfego</span></a>
+</div>
+<div class="nav-block"><strong>Vendas</strong>
+<a title="Pedidos" aria-label="Pedidos" href="/admin/pedidos">▣ <span>Pedidos</span></a>
+<a title="Clientes" aria-label="Clientes" href="/admin/revendas">♙ <span>Clientes</span></a>
+<a title="Base Dados IMEI" aria-label="Base Dados IMEI" href="/admin/dados-internos-imei">⌕ <span>Base Dados IMEI</span></a>
+</div>
+<div class="nav-block"><strong>Produtos</strong>
+<a title="Serviços" aria-label="Serviços" href="/admin/servicos">⚒ <span>Serviços</span></a>
+<a title="Fotos e ofertas" aria-label="Fotos e ofertas" href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a>
+<a title="Assinaturas Premium" aria-label="Assinaturas Premium" href="/admin/premium">⭐ <span>Assinaturas Premium</span></a>
+<a title="Consultas por assinatura" aria-label="Consultas por assinatura" href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a>
+<a title="CONSULTAVIP" aria-label="CONSULTAVIP" href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a>
+</div>
+<div class="nav-block"><strong>Estoque</strong>
+<a title="eSIM" aria-label="eSIM" href="/admin/esim">▤ <span>eSIM</span></a>
+<a title="Estoque compartilhado" aria-label="Estoque compartilhado" href="/admin/esim-compartilhado">⇄ <span>Estoque compartilhado</span></a>
+</div>
+<div class="nav-block"><strong>Financeiro</strong>
+<a title="Financeiro" aria-label="Financeiro" href="/admin/financeiro">◉ <span>Financeiro</span></a>
+<a title="Formas de pagamento" aria-label="Formas de pagamento" href="/admin/pagamentos-config">▣ <span>Formas de pagamento</span></a>
+<a title="Relatórios" aria-label="Relatórios" href="/admin/relatorios">▥ <span>Relatórios</span></a>
+</div>
+<div class="nav-block"><strong>Bots e canais</strong>
+<a title="Conectar WhatsApp" aria-label="Conectar WhatsApp" href="/admin/whatsapp">◉ <span>Conectar WhatsApp</span></a>
+<a title="Menu WhatsApp" aria-label="Menu WhatsApp" href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a>
+<a title="Bot eSIM integrado" aria-label="Bot eSIM integrado" href="/admin/bot-telegram-integrado">🤖 <span>Bot eSIM integrado</span></a>
+<a title="Canais e vendas" aria-label="Canais e vendas" href="/admin/comunidade">📣 <span>Canais e vendas</span></a>
+</div>
+<div class="nav-block"><strong>Comunicação</strong>
+<a title="Mensagens" aria-label="Mensagens" href="/admin/mensagens">◉ <span>Mensagens</span></a>
+<a title="Anúncios automáticos" aria-label="Anúncios automáticos" href="/admin/anuncios">◈ <span>Anúncios automáticos</span></a>
+<a title="Central de Avisos" aria-label="Central de Avisos" href="/admin/central-avisos">🔔 <span>Central de Avisos</span></a>
+<a title="Destinatários de avisos" aria-label="Destinatários de avisos" href="/admin/destinatarios-avisos">♢ <span>Destinatários de avisos</span></a>
+</div>
+<div class="nav-block"><strong>Sistema</strong>
+<a title="APIs" aria-label="APIs" href="/admin/apis">🔌 <span>APIs</span></a>
+<a title="Temas do Painel" aria-label="Temas do Painel" href="/admin/temas">◈ <span>Temas do Painel</span></a>
+<a title="Backup" aria-label="Backup" href="/admin/backup">▤ <span>Backup</span></a>
+<a title="Configurações" aria-label="Configurações" href="/admin/config">⚙ <span>Configurações</span></a>
+<a title="Sair" aria-label="Sair" href="/admin/logout">↪ <span>Sair</span></a>
+</div>
+</nav><div class="pro-quote-card"><img src="/theme-banner/central-hacker-pro-side.jpg?v=106" alt="Hacker CentralUnlocker"><blockquote>“A persistência<br>é o caminho do êxito.”</blockquote><small>— Central Unlocker</small></div></aside>` : `<aside class="side" id="adminSide"><div class="brand"><span class="brand-text">CentralUnlocker</span></div><div class="nav-title">Painel</div><a href="/admin">📊 <span>Dashboard</span></a><a href="/admin/pedidos">📋 <span>Pedidos</span></a><a href="/admin/dados-internos-imei">🔎 <span>Base Dados IMEI</span></a><a href="/admin/revendas">👥 <span>Clientes</span></a><a href="/admin/servicos">🛠 <span>Serviços</span></a><a href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a><a href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a><a href="/admin/esim">📱 <span>eSIM</span></a><a href="/admin/esim-compartilhado">🔗 <span>Estoque compartilhado</span></a><a href="/admin/mensagens">📢 <span>Mensagens</span></a><a href="/admin/comunidade">📣 Canais e vendas</a><a href="/admin/anuncios">📣 <span>Anúncios automáticos</span></a><a href="/admin/financeiro">💰 <span>Financeiro</span></a><a href="/admin/pagamentos-config">💳 <span>Formas de pagamento</span></a><a href="/admin/relatorios">📈 <span>Relatórios</span></a><a href="/admin/backup">💾 <span>Backup</span></a><div class="nav-title">Sistema</div><a href="/admin/whatsapp">📲 <span>Conectar WhatsApp</span></a><a href="/admin/destinatarios-avisos">🔔 <span>Destinatários de avisos</span></a><a href="/admin/temas">🎨 <span>Temas do Painel</span></a><a href="/admin/apis">🔌 <span>APIs</span></a><a href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a><a href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a><a href="/admin/config">⚙️ <span>Configurações</span></a><a href="/admin/logout">🚪 <span>Sair</span></a><div class="side-profile"><b>Admin Master</b></div></aside>`;
+  const waState = isProTheme ? proWhatsAppState() : null;
+  const headerHtml = isProTheme ? `<div class="admin-head pro-head"><button type="button" class="menu-toggle" id="menuToggle" aria-label="Abrir ou recolher menu">☰</button><button class="pro-search" type="button" id="openNavSearch">⌕ Buscar no menu</button><div class="pro-head-items"><span id="proWa" role="status" title="Sessões conectadas na última consulta"><b>WhatsApp</b><small>${waState}</small></span><span>◷ <b class="head-clock" id="headClock"></b></span><span>🔔</span><span class="pro-admin">🧑‍💻 <b>Admin</b><small>MASTER</small></span></div></div>` : `<div class="admin-head"><button type="button" class="menu-toggle" id="menuToggle" aria-label="Abrir ou recolher menu">☰</button><div class="head-brand"><b>CentralUnlocker</b><span>Central de administração</span></div><div class="head-status"><span class="system-dot" id="systemDot"></span><span id="systemText">Sistema online</span><span class="head-clock" id="headClock"></span></div></div>`;
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeHtml(title)}</title>
   <style>
   :root{--bg:#07111f;--bg2:#0c1426;--card:#101b31;--card2:#0d172a;--soft:#16223a;--line:#24324b;--text:#eaf0f8;--muted:#97a6ba;--blue:#2f80ed;--cyan:#28d7ff;--green:#28c76f;--red:#ff4d4f;--orange:#ff9f43;--purple:#9b5cff;--shadow:0 18px 45px rgba(0,0,0,.32)}
@@ -3163,7 +3232,7 @@ body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme
 body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) .main{max-width:none;padding:20px 22px 26px}
 body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) .pro-side{background:linear-gradient(180deg,#010603,#030805);border-right:1px solid color-mix(in srgb,var(--accent) 26%,#07120a);padding:18px 14px;box-shadow:none;display:flex;flex-direction:column}
 .pro-logo{display:flex;align-items:center;gap:10px;padding:4px 8px 18px}.pro-logo .pro-lock{font-size:40px;filter:drop-shadow(0 0 8px rgba(57,255,20,.35))}.pro-logo strong{font-size:20px;line-height:.9;display:block;color:#fff}.pro-logo em{font-style:normal;color:var(--accent)}.pro-logo small{display:block;color:#7e8d82;font-size:8px;letter-spacing:1.3px;margin-top:6px}
-.pro-nav{display:flex;flex-direction:column;gap:4px}.pro-nav a{border-radius:6px!important;padding:13px 14px!important;margin:0!important;border:1px solid transparent!important;color:#e4eee6!important;font-weight:650!important}.pro-nav a:first-child{background:linear-gradient(90deg,rgba(57,255,20,.17),rgba(57,255,20,.03));border-color:color-mix(in srgb,var(--accent) 45%,#07120a)!important;color:#55ff38!important;box-shadow:inset 3px 0 var(--accent)}.pro-nav a:hover{background:rgba(57,255,20,.09)!important;transform:none!important}
+.pro-nav{display:flex;flex-direction:column;gap:4px}.pro-nav a{border-radius:6px!important;padding:13px 14px!important;margin:0!important;border:1px solid transparent!important;color:#e4eee6!important;font-weight:650!important}.pro-nav a[aria-current="page"]{background:linear-gradient(90deg,rgba(57,255,20,.17),rgba(57,255,20,.03));border-color:color-mix(in srgb,var(--accent) 45%,#07120a)!important;color:#55ff38!important;box-shadow:inset 3px 0 var(--accent)}.pro-nav a:hover{background:rgba(57,255,20,.09)!important;transform:none!important}
 .pro-quote-card{margin-top:auto;position:relative;border:1px solid color-mix(in srgb,var(--accent) 25%,#07120a);border-radius:10px;overflow:hidden;background:#020704;min-height:205px;text-align:center;padding-bottom:12px}.pro-quote-card img{width:100%;height:120px;object-fit:cover;object-position:center top;display:block;opacity:.85}.pro-quote-card blockquote{margin:8px 8px 4px;font-size:12px;line-height:1.35;color:#f6fff7}.pro-quote-card small{color:#89968d}
 body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) .pro-head{height:72px;margin:-20px -22px 18px;padding:12px 24px;background:#010503;border-bottom:1px solid color-mix(in srgb,var(--accent) 20%,#07120a);border-radius:0;display:flex;align-items:center;gap:20px;box-shadow:none;backdrop-filter:none}.pro-search{width:min(320px,35vw);height:40px;border:1px solid color-mix(in srgb,var(--accent) 35%,#07120a);border-radius:8px;display:flex;align-items:center;gap:10px;padding:0 14px;color:#647068;background:#030a05}.pro-head-items{margin-left:auto;display:flex;align-items:center;gap:22px}.pro-head-items>span{display:flex;align-items:center;gap:7px;color:#d9e3db}.pro-head-items small{display:block;color:var(--accent);font-size:10px}.pro-admin{border-left:1px solid color-mix(in srgb,var(--accent) 20%,#07120a);padding-left:18px}
 body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) .card{border-radius:7px;border-color:color-mix(in srgb,var(--accent) 22%,#07120a);background:linear-gradient(180deg,#040c07,#030906);box-shadow:0 8px 22px rgba(0,0,0,.48)}body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) table{border-radius:7px;background:#020704;border-color:color-mix(in srgb,var(--accent) 22%,#07120a)}body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) th{background:#061009;color:#d7e2d9}body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) tr:hover td{background:rgba(57,255,20,.04)}
@@ -3197,6 +3266,47 @@ body.theme-command-blue{--card:#030914;--card2:#061326;--soft:#08182e;--line:#12
 body.theme-command-blue .pro-hero:after,body.theme-cyber-purple .pro-hero:after,body.theme-security-red .pro-hero:after,body.theme-gold-premium .pro-hero:after{background:linear-gradient(90deg,rgba(1,4,8,.88) 0%,rgba(1,4,8,.30) 38%,rgba(1,4,8,.05) 72%,rgba(1,4,8,.38) 100%)}
 @media(max-width:1100px){.pro-quick-card .quick-actions{grid-template-columns:repeat(3,1fr)}}@media(max-width:650px){.pro-quick-card .quick-actions{grid-template-columns:repeat(2,1fr)}}
 
+/* Keep the full currency amount clear of the icon on compact cards. */
+.pro-kpi:has([data-metric="hoje"]){
+  container-type:inline-size;
+  grid-template-columns:auto minmax(0,1fr);
+  overflow-wrap:anywhere;
+}
+@container (max-width:245px){
+  .pro-kpi:has([data-metric="hoje"]) > div:not(.spark){display:contents}
+  .pro-kpi:has([data-metric="hoje"]) .ico{width:32px;height:32px;font-size:19px}
+  .pro-kpi:has([data-metric="hoje"]) .label{align-self:center;font-size:clamp(10px,8cqi,12px)}
+  .pro-kpi [data-metric="hoje"]{grid-column:1/-1;font-size:clamp(16px,17cqi,27px);line-height:1.15}
+  .pro-kpi:has([data-metric="hoje"]) .trend{grid-column:1/-1}
+}
+@container (max-width:130px){
+  .pro-kpi:has([data-metric="hoje"]) .ico{display:none}
+  .pro-kpi:has([data-metric="hoje"]) .label{grid-column:1/-1}
+}
+#channelSignals{display:block;min-width:0;padding:14px 16px!important}
+#channelSignals h3{margin:0 0 6px}
+#channelSignals .pro-status-row{gap:8px;padding:7px 0;font-size:12px}
+#channelSignals b{text-align:right;font-size:11px;color:#d1e3dc}
+#channelSignals small{display:block;font-size:11px;color:#adbbb6;margin-top:6px;line-height:1.35}
+#adminSide.pro-side{overflow-y:auto}
+#adminSide .nav-block strong{display:block;margin:16px 12px 5px;color:#b3c5bb;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+#adminSide .nav-block [hidden],#adminSide [hidden]{display:none!important}
+#adminSide #navFilter{box-sizing:border-box;width:100%;min-width:0;margin:4px 0;padding:10px;border:1px solid var(--accent);border-radius:8px;background:#08130f;color:white}
+#navFilter::placeholder{color:#bacbc3}
+#adminSide .pro-nav :focus-visible,#openNavSearch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#openNavSearch{color:#d9e3db;cursor:pointer;text-transform:none;font-size:14px}
+#proWa{display:flex!important;flex-direction:column;gap:2px;font-size:12px}
+#proWa small{color:inherit}
+@media(min-width:901px){
+ .side-collapsed #adminSide :is(.nav-block strong,.nav-block a span,.pro-logo>div:last-child,.pro-quote-card,#navFilter){display:none!important}
+ .side-collapsed #adminSide .nav-block{border-bottom:1px solid #314338}
+}
+@media(max-width:900px){
+ #adminLayout .pro-head{gap:8px;padding-inline:12px;margin-inline:0;width:100%;box-sizing:border-box}
+ #adminLayout .pro-head-items>span:not(#proWa){display:none}
+ #adminLayout #openNavSearch{display:flex;width:auto;padding:6px;font-size:12px}
+ #adminLayout #adminSide .nav-block a{min-height:44px}
+}
 </style><script src="/socket.io/socket.io.js"></script></head><body class="theme-${themeId} bg-${bgMode} ${efeitos?'effects-on':'effects-off'}"><div class="toast-wrap" id="toastWrap"></div><div class="layout" id="adminLayout">${sidebarHtml}<main class="main">${headerHtml}${body}</main></div><div class="modal-backdrop" id="confirmModal" hidden><div class="confirm-box"><div class="confirm-icon">⚠️</div><h3 id="confirmTitle">Confirmar ação</h3><p id="confirmText">Deseja continuar?</p><div class="confirm-actions"><button type="button" class="btn gray" id="confirmCancel">Cancelar</button><button type="button" class="btn green" id="confirmOk">Confirmar</button></div></div></div><script>
 (function(){
  const socket=io(); let total=0;
@@ -3204,7 +3314,41 @@ body.theme-command-blue .pro-hero:after,body.theme-cyber-purple .pro-hero:after,
  const layout=document.getElementById('adminLayout'), toggle=document.getElementById('menuToggle');
  try{ if(localStorage.getItem('cu_sidebar')==='collapsed' && innerWidth>900) layout?.classList.add('side-collapsed'); }catch(_){}
  toggle?.addEventListener('click',()=>{ if(innerWidth<=900){ layout?.classList.toggle('mobile-open'); }else{ layout?.classList.toggle('side-collapsed'); try{localStorage.setItem('cu_sidebar',layout?.classList.contains('side-collapsed')?'collapsed':'open')}catch(_){}} });
- document.addEventListener('click',e=>{ if(innerWidth<=900 && layout?.classList.contains('mobile-open') && !e.target.closest('#adminSide') && !e.target.closest('#menuToggle')) layout.classList.remove('mobile-open'); });
+ document.addEventListener('click',e=>{ if(innerWidth<=900 && layout?.classList.contains('mobile-open') && !e.target.closest('#adminSide') && !e.target.closest('#menuToggle, #openNavSearch')) layout.classList.remove('mobile-open'); });
+ const filter=document.getElementById('navFilter');
+ if(filter){
+   const nav=filter.closest('nav');
+   for(const link of nav.querySelectorAll('a'))if(link.pathname===location.pathname)link.setAttribute('aria-current','page');
+   const fold=value=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+   function applyFilter(){
+     const term=fold(filter.value);
+     let total=0;
+     for(const group of nav.querySelectorAll('.nav-block')){
+       const heading=fold(group.querySelector('strong').textContent);
+       let found=false;
+       for(const link of group.querySelectorAll('a')){
+         link.hidden=!!term && !heading.includes(term) && !fold(link.textContent).includes(term);
+         if(!link.hidden){found=true;total++;}
+       }
+       group.hidden=!found;
+     }
+     document.getElementById('navEmpty').hidden=total>0;
+   }
+   filter.addEventListener('input',applyFilter);
+   filter.addEventListener('keydown',event=>{
+     if(event.key==='Escape'){filter.value='';applyFilter();}
+     if(event.key==='Enter'){
+       const links=nav.querySelectorAll('a:not([hidden])');
+       if(links.length===1 && links[0].pathname!=='/admin/logout')links[0].click();
+     }
+   });
+   document.getElementById('openNavSearch').addEventListener('click',()=>{
+     layout.classList.remove('side-collapsed');
+     if(innerWidth<=900)layout.classList.add('mobile-open');
+     filter.focus();
+     filter.select();
+   });
+ }
  function updateClock(){ const el=document.getElementById('headClock'); if(el) el.textContent=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); } updateClock(); setInterval(updateClock,30000);
  const dot=document.getElementById('systemDot'), systemText=document.getElementById('systemText');
  socket.on('connect',()=>{dot?.classList.remove('off');if(systemText)systemText.textContent='Sistema online'}); socket.on('disconnect',()=>{dot?.classList.add('off');if(systemText)systemText.textContent='Reconectando…'});
@@ -3242,10 +3386,19 @@ body.theme-command-blue .pro-hero:after,body.theme-cyber-purple .pro-hero:after,
    }
  });
  socket.on('notificacao', toast);
+ function updateChannelSignals(data){
+   document.querySelectorAll('[data-channel]').forEach(el=>{
+     el.textContent=data?.[el.dataset.channel]||'Sem confirmação';
+   });
+ }
  async function refreshDashboard(){
    if(!document.querySelector('[data-live-dashboard]')) return;
-   try{const r=await fetch('/admin/api/dashboard');if(!r.ok)return;const d=await r.json();for(const [k,v] of Object.entries(d)){const el=document.querySelector('[data-metric="'+k+'"]');if(el)el.textContent=v;}}
-   catch(_){}
+   try{const r=await fetch('/admin/api/dashboard');if(!r.ok)throw Error('dashboard');
+     const d=await r.json();
+     updateChannelSignals(d.channels);
+     const status=document.querySelector('#proWa small');if(status)status.textContent=d.whatsappState||'Desconhecido';
+     for(const [k,v] of Object.entries(d)){const el=document.querySelector('[data-metric="'+k+'"]');if(el)el.textContent=v;}}
+   catch(_){updateChannelSignals(null);const status=document.querySelector('#proWa small');if(status)status.textContent='Desconhecido';}
  }
  socket.on('dashboard-update', ()=>{ refreshDashboard(); });
  if(document.querySelector('[data-live-dashboard]')) setInterval(refreshDashboard,20000);
@@ -4904,6 +5057,8 @@ function textoEscolhaDispositivoEsim() {
 Digite *1* ou *2*.`;
 }
 function adminsJids() { return ADMIN_TELEGRAM_ID ? [tgJid(ADMIN_TELEGRAM_ID)] : []; }
+const {createNoticeHistory,renderNoticeHistory}=require('./admin-notice-history');
+const noticeHistory=createNoticeHistory({run,all});
 const COLUNA_AVISO_POR_TIPO = {
   NOVO_SERVICO: 'novos_servicos',
   ESIM: 'pedidos_esim',
@@ -4928,20 +5083,25 @@ async function cuOriginal_enviarAvisoDestinatarios(tipo, texto) {
         ok = await enviarTexto(`wa:${normalizarNumeroWhatsApp(d.destino)}`, String(texto || ''));
         if (!ok) throw new Error('WhatsApp de serviços não conectado ou envio recusado');
       }
-      if (ok) enviados++;
-      await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', ['SUCESSO', d.id]);
+      if (!ok) throw new Error('Canal de aviso indisponível');
+      enviados++;
     } catch (e) {
       falhas++;
-      const detalhe = String(e.message || e).slice(0, 180);
-      await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [`ERRO: ${detalhe}`, d.id]);
-      console.log(`⚠️ Falha aviso ${d.nome}:`, detalhe);
+      ok = false;
     }
+    await noticeHistory.record(d.id,d.canal,String(tipo).toUpperCase(),ok?'sent':'failed');
+    try {
+      await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?',
+        [ok?'SUCESSO':'ERRO: envio não confirmado',d.id]);
+    } catch { console.warn('NOTICE_LAST_STATUS_WRITE_FAILED'); }
   }
   // Mantém o ADMIN_TELEGRAM_ID como emergência quando ele ainda não estiver cadastrado.
   const adminJaCadastrado = rows.some(d => d.canal === 'TELEGRAM' && String(d.destino) === String(ADMIN_TELEGRAM_ID));
   if (ADMIN_TELEGRAM_ID && tgBot && !adminJaCadastrado) {
-    try { await tgBot.sendMessage(ADMIN_TELEGRAM_ID, String(texto || ''), { parse_mode: 'Markdown' }); enviados++; }
-    catch (e) { falhas++; console.log('⚠️ Falha ao avisar admin Telegram:', e.message); }
+    let sent=false;
+    try { await tgBot.sendMessage(ADMIN_TELEGRAM_ID, String(texto || ''), { parse_mode: 'Markdown' }); enviados++; sent=true; }
+    catch { falhas++; }
+    await noticeHistory.record(null,'admin',String(tipo).toUpperCase(),sent?'sent':'failed');
   }
   return { total: rows.length + (ADMIN_TELEGRAM_ID && !adminJaCadastrado ? 1 : 0), enviados, falhas };
 }
@@ -6859,17 +7019,16 @@ async function enviarMenuWhatsApp(from, cliente, primeiroAcesso=false, semSaudac
   const p = await get('SELECT COUNT(*) qtd FROM pedidos WHERE revenda_id=? AND status IN ("PENDENTE", "EM PROCESSO")', [cliente.id]);
   const atual = await get('SELECT * FROM revendas WHERE id=?', [cliente.id]) || cliente;
   const texto = await menuWhatsAppTexto(atual, primeiroAcesso, Number(p?.qtd || 0), semSaudacao);
+  const photo=await menuPhoto.current();
   if(!options.plain&&String(from).startsWith('wa:')&&await whatsappMenu.enabled(String(from).slice(3))){
    const items=await menuWhatsAppItens();let context=await carregarSessaoPedido(from);
    if(context?.etapa!=='hub_menu'){await salvarSessaoPedido(from,{etapa:'hub_menu'});context=await carregarSessaoPedido(from);}
-   try{const visual=await whatsappMenu.main(String(from).slice(3),atual,items,context);if(visual.handled)return true;}catch(e){console.log('MENU_VISUAL_FALLBACK',e.code||'UNAVAILABLE');}
+   try{const visual=await whatsappMenu.main(String(from).slice(3),atual,items,context,photo.visual);if(visual.handled)return true;}catch(e){console.log('MENU_VISUAL_FALLBACK',e.code||'UNAVAILABLE');}
   }
 
   // Menu principal unificado: foto configurável no painel + menu na mesma mensagem.
   // Mantém o banner embarcado como padrão até o administrador trocar/remover pelo painel.
-  const fotoConfig = String(await getConfig('menu_principal_foto','')).trim();
-  const bannerPadrao = path.join(__dirname, 'media', 'menu-principal-centralunlocker.png');
-  const fotoMenu = fotoConfig || bannerPadrao;
+  const fotoMenu = photo.classic;
   if (fotoMenu && fs.existsSync(fotoMenu)) {
     const ok = await enviarImagem(from, fotoMenu, texto);
     if (ok) return;
@@ -8880,6 +9039,7 @@ async function iniciarTelegram() {
   esim38Restock.config().then(c=>console.log('PUBLIC_ROUTES restock',c.enabled?'enabled':'disabled')).catch(()=>console.log('PUBLIC_ROUTES restock unavailable'));
   communityHub.checkPublic().catch(()=>console.log('PUBLIC_ROUTES unavailable'));
   tgBot.on('polling_error', (erro) => {
+    primaryPollingErrorAt=Date.now();
     console.log('❌ TELEGRAM POLLING:', erro?.message || erro);
   });
   console.log(TELEGRAM_BOT_TOKEN?'✅ BOT TELEGRAM INICIADO':'✅ PROCESSAMENTO TELEGRAM PRONTO — configure os bots no painel.');
@@ -14278,7 +14438,7 @@ app.get('/admin/consultavip',async(req,res)=>{
   const kr=chaves.map(k=>`<tr><td>#${k.id}</td><td>••••-${safeHtml(k.chave_final||'')}</td><td>${safeHtml(k.plano_nome||'-')}</td><td>${safeHtml(k.status)}</td><td>${safeHtml(k.usada_telegram_chat_id||'-')}</td><td>${safeHtml(k.criada_em||'-')}</td></tr>`).join('')||'<tr><td colspan="6">Nenhuma chave.</td></tr>';
   res.send(page('CONSULTAVIP',`<p><a class="btn" href="/admin/consultavip/tech">✨ ConsultaVIP Tech · vínculos e divulgação</a></p><h1>🕵️🔎 CONSULTAVIP</h1><p class="muted">Segundo bot Telegram independente. O WhatsApp e o bot de vendas continuam funcionando normalmente.</p>${req.query.ok?`<div class="card"><b>✅ ${safeHtml(req.query.ok)}</b></div>`:''}${req.query.erro?`<div class="card"><b>❌ ${safeHtml(req.query.erro)}</b></div>`:''}
   <div class="grid"><div class="card"><h3>Status</h3><p><b>${safeHtml(consultaVipBotStatus)}</b></p><small>${safeHtml(consultaVipBotErro||'Sem erros')}</small></div><div class="card"><h3>Bot</h3><p><b>${username?'@'+safeHtml(username):'Não identificado'}</b></p><small>Token: ${token?consultaSegredoMask(token):'Não cadastrado'}</small></div><div class="card"><h3>Licenças</h3><p><b>${licencas.filter(x=>consultavipStatusLicenca(x)==='ATIVA').length} ativas</b></p></div></div>
-  <div class="card"><h2>🖼️ Foto do Menu Principal</h2><p>Troque a imagem exibida junto do menu principal do WhatsApp. Esta foto é independente da entrada do ConsultaVIP.</p><form method="post" action="/admin/consultavip/menu-principal" enctype="multipart/form-data"><label>Nova foto (opcional)</label><input type="file" name="foto" accept="image/*"><label><input style="width:auto" type="checkbox" name="remover_foto" value="1"> Remover foto personalizada</label><button class="btn green">💾 Salvar foto do menu</button></form><small>Ao remover a foto personalizada, o banner padrão do projeto volta a ser usado. O menu continua funcionando em texto se nenhuma imagem estiver disponível.</small></div>
+  <div class="card"><a href="/admin/menu-whatsapp#foto-menu">Alterar foto do menu principal do WhatsApp</a></div>
   <div class="card"><h2>🖼️ Entrada do ConsultaVIP no WhatsApp</h2><p>Personalize a foto e a mensagem mostradas quando o cliente entra no ConsultaVIP. A assinatura é verificada logo depois.</p><form method="post" action="/admin/consultavip/entrada" enctype="multipart/form-data"><label>Foto de entrada (opcional)</label><input type="file" name="foto" accept="image/*"><label>Título</label><input name="titulo" value="${safeHtml(await getConfig('consultavip_entrada_titulo','SEJA BEM-VINDO AO CONSULTAVIP'))}" maxlength="80"><label>Mensagem</label><textarea name="mensagem" rows="4" maxlength="500">${safeHtml(await getConfig('consultavip_entrada_mensagem',''))}</textarea><label><input style="width:auto" type="checkbox" name="remover_foto" value="1"> Remover foto atual</label><button class="btn green">💾 Salvar entrada</button></form><small>A foto fica salva no disco persistente e pode ser trocada sem alterar o código.</small></div>
   <div class="card"><h2>🤖 Configurar o segundo bot</h2><form method="post" action="/admin/consultavip/salvar-token"><label>Token fornecido pelo BotFather</label><input type="password" name="token" placeholder="${token?'Deixe vazio para manter o token atual':'Cole o token aqui'}"><label><input style="width:auto" type="checkbox" name="auto" value="1" ${auto?'checked':''}> Iniciar automaticamente com o servidor</label><button class="btn green">💾 Salvar e conectar</button></form><div class="actions" style="margin-top:12px"><form method="post" action="/admin/consultavip/iniciar"><button class="btn green">▶ Iniciar</button></form><form method="post" action="/admin/consultavip/parar"><button class="btn red">■ Parar</button></form><form method="post" action="/admin/consultavip/testar"><button class="btn">🧪 Testar conexão</button></form></div><small>Depois de criar o bot no BotFather, cole o token somente aqui. Não coloque no GitHub ou no Render.</small></div>
   <div class="card"><h2>💎 Planos</h2><p>Os mesmos planos abaixo atendem o WhatsApp, o individual e os grupos. Para editar preços e dias:</p><a class="btn" href="/admin/consultas-assinatura">Abrir planos e consultas</a></div>
@@ -14289,6 +14449,8 @@ app.get('/admin/consultavip',async(req,res)=>{
 });
 
 
+const menuPhoto=require('./whatsapp-menu-photo').createMenuPhoto({dir:CONSULTAVIP_MEDIA_DIR,getConfig,setConfig,sharp});
+menuPhoto.mount(app,multer);
 app.post('/admin/consultavip/menu-principal',uploadConsultaVip.single('foto'),async(req,res)=>{
   try{
     const antiga=String(await getConfig('menu_principal_foto','')).trim();
@@ -14826,6 +14988,12 @@ function destinoAvisoNormalizado(canal, destino) {
   if (canal === 'WHATSAPP') return normalizarNumeroWhatsApp(destino);
   return String(destino || '').replace(/\D/g, '');
 }
+app.get('/admin/central-avisos', async (req,res,next)=>{
+  try {
+    res.set('Cache-Control','no-store');
+    res.send(page('Central de Avisos',renderNoticeHistory(await noticeHistory.read())));
+  } catch(error){next(error);}
+});
 app.get('/admin/destinatarios-avisos', async (req, res) => {
   const rows = await all('SELECT * FROM destinatarios_avisos ORDER BY ativo DESC, nome COLLATE NOCASE ASC, id DESC');
   let tabela = `<table><tr><th>Nome</th><th>Canal</th><th>Destino</th><th>Avisos</th><th>Status</th><th>Último envio</th><th>Ações</th></tr>`;
@@ -14859,8 +15027,12 @@ app.post('/admin/destinatarios-avisos/:id/testar', async (req, res) => {
     const texto = `✅ Teste realizado com sucesso!\n\n${d.nome}, este contato está cadastrado para receber os avisos de serviços da CentralUnlocker.`;
     if (d.canal === 'TELEGRAM') { if (!tgBot) throw new Error('Bot Telegram não conectado'); await tgBot.sendMessage(String(d.destino), texto); ok = true; }
     else { const numeroTeste = normalizarNumeroWhatsApp(d.destino); ok = await enviarWhatsAppTexto(numeroTeste, texto); if (!ok) throw new Error('WhatsApp de serviços não conectado, número não localizado ou envio recusado'); }
-    await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status="SUCESSO", atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [d.id]);
-  } catch (e) { erro = e.message; await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [`ERRO: ${String(erro).slice(0,180)}`, d.id]); }
+  } catch (e) { erro = e.message; }
+  await noticeHistory.record(d.id,d.canal,'TESTE',ok?'sent':'failed');
+  try {
+    await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?',
+      [ok?'SUCESSO':'ERRO: teste não confirmado',d.id]);
+  } catch { console.warn('NOTICE_LAST_STATUS_WRITE_FAILED'); }
   res.redirect('/admin/destinatarios-avisos?' + (ok ? 'ok=' + encodeURIComponent('Mensagem de teste enviada para ' + d.nome + '.') : 'erro=' + encodeURIComponent('Falha no teste: ' + erro)));
 });
 app.post('/admin/destinatarios-avisos/:id/toggle', async (req, res) => { await run('UPDATE destinatarios_avisos SET ativo=CASE WHEN ativo=1 THEN 0 ELSE 1 END, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [req.params.id]); res.redirect('/admin/destinatarios-avisos'); });
@@ -14879,12 +15051,13 @@ app.get('/admin', async (req, res) => {
   let table = '<table><tr><th>ID</th><th>Entrada</th><th>Serviço</th><th>Cliente/Revenda</th><th>Status</th></tr>';
   for (const o of ult) table += `<tr><td>#${o.id}</td><td>${safeHtml(o.entrada_valor || o.imei || '-')}</td><td>${safeHtml(o.servico_nome)}</td><td>${safeHtml(o.revenda_nome || o.cliente_nome || '-')}</td><td><span class="pill">${safeHtml(o.status)}</span></td></tr>`;
   table += '</table>';
+  const channels = await readProChannels();
   const dashboardHtml = ['central-hacker-pro','command-blue','cyber-purple','security-red','gold-premium'].includes(temaAtual()) ? `<div data-live-dashboard="1"></div>
-  <div class="pro-dashboard"><section class="pro-hero"><img src="${TEMAS_PAINEL[temaAtual()].imagem}?v=106" alt="${safeHtml(TEMAS_PAINEL[temaAtual()].nome)}"><div class="pro-hero-copy"><h1>CentralUnlocker</h1></div></section><section class="card pro-status-panel"><h3>Status do sistema</h3><div class="pro-status-list"><div class="pro-status-row"><span>♻ API PRINCIPAL</span><b>CONECTADO</b></div><div class="pro-status-row"><span>◉ BOT WHATSAPP</span><b>${waConectados?'CONECTADO':'OFFLINE'}</b></div><div class="pro-status-row"><span>⚙ PROCESSADOR</span><b>ONLINE</b></div><div class="pro-status-row"><span>▤ BANCO DE DADOS</span><b>ONLINE</b></div></div></section></div>
+  <div class="pro-dashboard"><section class="pro-hero"><img src="${TEMAS_PAINEL[temaAtual()].imagem}?v=106" alt="${safeHtml(TEMAS_PAINEL[temaAtual()].nome)}"><div class="pro-hero-copy"><h1>CentralUnlocker</h1></div></section>${channelCard(channels)}</div>
   <div class="pro-kpis"><div class="card pro-kpi yellow"><span class="ico">📋</span><div><span class="label">Pendentes</span><div class="value" data-metric="pendentes">${p.qtd}</div><span class="trend">+25% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi blue"><span class="ico">⚙</span><div><span class="label">Em processo</span><div class="value" data-metric="processo">${ep.qtd}</div><span class="trend">+15% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi green"><span class="ico">✓</span><div><span class="label">Finalizados</span><div class="value" data-metric="finalizados">${f.qtd}</div><span class="trend">+40% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi red"><span class="ico">✕</span><div><span class="label">Cancelados</span><div class="value" data-metric="cancelados">${c.qtd}</div><span class="trend">+10% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi green"><span class="ico">💰</span><div><span class="label">Faturamento hoje</span><div class="value" data-metric="hoje">${brl(hoje.total)}</div><span class="trend">Atualizado agora</span></div><div class="spark"></div></div></div>
   <div class="card pro-quick-card"><h2>⚡ Ações rápidas</h2><div class="quick-actions"><a class="quick-action" href="/admin/pedidos"><b>📋</b>Pedidos</a><a class="quick-action" href="/admin/revendas"><b>👥</b>Clientes</a><a class="quick-action" href="/admin/servicos"><b>🛠️</b>Serviços</a><a class="quick-action" href="/admin/whatsapp"><b>📲</b>WhatsApp</a><a class="quick-action" href="/admin/anuncios"><b>📢</b>Campanhas</a><a class="quick-action" href="/admin/relatorios"><b>📈</b>Relatórios</a></div></div>
   <div class="pro-mid"><div class="card pro-chart"><div class="topbar"><h2 style="margin:0">PEDIDOS - ÚLTIMOS 7 DIAS</h2><span class="pill">7 DIAS</span></div><div class="pro-chart-lines"></div></div><div class="card"><div class="topbar"><h2 style="margin:0">ÚLTIMOS PEDIDOS</h2><a class="btn" href="/admin/pedidos">VER TODOS</a></div>${table}</div></div>
-  <div class="pro-bottom"><div class="card"><h3>SALDO GERAL</h3><h1 class="pro-big-money" data-metric="saldo">${brl(saldo.total)}</h1><p class="muted">Saldo consolidado das revendas</p><a class="btn green" href="/admin/financeiro">VER MOVIMENTAÇÕES</a></div><div class="card"><h3>REVENDAS ATIVAS</h3><h1 data-metric="revendas">${rev.qtd}</h1><p class="trend">+ operação ativa</p><a class="btn green" href="/admin/revendas">VER REVENDAS</a></div><div class="card"><h3>SERVIÇOS ATIVOS</h3><h1>12</h1><p class="trend">Catálogo operacional</p><a class="btn green" href="/admin/servicos">VER SERVIÇOS</a></div><div class="card"><h3>ATIVIDADE RECENTE</h3><p>Pedido mais recente criado</p><p>WhatsApp: ${waConectados} conectado(s)</p><p>Telegram: ${tgBot?'conectado':'offline'}</p><a class="btn green" href="/admin/pedidos">VER TODAS</a></div></div><div class="pro-footer-note"><span><b style="color:#39ff14">CentralUnlocker</b> © 2026 - Todos os direitos reservados.</span><span>Painel protegido com criptografia SSL 🔒</span></div>` : `<div data-live-dashboard="1"></div>
+  <div class="pro-bottom"><div class="card"><h3>SALDO GERAL</h3><h1 class="pro-big-money" data-metric="saldo">${brl(saldo.total)}</h1><p class="muted">Saldo consolidado das revendas</p><a class="btn green" href="/admin/financeiro">VER MOVIMENTAÇÕES</a></div><div class="card"><h3>REVENDAS ATIVAS</h3><h1 data-metric="revendas">${rev.qtd}</h1><p class="trend">+ operação ativa</p><a class="btn green" href="/admin/revendas">VER REVENDAS</a></div><div class="card"><h3>SERVIÇOS ATIVOS</h3><h1>12</h1><p class="trend">Catálogo operacional</p><a class="btn green" href="/admin/servicos">VER SERVIÇOS</a></div><div class="card"><h3>ATIVIDADE RECENTE</h3><p>Pedido mais recente criado</p><p>WhatsApp: ${waConectados} conectado(s)</p><p>Telegram: <span data-channel="primary">${channels.primary}</span></p><a class="btn green" href="/admin/pedidos">VER TODAS</a></div></div><div class="pro-footer-note"><span><b style="color:#39ff14">CentralUnlocker</b> © 2026 - Todos os direitos reservados.</span><span>Painel protegido com criptografia SSL 🔒</span></div>` : `<div data-live-dashboard="1"></div>
   <div class="theme-photo-banner"><img src="${TEMAS_PAINEL[temaAtual()].imagem}?v=106" alt="Banner ${safeHtml(TEMAS_PAINEL[temaAtual()].nome)}"><div class="theme-photo-copy"><h1>CentralUnlocker</h1></div></div>
   <div class="topbar"><div><h1 style="margin:0">Resumo geral</h1><span class="muted">Informações principais sem poluição visual</span></div><span class="clock-box">🕒 ${dateBR(new Date())}</span></div>
   <div class="grid">
@@ -16663,6 +16836,7 @@ app.get('/admin/menu-whatsapp',async(req,res)=>{
     const previa=ativos.map((x,i)=>`${i+1}️⃣ ${safeHtml(x.emoji)} <b>${safeHtml(x.nome)}</b>`).join('<br>');
     res.send(page('Menu principal WhatsApp',`<div class="card"><a class="btn purple" href="/admin/menu-whatsapp/modelos">🎨 Modelos e ativação do menu</a> <a class="btn green" href="/admin/menu-whatsapp/testes">🧪 Testar menu com botões e Copiar Pix no meu celular</a></div><div class="hero"><h1>☰ Menu principal do WhatsApp</h1><p>Edite nomes, emojis, ordem e visibilidade sem alterar as funções, pagamentos ou o Telegram.</p></div>
     ${req.query.ok?'<div class="card">✅ Alteração salva.</div>':''}${req.query.erro?`<div class="card">⚠️ ${safeHtml(req.query.erro)}</div>`:''}
+    ${await menuPhoto.panel(await whatsappMenu.settings())}
     <div class="card"><h2>👁️ Prévia</h2>${previa||'Nenhuma opção visível'}<p class="mini-help">O menu é enviado quando o cliente digita menu. As alterações valem no próximo menu exibido.</p></div>
     ${cards}<div class="card"><form method="post" action="/admin/menu-whatsapp/restaurar" onsubmit="return confirm('Restaurar todos os nomes, emojis, posições e visibilidade padrão?')"><button class="btn gray">↩️ Restaurar padrão</button></form></div>`));
   }catch(e){res.status(500).send('Erro ao carregar menu: '+safeHtml(e.message));}
@@ -17279,7 +17453,7 @@ app.get('/admin/api/dashboard', async (req, res) => {
       get('SELECT COUNT(*) qtd FROM revendas WHERE status="ATIVA"')
     ]);
     const waConectados = Array.from(whatsappSessoes.values()).filter(x => x.conectado && x.socket).length;
-    res.json({ pendentes:p?.qtd||0, processo:ep?.qtd||0, finalizados:f?.qtd||0, cancelados:c?.qtd||0, hoje:brl(hoje?.total||0), saldo:brl(saldo?.total||0), revendas:rev?.qtd||0, whatsapp:waConectados });
+    res.json({ pendentes:p?.qtd||0, processo:ep?.qtd||0, finalizados:f?.qtd||0, cancelados:c?.qtd||0, hoje:brl(hoje?.total||0), saldo:brl(saldo?.total||0), revendas:rev?.qtd||0, whatsapp:waConectados, whatsappState:proWhatsAppState(), channels:await readProChannels() });
   } catch (e) { res.status(500).json({erro:'status_indisponivel'}); }
 });
 

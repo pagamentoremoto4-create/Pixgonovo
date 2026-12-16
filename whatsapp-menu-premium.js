@@ -19,7 +19,11 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
  async function preferText(phone,value){if((await settings()).mode==='off')return;await init();if(value)await d.run('INSERT OR REPLACE INTO whatsapp_menu_plain VALUES(?,?)',[phone,now()+86400000]);else await d.run('DELETE FROM whatsapp_menu_plain WHERE phone=?',[phone]);}
  async function save(input){const mode=input.mode,theme=input.theme;if(!['off','test','all'].includes(mode)||!Object.hasOwn(THEMES,theme))throw Error('Escolha o modo e o modelo.');let phone=String(input.phone||'').trim();if(phone){if(/@|[A-Za-z]|^-/.test(phone))throw Error('Informe um telefone privado com DDI e DDD.');phone=phone.replace(/\D/g,'');if(!/^[1-9]\d{9,14}$/.test(phone))throw Error('Telefone de teste inválido.');}if(mode==='test'&&!phone)throw Error('Informe seu número para o teste restrito.');const previous=await settings();const listFormat=input.listFormat??previous.listFormat,pixFormat=input.pixFormat??previous.pixFormat;if(!['with_image','separate','text_only'].includes(listFormat)||!['legacy','compact'].includes(pixFormat))throw Error('Formato inválido.');const pixMode=input.pixMode??previous.pixMode;let pixPhone=String(input.pixPhone??previous.pixPhone).trim();if(pixPhone){if(/@|[A-Za-z]|^-/.test(pixPhone))throw Error('Telefone Pix inválido.');pixPhone=pixPhone.replace(/\D/g,'');if(!/^[1-9]\d{9,14}$/.test(pixPhone))throw Error('Telefone Pix inválido.');}if(!['off','test','all'].includes(pixMode)||pixMode==='test'&&!pixPhone)throw Error('Informe o modo e telefone de teste do Pix.');const saved={mode,theme,phone,listFormat,pixFormat,pixMode,pixPhone};await d.setConfig(KEY,JSON.stringify(saved));return saved;}
  const bannerFile=path.resolve(process.env.DATA_DIR || (fs.existsSync('/data')?'/data':__dirname),'wa-menu-inicial.jpg');
- function startImage(theme){return fs.existsSync(bannerFile)?bannerFile:image(theme);}
+ function startImage(theme,cover){
+   if(fs.existsSync(bannerFile))return bannerFile;
+   const standard=path.join(__dirname,'media','menu-principal-centralunlocker.png');
+   return cover&&fs.existsSync(cover)?cover:fs.existsSync(standard)?standard:image(theme);
+ }
  function image(theme){const banner=path.join(__dirname,'wa-estilos',theme+'.png');if(fs.existsSync(banner))return banner;const file=path.join(d.assets,theme+'.png');return fs.existsSync(file)?file:null;}
  function diagnostic(event,data){try{(d.log||console.log)('WA_VISUAL',JSON.stringify({event,...data}));}catch(_){}}
  async function raw(phone,text){return d.rawText(phone,text);}
@@ -85,8 +89,8 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
   clearTimeout(pendingMenus.get(phone));
   pendingMenus.delete(phone);
  }
- async function main(phone,customer,items,context){cancelMenu(phone);if(!await enabled(phone))return {handled:false};const c=await settings(),options=items.filter(x=>x.ativo).map(x=>({title:c.theme==='premium'&&d.defaultNames[x.id]===x.nome?LABELS[x.id]:`${x.emoji||''} ${x.nome}`.trim(),action:{kind:'hub',id:x.id},group:['conta','cancelamento','suporte'].includes(x.id)?'Sua conta e atendimento':'Produtos e serviços'}));
-  const result=await list(phone,{body:`🔓 CENTRALUNLOCKER\n\nOlá, ${String(customer.nome||'Cliente').split(' ')[0]}! 👋\n💳 Saldo disponível: *${d.brl(customer.saldo||0)}*\n\n${options.map(o=>o.title).join('\n')}\n\nToque em *Ver opções* para escolher.\n\n🎁 *Ofertas, novidades e reposições*\nEntre no canal oficial do Telegram\nhttps://t.me/CentralUnlockerupdates`,options,context,imagePath:startImage(c.theme),search:false});
+ async function main(phone,customer,items,context,cover=null){cancelMenu(phone);if(!await enabled(phone))return {handled:false};const c=await settings(),options=items.filter(x=>x.ativo).map(x=>({title:c.theme==='premium'&&d.defaultNames[x.id]===x.nome?LABELS[x.id]:`${x.emoji||''} ${x.nome}`.trim(),action:{kind:'hub',id:x.id},group:['conta','cancelamento','suporte'].includes(x.id)?'Sua conta e atendimento':'Produtos e serviços'}));
+  const result=await list(phone,{body:`🔓 CENTRALUNLOCKER\n\nOlá, ${String(customer.nome||'Cliente').split(' ')[0]}! 👋\n💳 Saldo disponível: *${d.brl(customer.saldo||0)}*\n\n${options.map(o=>o.title).join('\n')}\n\nToque em *Ver opções* para escolher.\n\n🎁 *Ofertas, novidades e reposições*\nEntre no canal oficial do Telegram\nhttps://t.me/CentralUnlockerupdates`,options,context,imagePath:startImage(c.theme,cover),search:false});
   if(!await d.get('SELECT 1 AS active FROM whatsapp_menu_compat WHERE phone=?',[phone]))return result;
   if(result.handled){
    if(!result.token)return result;
@@ -108,7 +112,7 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
   const caption=['🔓 *CENTRALUNLOCKER*','Olá, '+String(customer.nome||'Cliente').split(' ')[0]+'! 👋','💳 Saldo: '+d.brl(customer.saldo||0),'',...options.map((o,i)=>(i+1)+'. '+o.title),'','Digite o número da opção desejada.','','🎁 *Ofertas, novidades e reposições*\nEntre no canal oficial do Telegram\nhttps://t.me/CentralUnlockerupdates'].join('\n');
   diagnostic('IOS_FALLBACK',{});
   try{
-   const conn=await d.connection(phone),banner=startImage(c.theme);
+   const conn=await d.connection(phone),banner=startImage(c.theme,cover);
    if(conn?.socket&&banner&&c.listFormat!=='text_only'){
     const to=await d.resolve(phone,conn.socket);
     if(to){await conn.socket.sendMessage(to,{image:fs.readFileSync(banner),caption});return {handled:true};}
@@ -177,7 +181,7 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
   const upload=require('multer')({limits:{fileSize:5*1024*1024,files:1,fields:2,parts:4}}).single('banner');
   app.get(endpoint,wrap(async(req,res)=>{
    res.set('Cache-Control','no-store');
-   const file=startImage((await settings()).theme);
+   const file=startImage((await settings()).theme,await d.getConfig("menu_principal_foto",""));
    if(!file)return res.status(404).end();
    res.sendFile(path.resolve(file));
   }));
@@ -207,7 +211,7 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
   app.get('/admin/menu-whatsapp/modelos',wrap(async(req,res)=>{const c=await settings();res.send(page('Modelos de menu',`<h1>🎨 Modelos do menu WhatsApp</h1>
 <section class="card" id="banner-inicial">
 <h2>Banner do menu inicial</h2>
-<p>${fs.existsSync(bannerFile)?'Imagem personalizada para os quatro estilos':'Usando o banner do estilo salvo'}</p>
+<p>${fs.existsSync(bannerFile)?'Imagem personalizada para os quatro estilos':'Usando a foto do menu principal'}</p>
 <img style="width:100%;max-width:580px;display:block;border-radius:12px" src="${endpoint}" alt="Banner atual do menu inicial">
 <p>JPG, PNG ou WebP de até 5 MB. A imagem aparece apenas no menu visual com banner. Os submenus mantêm o estilo escolhido.</p>
 ${c.mode==='off'||c.listFormat==='text_only'?'<p><strong>O banner está oculto.</strong> Para exibir, escolha Teste ou Ativado e um formato com banner abaixo.</p>':''}
@@ -215,7 +219,7 @@ ${c.mode==='off'||c.listFormat==='text_only'?'<p><strong>O banner está oculto.<
 <input type="hidden" name="_token" value="${csrf}">
 <label>Escolher imagem<input required type="file" name="banner" accept="image/jpeg,image/png,image/webp"></label>
 <button class="btn green">Salvar banner</button></form>
-${fs.existsSync(bannerFile)?`<form method="post" action="${endpoint}" enctype="multipart/form-data"><input type="hidden" name="_token" value="${csrf}"><input type="hidden" name="action" value="restore"><button class="btn">Restaurar banner do estilo</button></form>`:''}
+${fs.existsSync(bannerFile)?`<form method="post" action="${endpoint}" enctype="multipart/form-data"><input type="hidden" name="_token" value="${csrf}"><input type="hidden" name="action" value="restore"><button class="btn">Voltar à foto do menu principal</button></form>`:''}
 </section><h2>Ativação e estilos</h2><p>Desativado é o padrão. Teste primeiro no seu número. Este teste usa sua conta real: confirmar compras segue as regras normais de cobrança. A demonstração sem compras continua disponível separadamente.</p><form method="post"><input type="hidden" name="_token" value="${csrf}"><label>Funcionamento</label><select name="mode">${[['off','Desativado — menu atual'],['test','Teste — somente o número informado'],['all','Ativado — todos os clientes']].map(([k,v])=>`<option value="${k}" ${c.mode===k?'selected':''}>${v}</option>`).join('')}</select><label>Seu telefone de teste com DDI e DDD</label><input name="phone" value="${d.html(c.phone)}"><h2>Escolha o estilo</h2><p>Com o menu desativado, o estilo fica salvo para depois. Para exibir a arte, escolha um formato com banner.</p>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px">
 ${Object.entries(THEMES).map(([k,v])=>`<label class="card" style="cursor:pointer;display:block"><input type="radio" name="theme" value="${k}" style="width:auto" ${c.theme===k?'checked':''}> <strong>${v}</strong><img alt="Banner ${v}" src="/admin/menu-whatsapp/modelos/${k}/banner" style="display:block;width:100%;margin-top:10px;border-radius:12px"></label>`).join('')}
