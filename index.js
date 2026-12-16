@@ -41,6 +41,16 @@ try { sharp = require('sharp'); } catch (e) { console.log('⚠️ sharp não ins
 try { jsQR = require('jsqr'); } catch (e) { console.log('⚠️ jsqr não instalado ainda. Leitura automática de QR eSIM ficará indisponível.'); }
 let TelegramBot = null;
 let tgBot = null;
+let primaryPollingErrorAt=0;
+const {collectChannels,channelCard}=require('./admin-channel-signals');
+function readProChannels(){
+  return collectChannels({
+    configured:!!TELEGRAM_BOT_TOKEN,bot:tgBot,lastError:primaryPollingErrorAt,
+    vip:consultaVipBotStatus,whatsapp:proWhatsAppState(),getConfig,get,
+    processActive:integratedTelegram?.processActive?.(),
+    officialId:require('./official-channel').id
+  });
+}
 const cuFX=require('./telegram-alerts');let cuAlerts; // Instância global: o painel pode consultar com segurança durante a inicialização.
 try { TelegramBot = require('node-telegram-bot-api'); } catch (e) { console.log('⚠️ node-telegram-bot-api não instalado ainda.'); }
 let TelegramClient = null, StringSession = null, NewMessage = null;
@@ -3273,6 +3283,11 @@ body.theme-command-blue .pro-hero:after,body.theme-cyber-purple .pro-hero:after,
   .pro-kpi:has([data-metric="hoje"]) .ico{display:none}
   .pro-kpi:has([data-metric="hoje"]) .label{grid-column:1/-1}
 }
+#channelSignals{display:block;min-width:0;padding:14px 16px!important}
+#channelSignals h3{margin:0 0 6px}
+#channelSignals .pro-status-row{gap:8px;padding:7px 0;font-size:12px}
+#channelSignals b{text-align:right;font-size:11px;color:#d1e3dc}
+#channelSignals small{display:block;font-size:11px;color:#adbbb6;margin-top:6px;line-height:1.35}
 #adminSide.pro-side{overflow-y:auto}
 #adminSide .nav-block strong{display:block;margin:16px 12px 5px;color:#b3c5bb;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
 #adminSide .nav-block [hidden],#adminSide [hidden]{display:none!important}
@@ -3371,13 +3386,19 @@ body.theme-command-blue .pro-hero:after,body.theme-cyber-purple .pro-hero:after,
    }
  });
  socket.on('notificacao', toast);
+ function updateChannelSignals(data){
+   document.querySelectorAll('[data-channel]').forEach(el=>{
+     el.textContent=data?.[el.dataset.channel]||'Sem confirmação';
+   });
+ }
  async function refreshDashboard(){
    if(!document.querySelector('[data-live-dashboard]')) return;
    try{const r=await fetch('/admin/api/dashboard');if(!r.ok)throw Error('dashboard');
      const d=await r.json();
+     updateChannelSignals(d.channels);
      const status=document.querySelector('#proWa small');if(status)status.textContent=d.whatsappState||'Desconhecido';
      for(const [k,v] of Object.entries(d)){const el=document.querySelector('[data-metric="'+k+'"]');if(el)el.textContent=v;}}
-   catch(_){const status=document.querySelector('#proWa small');if(status)status.textContent='Desconhecido';}
+   catch(_){updateChannelSignals(null);const status=document.querySelector('#proWa small');if(status)status.textContent='Desconhecido';}
  }
  socket.on('dashboard-update', ()=>{ refreshDashboard(); });
  if(document.querySelector('[data-live-dashboard]')) setInterval(refreshDashboard,20000);
@@ -9019,6 +9040,7 @@ async function iniciarTelegram() {
   esim38Restock.config().then(c=>console.log('PUBLIC_ROUTES restock',c.enabled?'enabled':'disabled')).catch(()=>console.log('PUBLIC_ROUTES restock unavailable'));
   communityHub.checkPublic().catch(()=>console.log('PUBLIC_ROUTES unavailable'));
   tgBot.on('polling_error', (erro) => {
+    primaryPollingErrorAt=Date.now();
     console.log('❌ TELEGRAM POLLING:', erro?.message || erro);
   });
   console.log(TELEGRAM_BOT_TOKEN?'✅ BOT TELEGRAM INICIADO':'✅ PROCESSAMENTO TELEGRAM PRONTO — configure os bots no painel.');
@@ -15028,12 +15050,13 @@ app.get('/admin', async (req, res) => {
   let table = '<table><tr><th>ID</th><th>Entrada</th><th>Serviço</th><th>Cliente/Revenda</th><th>Status</th></tr>';
   for (const o of ult) table += `<tr><td>#${o.id}</td><td>${safeHtml(o.entrada_valor || o.imei || '-')}</td><td>${safeHtml(o.servico_nome)}</td><td>${safeHtml(o.revenda_nome || o.cliente_nome || '-')}</td><td><span class="pill">${safeHtml(o.status)}</span></td></tr>`;
   table += '</table>';
+  const channels = await readProChannels();
   const dashboardHtml = ['central-hacker-pro','command-blue','cyber-purple','security-red','gold-premium'].includes(temaAtual()) ? `<div data-live-dashboard="1"></div>
-  <div class="pro-dashboard"><section class="pro-hero"><img src="${TEMAS_PAINEL[temaAtual()].imagem}?v=106" alt="${safeHtml(TEMAS_PAINEL[temaAtual()].nome)}"><div class="pro-hero-copy"><h1>CentralUnlocker</h1></div></section><section class="card pro-status-panel"><h3>Status do sistema</h3><div class="pro-status-list"><div class="pro-status-row"><span>♻ API PRINCIPAL</span><b>CONECTADO</b></div><div class="pro-status-row"><span>◉ BOT WHATSAPP</span><b>${waConectados?'CONECTADO':'OFFLINE'}</b></div><div class="pro-status-row"><span>⚙ PROCESSADOR</span><b>ONLINE</b></div><div class="pro-status-row"><span>▤ BANCO DE DADOS</span><b>ONLINE</b></div></div></section></div>
+  <div class="pro-dashboard"><section class="pro-hero"><img src="${TEMAS_PAINEL[temaAtual()].imagem}?v=106" alt="${safeHtml(TEMAS_PAINEL[temaAtual()].nome)}"><div class="pro-hero-copy"><h1>CentralUnlocker</h1></div></section>${channelCard(channels)}</div>
   <div class="pro-kpis"><div class="card pro-kpi yellow"><span class="ico">📋</span><div><span class="label">Pendentes</span><div class="value" data-metric="pendentes">${p.qtd}</div><span class="trend">+25% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi blue"><span class="ico">⚙</span><div><span class="label">Em processo</span><div class="value" data-metric="processo">${ep.qtd}</div><span class="trend">+15% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi green"><span class="ico">✓</span><div><span class="label">Finalizados</span><div class="value" data-metric="finalizados">${f.qtd}</div><span class="trend">+40% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi red"><span class="ico">✕</span><div><span class="label">Cancelados</span><div class="value" data-metric="cancelados">${c.qtd}</div><span class="trend">+10% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi green"><span class="ico">💰</span><div><span class="label">Faturamento hoje</span><div class="value" data-metric="hoje">${brl(hoje.total)}</div><span class="trend">Atualizado agora</span></div><div class="spark"></div></div></div>
   <div class="card pro-quick-card"><h2>⚡ Ações rápidas</h2><div class="quick-actions"><a class="quick-action" href="/admin/pedidos"><b>📋</b>Pedidos</a><a class="quick-action" href="/admin/revendas"><b>👥</b>Clientes</a><a class="quick-action" href="/admin/servicos"><b>🛠️</b>Serviços</a><a class="quick-action" href="/admin/whatsapp"><b>📲</b>WhatsApp</a><a class="quick-action" href="/admin/anuncios"><b>📢</b>Campanhas</a><a class="quick-action" href="/admin/relatorios"><b>📈</b>Relatórios</a></div></div>
   <div class="pro-mid"><div class="card pro-chart"><div class="topbar"><h2 style="margin:0">PEDIDOS - ÚLTIMOS 7 DIAS</h2><span class="pill">7 DIAS</span></div><div class="pro-chart-lines"></div></div><div class="card"><div class="topbar"><h2 style="margin:0">ÚLTIMOS PEDIDOS</h2><a class="btn" href="/admin/pedidos">VER TODOS</a></div>${table}</div></div>
-  <div class="pro-bottom"><div class="card"><h3>SALDO GERAL</h3><h1 class="pro-big-money" data-metric="saldo">${brl(saldo.total)}</h1><p class="muted">Saldo consolidado das revendas</p><a class="btn green" href="/admin/financeiro">VER MOVIMENTAÇÕES</a></div><div class="card"><h3>REVENDAS ATIVAS</h3><h1 data-metric="revendas">${rev.qtd}</h1><p class="trend">+ operação ativa</p><a class="btn green" href="/admin/revendas">VER REVENDAS</a></div><div class="card"><h3>SERVIÇOS ATIVOS</h3><h1>12</h1><p class="trend">Catálogo operacional</p><a class="btn green" href="/admin/servicos">VER SERVIÇOS</a></div><div class="card"><h3>ATIVIDADE RECENTE</h3><p>Pedido mais recente criado</p><p>WhatsApp: ${waConectados} conectado(s)</p><p>Telegram: ${tgBot?'conectado':'offline'}</p><a class="btn green" href="/admin/pedidos">VER TODAS</a></div></div><div class="pro-footer-note"><span><b style="color:#39ff14">CentralUnlocker</b> © 2026 - Todos os direitos reservados.</span><span>Painel protegido com criptografia SSL 🔒</span></div>` : `<div data-live-dashboard="1"></div>
+  <div class="pro-bottom"><div class="card"><h3>SALDO GERAL</h3><h1 class="pro-big-money" data-metric="saldo">${brl(saldo.total)}</h1><p class="muted">Saldo consolidado das revendas</p><a class="btn green" href="/admin/financeiro">VER MOVIMENTAÇÕES</a></div><div class="card"><h3>REVENDAS ATIVAS</h3><h1 data-metric="revendas">${rev.qtd}</h1><p class="trend">+ operação ativa</p><a class="btn green" href="/admin/revendas">VER REVENDAS</a></div><div class="card"><h3>SERVIÇOS ATIVOS</h3><h1>12</h1><p class="trend">Catálogo operacional</p><a class="btn green" href="/admin/servicos">VER SERVIÇOS</a></div><div class="card"><h3>ATIVIDADE RECENTE</h3><p>Pedido mais recente criado</p><p>WhatsApp: ${waConectados} conectado(s)</p><p>Telegram: <span data-channel="primary">${channels.primary}</span></p><a class="btn green" href="/admin/pedidos">VER TODAS</a></div></div><div class="pro-footer-note"><span><b style="color:#39ff14">CentralUnlocker</b> © 2026 - Todos os direitos reservados.</span><span>Painel protegido com criptografia SSL 🔒</span></div>` : `<div data-live-dashboard="1"></div>
   <div class="theme-photo-banner"><img src="${TEMAS_PAINEL[temaAtual()].imagem}?v=106" alt="Banner ${safeHtml(TEMAS_PAINEL[temaAtual()].nome)}"><div class="theme-photo-copy"><h1>CentralUnlocker</h1></div></div>
   <div class="topbar"><div><h1 style="margin:0">Resumo geral</h1><span class="muted">Informações principais sem poluição visual</span></div><span class="clock-box">🕒 ${dateBR(new Date())}</span></div>
   <div class="grid">
@@ -17428,7 +17451,7 @@ app.get('/admin/api/dashboard', async (req, res) => {
       get('SELECT COUNT(*) qtd FROM revendas WHERE status="ATIVA"')
     ]);
     const waConectados = Array.from(whatsappSessoes.values()).filter(x => x.conectado && x.socket).length;
-    res.json({ pendentes:p?.qtd||0, processo:ep?.qtd||0, finalizados:f?.qtd||0, cancelados:c?.qtd||0, hoje:brl(hoje?.total||0), saldo:brl(saldo?.total||0), revendas:rev?.qtd||0, whatsapp:waConectados, whatsappState:proWhatsAppState() });
+    res.json({ pendentes:p?.qtd||0, processo:ep?.qtd||0, finalizados:f?.qtd||0, cancelados:c?.qtd||0, hoje:brl(hoje?.total||0), saldo:brl(saldo?.total||0), revendas:rev?.qtd||0, whatsapp:waConectados, whatsappState:proWhatsAppState(), channels:await readProChannels() });
   } catch (e) { res.status(500).json({erro:'status_indisponivel'}); }
 });
 
