@@ -2407,42 +2407,10 @@ async function initDB() {
   await addColumnIfMissing('esim_planos', 'categoria', "TEXT DEFAULT 'eSIM'");
   // V4.9.2.8 — vínculo fixo do plano com TIM/CLARO/VIVO (não depende do nome do plano).
   await addColumnIfMissing('esim_planos', 'operadora_slug', 'TEXT');
-  await run(`UPDATE esim_planos SET operadora_slug='tim' WHERE (operadora_slug IS NULL OR TRIM(operadora_slug)='') AND (UPPER(nome_plano) LIKE '%TIM%' OR UPPER(COALESCE(categoria,'')) LIKE '%TIM%')`);
-  await run(`UPDATE esim_planos SET operadora_slug='claro' WHERE (operadora_slug IS NULL OR TRIM(operadora_slug)='') AND (UPPER(nome_plano) LIKE '%CLARO%' OR UPPER(COALESCE(categoria,'')) LIKE '%CLARO%')`);
-  await run(`UPDATE esim_planos SET operadora_slug='vivo' WHERE (operadora_slug IS NULL OR TRIM(operadora_slug)='') AND (UPPER(nome_plano) LIKE '%VIVO%' OR UPPER(COALESCE(categoria,'')) LIKE '%VIVO%')`);
+
 
   await addColumnIfMissing('esim_estoque','plano_id','INTEGER');
-  // Migra os planos já existentes no estoque para o catálogo.
-  await run(`INSERT OR IGNORE INTO esim_planos (nome_plano, preco_revenda, preco_cliente, ativo)
-    SELECT nome_plano, preco_revenda, COALESCE(preco_cliente, preco_revenda), 1
-    FROM esim_estoque
-    WHERE nome_plano IS NOT NULL AND TRIM(nome_plano) != '' AND plano_id IS NULL`);
-
-  // V4.9.2.9 — migração dos planos antigos para as operadoras.
-  // O catálogo vindo do estoque é criado acima; por isso o vínculo precisa rodar depois dele.
-  await run(`UPDATE esim_planos SET operadora_slug='tim' WHERE (operadora_slug IS NULL OR TRIM(operadora_slug)='') AND UPPER(nome_plano) LIKE '%TIM%'`);
-  await run(`UPDATE esim_planos SET operadora_slug='claro' WHERE (operadora_slug IS NULL OR TRIM(operadora_slug)='') AND UPPER(nome_plano) LIKE '%CLARO%'`);
-  await run(`UPDATE esim_planos SET operadora_slug='vivo' WHERE (operadora_slug IS NULL OR TRIM(operadora_slug)='') AND UPPER(nome_plano) LIKE '%VIVO%'`);
-  // Compatibilidade com a base já existente: antes desta tela os planos do cliente eram TIM
-  // e não possuíam operadora_slug. Fazemos esta associação somente uma vez.
-  if(await getConfig('v4929_migracao_planos_antigos_operadora','0')!=='1'){
-    await run(`UPDATE esim_planos SET operadora_slug='tim' WHERE operadora_slug IS NULL OR TRIM(operadora_slug)=''`);
-    await setConfig('v4929_migracao_planos_antigos_operadora','1');
-  }
-
-  // V4.9.3.0 — compatibilidade definitiva com os planos eSIM que já existiam antes das abas por operadora.
-  // A flag da V4.9.2.9 pode ter sido gravada antes de todos os planos antigos serem recuperados do estoque.
-  // Nesta migração, recuperamos novamente o catálogo legado e só então vinculamos o que ainda estiver sem operadora à TIM.
-  if(await getConfig('v4930_migracao_catalogo_esim_legado','0')!=='1'){
-    await run(`INSERT OR IGNORE INTO esim_planos (nome_plano, preco_revenda, preco_cliente, ativo)
-      SELECT nome_plano, preco_revenda, COALESCE(preco_cliente, preco_revenda), 1
-      FROM esim_estoque
-      WHERE nome_plano IS NOT NULL AND TRIM(nome_plano)<>''`);
-    await run(`UPDATE esim_planos SET operadora_slug='tim'
-      WHERE operadora_slug IS NULL OR TRIM(operadora_slug)=''`);
-    await setConfig('v4930_migracao_catalogo_esim_legado','1');
-  }
-
+  // QR sem vínculo inequívoco fica disponível para revisão no painel.
   // Espelha as operadoras atuais na estrutura funcional 4.9.2.6, preservando o mesmo ID.
   const _opsCompat = await all(`SELECT id,slug,nome,ativo,ordem FROM telegram_esim_operadoras ORDER BY id`);
   for (const _op of _opsCompat) {
@@ -2452,14 +2420,7 @@ async function initDB() {
   // Migra vínculos feitos nas versões 4.9.3.x para a tabela funcional, sem apagar nada.
   const _linksCompat = await all(`SELECT operadora_id,nome_plano FROM telegram_esim_operadora_planos`);
   for (const _lnk of _linksCompat) await run(`INSERT OR IGNORE INTO esim_operadora_planos(operadora_id,nome_plano) VALUES(?,?)`,[_lnk.operadora_id,_lnk.nome_plano]);
-  // V4.9.3.2 — corrige vínculos gravados pela migração anterior usando os nomes legados.
-  // É seguro repetir: não altera estoque, QR, DDD, preço nem status; apenas a aba da operadora.
-  await run(`UPDATE esim_planos SET operadora_slug='tim'
-    WHERE UPPER(nome_plano) LIKE '%TIM%' OR UPPER(COALESCE(categoria,'')) LIKE '%TIM%'`);
-  await run(`UPDATE esim_planos SET operadora_slug='claro'
-    WHERE UPPER(nome_plano) LIKE '%CLARO%' OR UPPER(COALESCE(categoria,'')) LIKE '%CLARO%'`);
-  await run(`UPDATE esim_planos SET operadora_slug='vivo'
-    WHERE UPPER(nome_plano) LIKE '%VIVO%' OR UPPER(COALESCE(categoria,'')) LIKE '%VIVO%'`);
+
 
   await run(`CREATE TABLE IF NOT EXISTS destinatarios_avisos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2903,10 +2864,7 @@ async function initDB() {
     UNIQUE(operadora_id,nome_plano)
   )`);
   // V4.9.4.2 — cada plano pertence diretamente a uma operadora. Migra vínculos antigos sem apagar nada.
-  if(await getConfig('v4942_plano_operadora_migrado','0')!=='1'){
-    await run(`UPDATE esim_planos SET operadora_slug=(SELECT o.slug FROM esim_operadora_planos l JOIN telegram_esim_operadoras o ON o.id=l.operadora_id WHERE TRIM(UPPER(l.nome_plano))=TRIM(UPPER(esim_planos.nome_plano)) LIMIT 1) WHERE EXISTS(SELECT 1 FROM esim_operadora_planos l WHERE TRIM(UPPER(l.nome_plano))=TRIM(UPPER(esim_planos.nome_plano)))`);
-    await setConfig('v4942_plano_operadora_migrado','1');
-  }
+
   const esimOpCount=await get('SELECT COUNT(*) qtd FROM telegram_esim_operadoras');
   if(!Number(esimOpCount?.qtd||0)) for(const o of esimOpsPadrao) await run(`INSERT INTO telegram_esim_operadoras(slug,nome,termo_busca,icon_key,fallback_emoji,estilo,sistema,ordem) VALUES(?,?,?,?,?,?,?,?)`,o);
   // Na atualização para V4.9.2.8, volta uma única vez ao padrão TIM/CLARO/VIVO.
@@ -4857,7 +4815,7 @@ const esim38Restock=require('./esim-restock').createEsimRestock({officialChannel
 const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({run,get,all,bulk:esim38Bulk,restock:esim38Restock,
  prepare:async()=>{await esimAfterSales.init();await esimOffers.init();},
  save:salvarSessaoPedido,load:carregarSessaoPedido,price:precoEsimDaRevenda,
- available:contarEsimPorDdd,manual:esimPodeManual,postpaid:async c=>await modalidadeEsimRevenda(c)==='POS_PAGO',
+ offers:voltarOfertasEsim,available:contarEsimPorDdd,manual:esimPodeManual,postpaid:async c=>await modalidadeEsimRevenda(c)==='POS_PAGO',
  show:async(jid,text,rows=[],messageId)=>{
   if(!String(jid).startsWith('tg:'))return enviarTexto(jid,text);
   const chat_id=String(jid).slice(3);
@@ -4894,7 +4852,7 @@ const waStockMedia39=require('./wa-esim-media').createWaEsimMedia({dir:ESIM_DIR,
 const waStock39=require('./wa-esim-stock').createWaEsimStock({run,get,all,
  send:async(socket,remote,text)=>{const r=await socket.sendMessage(remote,{text});if(!r?.key?.id)throw Error('WA_SEND_UNCONFIRMED');return r;},
  categories:async()=>{await esimMenu.init();return (await esimMenu.groups(await all('SELECT * FROM esim_planos WHERE ativo=1 ORDER BY nome_plano,id'))).map(c=>({id:c.id,label:c.nome}));},
- plans:async id=>{const c=await get('SELECT nome FROM categorias_produtos WHERE id=? AND ativo=1',[id]);return c?(await all('SELECT * FROM esim_planos WHERE ativo=1 AND categoria=? ORDER BY nome_plano,id',[c.nome])).map(p=>({id:p.id,label:p.nome_plano+' • '+esimVariantLabel(p)})):[];},
+ plans:async id=>{const c=await get('SELECT nome FROM categorias_produtos WHERE id=? AND ativo=1',[id]);return c?(await all('SELECT * FROM esim_planos WHERE ativo=1 AND revisar_categoria=0 AND categoria=? ORDER BY ordem_exibicao,id',[c.nome])).map(p=>({id:p.id,label:esimVariantLabel(p)})):[];},
  plan:id=>get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[id]),exists:async hash=>await get('SELECT id FROM esim_estoque WHERE lpa_hash=? LIMIT 1',[hash])||await get('SELECT order_id AS id FROM esim_manual_fulfillment WHERE qr_hash=? LIMIT 1',[hash]),
  readDdd:file=>esimDddReader40.read(file),download:waStockMedia39.download,cleanup:waStockMedia39.cleanup,decode:prepararQrEsimParaEstoque,
  draft:(...a)=>esimMenu.draft(...a),confirm:token=>esimMenu.confirm(token),draftStatus:async token=>(await get('SELECT state FROM esim_stock_drafts WHERE token=?',[token]))?.state,
@@ -6114,9 +6072,13 @@ async function processarMensagemTelegramInterna40(msg) {
   if(String(msg.from.id)===String(ADMIN_TELEGRAM_ID||'')&&sessAdmin?.etapa==='oferta31_fields'){
    const value=String(msg.text||'').trim();if(!value)return tgBot.sendMessage(msg.chat.id,'Envie o texto ou - para manter.');if(value.toLowerCase()==='cancelar'){adminSessao.delete(fromAdmin);return tgBot.sendMessage(msg.chat.id,'Edição cancelada.');}
    const keys=['categoria','internet','validade','inicio_validade','descricao'],labels=['Categoria','Internet incluída (ex.: 16 GB). Use vazio para limpar.','Validade (ex.: 30 dias). Use vazio para limpar.','Quando a validade começa, conforme a operadora. Use vazio para limpar.','Descrição e condições. Use vazio para limpar.'];
+   if(sessAdmin.index===0&&value!=='-'&&!esimCatalog.categories.includes(value.toUpperCase()))return tgBot.sendMessage(msg.chat.id,'Escolha TIM, CLARO, VIVO ou CHIP DE ATIVAÇÃO.');
    if(value!=='-')sessAdmin.fields[keys[sessAdmin.index]]=value.toLowerCase()==='vazio'?'':value;
-   sessAdmin.index++;if(sessAdmin.index<keys.length){adminSessao.set(fromAdmin,sessAdmin);return tgBot.sendMessage(msg.chat.id,labels[sessAdmin.index]+' Digite - para manter.');}
-   const plan=await get('SELECT * FROM esim_planos WHERE id=?',[sessAdmin.produto_id]);await esimOffers.save(plan.id,{...plan,...sessAdmin.fields});adminSessao.delete(fromAdmin);return tgBot.sendMessage(msg.chat.id,'✅ Informações do pacote salvas em '+plan.nome_plano+'. Preço e estoque mantidos.');
+   sessAdmin.index++;
+   if(sessAdmin.index===1&&String(sessAdmin.fields.categoria||'').toUpperCase()===esimCatalog.CHIP)sessAdmin.index++;
+   if(sessAdmin.index<keys.length){adminSessao.set(fromAdmin,sessAdmin);return tgBot.sendMessage(msg.chat.id,labels[sessAdmin.index]+' Digite - para manter.');}
+   const plan=await get('SELECT * FROM esim_planos WHERE id=?',[sessAdmin.produto_id]);
+   await salvarCategoriaTelegram(plan.id,sessAdmin.fields.categoria||plan.categoria,sessAdmin.fields);adminSessao.delete(fromAdmin);return tgBot.sendMessage(msg.chat.id,'✅ Informações do pacote salvas em '+plan.nome_plano+'. Preço e estoque mantidos.');
   }
   if(String(msg.from.id)===String(ADMIN_TELEGRAM_ID||'')&&sessAdmin?.etapa?.startsWith('esim_review_')){
    if(['cancelar','sair','voltar'].includes(String(msg.text||'').trim().toLowerCase())){adminSessao.delete(fromAdmin);return tgBot.sendMessage(msg.chat.id,'Operação cancelada.');}
@@ -6188,7 +6150,7 @@ async function processarMensagemTelegramInterna40(msg) {
       const c=await get('SELECT * FROM telegram_home_categorias WHERE id=?',[sessAdmin.id]);if(c?.icon_key)await salvarVisualTelegram(c.icon_key,id);adminSessao.delete(fromAdmin);return verCategoriaTG(msg.chat.id,sessAdmin.id);
     }
     if(sessAdmin.etapa==='categoria_nova'){if(!txt)return;await run('INSERT OR IGNORE INTO categorias_produtos(nome) VALUES(?)',[txt]);adminSessao.delete(fromAdmin);return menuCategoriasTG(msg.chat.id)}
-    if(sessAdmin.etapa==='categoria_nome'){const old=await get('SELECT nome FROM categorias_produtos WHERE id=?',[sessAdmin.id]);await run('UPDATE categorias_produtos SET nome=? WHERE id=?',[txt,sessAdmin.id]);if(old)await run('UPDATE esim_planos SET categoria=? WHERE categoria=?',[txt,old.nome]);adminSessao.delete(fromAdmin);return verCategoriaTG(msg.chat.id,sessAdmin.id)}
+    if(sessAdmin.etapa==='categoria_nome'){const old=await get('SELECT nome FROM categorias_produtos WHERE id=?',[sessAdmin.id]);if(esimCatalog.categories.includes(old?.nome))return tgBot.sendMessage(msg.chat.id,'Categoria fixa.');await run('UPDATE categorias_produtos SET nome=? WHERE id=?',[txt,sessAdmin.id]);if(old)await run('UPDATE esim_planos SET categoria=? WHERE categoria=?',[txt,old.nome]);adminSessao.delete(fromAdmin);return verCategoriaTG(msg.chat.id,sessAdmin.id)}
     if(sessAdmin.etapa==='cliente_saldo'){const v=Number(txt.replace(',','.'));if(!Number.isFinite(v))return tgBot.sendMessage(msg.chat.id,'❌ Valor inválido.');await run('UPDATE revendas SET saldo=? WHERE id=?',[v,sessAdmin.id]);adminSessao.delete(fromAdmin);return verClienteTG(msg.chat.id,sessAdmin.id)}
     if(sessAdmin.etapa==='cliente_msg'){const c=await get('SELECT * FROM revendas WHERE id=?',[sessAdmin.id]);adminSessao.delete(fromAdmin);if(!c)return;await enviarParaCanaisCliente(c,txt,c.jid||null);return tgBot.sendMessage(msg.chat.id,'✅ Mensagem enviada.')}
     if(sessAdmin.etapa==='broadcast_texto'){adminSessao.delete(fromAdmin);await tgBot.sendMessage(msg.chat.id,'⏳ Enviando mensagem para todos...');const r=await transmitirTodosTG(txt,null,sessAdmin.canais||{whatsapp:true,telegram:true});return tgBot.sendMessage(msg.chat.id,`✅ Concluído. Enviadas: ${r.enviadas}. Falhas: ${r.falhas}.`)}
@@ -6247,7 +6209,7 @@ async function processarMensagemTelegramInterna40(msg) {
     if(!txt)return;
     if(sessAdmin.etapa==='produto_editar_nome')await run('UPDATE esim_planos SET nome_plano=? WHERE id=?',[txt,sessAdmin.produto_id]);
     if(sessAdmin.etapa==='produto_editar_desc')await run('UPDATE esim_planos SET descricao=? WHERE id=?',[txt,sessAdmin.produto_id]);
-    if(sessAdmin.etapa==='produto_editar_cat'){await run('INSERT OR IGNORE INTO categorias_produtos(nome) VALUES(?)',[txt]);await run('UPDATE esim_planos SET categoria=? WHERE id=?',[txt,sessAdmin.produto_id]);}
+    if(sessAdmin.etapa==='produto_editar_cat'){if(!esimCatalog.categories.includes(txt.toUpperCase()))return tgBot.sendMessage(msg.chat.id,'Escolha TIM, CLARO, VIVO ou CHIP DE ATIVAÇÃO.');await salvarCategoriaTelegram(sessAdmin.produto_id,txt);}
     if(sessAdmin.etapa==='produto_editar_preco'){const v=Number(txt.replace(',','.'));if(!Number.isFinite(v)||v<0)return tgBot.sendMessage(msg.chat.id,'❌ Preço inválido.');await run('UPDATE esim_planos SET preco_revenda=?,preco_cliente=? WHERE id=?',[v,v,sessAdmin.produto_id]);}
     adminSessao.delete(fromAdmin);await tgBot.sendMessage(msg.chat.id,'✅ Produto atualizado.');return mostrarProdutoAdminTelegram(msg.chat.id,sessAdmin.produto_id);
   }
@@ -8822,7 +8784,7 @@ async function verCampanhaTG(chatId,id){
 
 function adminVoltar(botao='admin_inicio') { return { inline_keyboard: [[{text:'⬅️ Voltar', callback_data:botao}]] }; }
 async function menuCategoriasEsimTG(chatId) {
-  const cats=await all('SELECT * FROM categorias_produtos ORDER BY ativo DESC,nome');
+  const cats=await esimMenu.groups();
   const kb=cats.map(c=>[{text:`${c.ativo?'✅':'⛔'} ${c.nome}`,callback_data:`admesimcat_${c.id}`}]);
   kb.push([{text:'⬅️ Categorias da HOME',callback_data:'admin_categorias'}]);
   return tgBot.sendMessage(chatId,'📦 *CATEGORIAS DOS PLANOS ESIM*\n\nEstas são as categorias internas dos planos.',{parse_mode:'Markdown',reply_markup:{inline_keyboard:kb}});
@@ -9113,7 +9075,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         if(data.startsWith('admstock_'))await telegramStockQueue40.get(String(q.from.id));
         if(/^admstockcat32_\d+$/.test(data))return ofertasEstoqueTelegram32(chatId,Number(data.split('_').pop()));
         if(await callbackAnaliseEsimAdmin(chatId,data))return;
-        if(data.startsWith('admoffer31_')){const id=Number(data.split('_').pop());const p=await get('SELECT * FROM esim_planos WHERE id=?',[id]);if(!p)return;adminSessao.set(adminKey,{etapa:'oferta31_fields',produto_id:id,index:0,fields:{}});return tgBot.sendMessage(chatId,'Oferta #'+id+' • '+p.nome_plano+'\nDigite a categoria (ex.: eSIM Pré-pago). Digite - para manter o valor atual.');}
+        if(data.startsWith('admoffer31_')){const id=Number(data.split('_').pop());const p=await get('SELECT * FROM esim_planos WHERE id=?',[id]);if(!p)return;adminSessao.set(adminKey,{etapa:'oferta31_fields',produto_id:id,index:0,fields:{categoria:p.categoria}});return tgBot.sendMessage(chatId,'Oferta #'+id+' • '+p.nome_plano+'\nDigite TIM, CLARO, VIVO ou CHIP DE ATIVAÇÃO. Digite - para manter o valor atual.');}
         let ofertaCb=data.match(/^admof_lista_(\d+)$/);if(ofertaCb)return ofertasTelegramLista(chatId,Number(ofertaCb[1]));
         ofertaCb=data.match(/^admof_ver_(\d+)$/);if(ofertaCb)return ofertasTelegramVer(chatId,Number(ofertaCb[1]));
         ofertaCb=data.match(/^admof_edit_(\d+)_(foto|preco|nome_exibicao|descricao_exibicao|prazo)$/);
@@ -9145,11 +9107,11 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         om=data.match(/^admesimop_delok_(\d+)$/);if(om){const id=Number(om[1]);await run('DELETE FROM esim_operadora_planos WHERE operadora_id=?',[id]);await run('DELETE FROM telegram_esim_operadoras WHERE id=?',[id]);return listarOperadorasEsimAdmin(chatId);}
 
         if(data==='admprod_novo'){ adminSessao.set(adminKey,{etapa:'produto_novo_nome'}); await tgBot.sendMessage(chatId,'➕ Digite o nome do novo produto:'); return; }
-        let npop=data.match(/^admprod_novo_op_(\d+)_(\d+)$/);if(npop){const pid=Number(npop[1]),o=await get('SELECT slug,nome FROM telegram_esim_operadoras WHERE id=?',[Number(npop[2])]);if(!o)return;const novo=await get('SELECT nome_plano FROM esim_planos WHERE id=?',[pid]);const dup=novo?await get(`SELECT id FROM esim_planos WHERE id<>? AND operadora_slug=? AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) LIMIT 1`,[pid,o.slug,novo.nome_plano]):null;if(dup){await run('DELETE FROM esim_planos WHERE id=?',[pid]);adminSessao.delete(adminKey);await tgBot.sendMessage(chatId,`❌ Este plano já está cadastrado em ${String(o.nome).toUpperCase()}.\n\nO cadastro duplicado foi cancelado.`);return enviarListaPlanosAdminTelegram(chatId);}await run('UPDATE esim_planos SET operadora_slug=? WHERE id=?',[o.slug,pid]);adminSessao.set(adminKey,{etapa:'produto_novo_foto',produto_id:pid});await tgBot.sendMessage(chatId,`✅ Operadora: ${o.nome}\n\n📷 Envie a foto do produto agora. Para cadastrar sem foto, digite PULAR.`);return;}
+        let npop=data.match(/^admprod_novo_op_(\d+)_(\d+)$/);if(npop){const pid=Number(npop[1]),o=await get('SELECT slug,nome FROM telegram_esim_operadoras WHERE id=?',[Number(npop[2])]);if(!o)return;const novo=await get('SELECT nome_plano FROM esim_planos WHERE id=?',[pid]);const dup=novo?await get(`SELECT id FROM esim_planos WHERE id<>? AND operadora_slug=? AND TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) LIMIT 1`,[pid,o.slug,novo.nome_plano]):null;if(dup){await run('DELETE FROM esim_planos WHERE id=?',[pid]);adminSessao.delete(adminKey);await tgBot.sendMessage(chatId,`❌ Este plano já está cadastrado em ${String(o.nome).toUpperCase()}.\n\nO cadastro duplicado foi cancelado.`);return enviarListaPlanosAdminTelegram(chatId);}await salvarCategoriaTelegram(pid,o.slug);adminSessao.set(adminKey,{etapa:'produto_novo_foto',produto_id:pid});await tgBot.sendMessage(chatId,`✅ Operadora: ${o.nome}\n\n📷 Envie a foto do produto agora. Para cadastrar sem foto, digite PULAR.`);return;}
         let mop=data.match(/^admprod_operadora_(\d+)$/);
         if(mop){const id=Number(mop[1]);const ops=await all('SELECT * FROM telegram_esim_operadoras WHERE ativo=1 ORDER BY ordem,id');const kb=ops.map(o=>[{text:String(o.nome).toUpperCase(),callback_data:`admprod_opid_${id}_${o.id}`}]);kb.push([{text:'⬅️ Voltar',callback_data:`admprod_${id}`}]);return tgBot.sendMessage(chatId,'📡 *ESCOLHER OPERADORA*\n\nEste plano aparecerá automaticamente dentro da operadora escolhida:',{parse_mode:'Markdown',reply_markup:{inline_keyboard:kb}});}
         mop=data.match(/^admprod_opid_(\d+)_(\d+)$/);
-        if(mop){const o=await get('SELECT slug FROM telegram_esim_operadoras WHERE id=?',[Number(mop[2])]);if(o)await run('UPDATE esim_planos SET operadora_slug=? WHERE id=?',[o.slug,Number(mop[1])]);return mostrarProdutoAdminTelegram(chatId,Number(mop[1]));}
+        if(mop){const o=await get('SELECT slug FROM telegram_esim_operadoras WHERE id=?',[Number(mop[2])]);if(o)await salvarCategoriaTelegram(Number(mop[1]),o.slug);return mostrarProdutoAdminTelegram(chatId,Number(mop[1]));}
         let pd=data.match(/^admprod_del_(\d+)$/);if(pd){const id=Number(pd[1]),p=await get('SELECT * FROM esim_planos WHERE id=?',[id]);if(!p)return tgBot.sendMessage(chatId,'❌ Plano não encontrado.');const q=await get('SELECT COUNT(*) qtd FROM esim_estoque WHERE TRIM(UPPER(nome_plano))=TRIM(UPPER(?))',[p.nome_plano]);return tgBot.sendMessage(chatId,`⚠️ *APAGAR PLANO?*\n\n📱 ${p.nome_plano}\n📦 eSIMs no estoque com este nome: ${Number(q?.qtd||0)}\n\nA exclusão remove somente o cadastro do plano. Os QR Codes/eSIMs do estoque NÃO serão apagados.`,{parse_mode:'Markdown',reply_markup:{inline_keyboard:[[{text:'🗑️ CONFIRMAR EXCLUSÃO',callback_data:`admprod_delok_${id}`}],[{text:'❌ CANCELAR',callback_data:`admprod_${id}`}]]}});}
         pd=data.match(/^admprod_delok_(\d+)$/);if(pd){const id=Number(pd[1]),p=await get('SELECT * FROM esim_planos WHERE id=?',[id]);if(!p)return enviarListaPlanosAdminTelegram(chatId);await run('DELETE FROM esim_planos WHERE id=?',[id]);await run('DELETE FROM esim_operadora_planos WHERE TRIM(UPPER(nome_plano))=TRIM(UPPER(?)) AND NOT EXISTS(SELECT 1 FROM esim_planos WHERE TRIM(UPPER(nome_plano))=TRIM(UPPER(?)))',[p.nome_plano,p.nome_plano]);await tgBot.sendMessage(chatId,`✅ Plano *${p.nome_plano}* apagado.\n\nOs QR Codes/eSIMs do estoque foram preservados.`,{parse_mode:'Markdown'});return enviarListaPlanosAdminTelegram(chatId);}
         let m=data.match(/^admprod_(nome|preco|desc|foto|cat|toggle)_(\d+)$/);
@@ -9191,7 +9153,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         z=data.match(/^admcat_(\d+)$/);if(z){await verCategoriaTG(chatId,Number(z[1]));return;}
         z=data.match(/^admcat_nome_(\d+)$/);if(z){adminSessao.set(adminKey,{etapa:'categoria_nome',id:Number(z[1])});await tgBot.sendMessage(chatId,'Digite o novo nome da categoria:');return;}
         z=data.match(/^admcat_toggle_(\d+)$/);if(z){const c=await get('SELECT ativo FROM categorias_produtos WHERE id=?',[Number(z[1])]);await run('UPDATE categorias_produtos SET ativo=? WHERE id=?',[c?.ativo?0:1,Number(z[1])]);return verCategoriaTG(chatId,Number(z[1]));}
-        z=data.match(/^admcat_del_(\d+)$/);if(z){const c=await get('SELECT * FROM categorias_produtos WHERE id=?',[Number(z[1])]);const q=await get('SELECT COUNT(*) qtd FROM esim_planos WHERE categoria=?',[c?.nome]);if(q?.qtd)return tgBot.sendMessage(chatId,'❌ Não é possível excluir: existem produtos nessa categoria.');await run('DELETE FROM categorias_produtos WHERE id=?',[Number(z[1])]);return menuCategoriasTG(chatId);}
+        z=data.match(/^admcat_del_(\d+)$/);if(z){const c=await get('SELECT * FROM categorias_produtos WHERE id=?',[Number(z[1])]);const q=await get('SELECT COUNT(*) qtd FROM esim_planos WHERE categoria=?',[c?.nome]);if(q?.qtd||esimCatalog.categories.includes(c?.nome))return tgBot.sendMessage(chatId,'❌ Não é possível excluir: existem produtos nessa categoria.');await run('DELETE FROM categorias_produtos WHERE id=?',[Number(z[1])]);return menuCategoriasTG(chatId);}
         if(data==='admstock_escolher'){await escolherProdutoEstoqueTG(chatId);return;}
         z=data.match(/^admstock_op_(\d+)$/);if(z){return escolherPlanoEstoqueTG(chatId,Number(z[1]));}
         if(data==='admstock_cancel'){const ss=adminSessao.get(adminKey);for(const it of (ss?.itens||[])){try{if(it?.arq?.filePath&&fs.existsSync(it.arq.filePath))fs.unlinkSync(it.arq.filePath)}catch(_){}}try{if(ss?.pendente?.arq?.filePath&&fs.existsSync(ss.pendente.arq.filePath))fs.unlinkSync(ss.pendente.arq.filePath)}catch(_){}adminSessao.delete(adminKey);await tgBot.sendMessage(chatId,'❌ Inclusão de estoque cancelada.');return menuEstoqueTG(chatId);}
@@ -9236,7 +9198,8 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         const from = tgJid(q.from.id);
         await tgBot.answerCallbackQuery(q.id);
         if(/^esim_return32_\d+$/.test(data)){const p=await get('SELECT * FROM esim_planos WHERE id=?',[Number(data.split('_').pop())]);return voltarOfertasEsim(from,p);}
-        if(/^esim_cat32_\d+$/.test(data))return mostrarOfertasCategoriaEsim(from,cliente,Number(data.split('_').pop()),q.message);
+        const categoryClick=data.match(/^esim_cat32_(\d+)(?:_(\d+))?$/);
+        if(categoryClick)return mostrarOfertasCategoriaEsim(from,cliente,Number(categoryClick[1]),q.message,Number(categoryClick[2]||0));
         if(await tratarCallbackEsimAposVenda(from,cliente,data,q.message?.message_id))return;
         if(await premium.clientCallback(from,cliente,data))return;
 
@@ -9553,9 +9516,8 @@ Exemplo:
         const esimMatch=data.match(/^comprar_esim_(\d+)$/);
         if(esimCardMatch || esimMatch){
           const id=Number((esimCardMatch||esimMatch)[1]);
-          const plano=await get('SELECT * FROM esim_planos WHERE id=?',[id]);
-          if(!plano)return tgBot.sendMessage(chatId,'❌ Plano indisponível.');
-          plano.preco_revenda=await precoEsimDaRevenda(cliente.id,plano.id);
+          const plano=(await planosEsimDisponiveis(cliente.id)).find(p=>p.id===id);
+          if(!plano||!(await esimMenu.groups([plano])).some(g=>g.plans.length))return tgBot.sendMessage(chatId,'❌ Plano indisponível.');
           return mostrarModalidadesEsimTelegram(chatId,q.message,from,plano);
         }
         const confMatch = data.match(/^esim_confirmar_(\d+)$/);
@@ -9999,7 +9961,7 @@ async function mostrarModalidadesEsimTelegram(chatId,msg,from,plano){
  await salvarSessaoPedido(from,{etapa:'esim_ddd',plano});
  const botoes=opcoes.map(r=>[tgBtn(r.aleatorio?`🎲 DDD ALEATÓRIO — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`:`📍 DDD ${r.ddd} — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`,r.aleatorio?`esim_aleatorio_${plano.id}`:`esim_ddd_${plano.id}_${r.ddd}`,'primary')]);
  const category=(await esimMenu.groups(await planosEsimDisponiveis((await getRevendaByJidOrNumber(from))?.id))).find(g=>g.plans.some(p=>Number(p.id)===Number(plano.id)));
- botoes.push([tgBtn('Voltar',category?'esim_cat32_'+category.id:'menu_esim','danger','TG_ICON_VOLTAR','⬅️')]);
+ botoes.push([tgBtn('Voltar',category?'esim_return32_'+plano.id:'menu_esim','danger','TG_ICON_VOLTAR','⬅️')]);
  return atualizarCardTelegram(chatId,msg,`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}`,botoes);
 }
 async function dddsEsimDisponiveis(plano) {
@@ -10021,22 +9983,34 @@ async function enviarEscolhaDddEsim(from, plano, saldo) {
 }
 
 async function planosEsimDisponiveis(revendaId=null) {
-  await esimFulfillment.init();await esimOffers.init();
-  const rows=await all(`SELECT p.*,COUNT(e.id) qtd FROM esim_planos p LEFT JOIN esim_estoque e ON e.plano_id=p.id AND e.status='DISPONIVEL' GROUP BY p.id HAVING COUNT(e.id)>0 OR (p.ativo=1 AND p.delivery_mode='HYBRID') ORDER BY COALESCE(p.categoria,'eSIM') COLLATE NOCASE,p.nome_plano COLLATE NOCASE,p.id`);
+  await esimFulfillment.init();await esimOffers.init();await esimMenu.init();
+  const rows=await all(`SELECT p.*,COUNT(e.id) qtd FROM esim_planos p LEFT JOIN esim_estoque e ON e.plano_id=p.id AND e.status='DISPONIVEL' WHERE p.ativo=1 AND p.revisar_categoria=0 GROUP BY p.id HAVING COUNT(e.id)>0 OR (p.ativo=1 AND p.delivery_mode='HYBRID') ORDER BY COALESCE(p.categoria,'eSIM') COLLATE NOCASE,p.nome_plano COLLATE NOCASE,p.id`);
   for(const row of rows)if(revendaId)row.preco_revenda=await precoEsimDaRevenda(revendaId,row.id);
   return rows;
 }
 // V32: categoria abre suas ofertas, sem expor todos os planos na tela inicial.
-const {createEsimMenu,variant:esimVariantLabel,icon:esimCategoryIcon,offerName:esimNomeOferta32}=require('./esim-menu');
+const {createEsimMenu,variant:esimVariantLabel,icon:esimCategoryIcon,internetLabel}=require('./esim-menu');
+const esimCatalog=require('./esim-catalog');
 const esimMenu=createEsimMenu({run,get,all,filename:DB_PATH});
-async function mostrarCategoriasEsim(from,cliente,message=null,offset=0){
- const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id)),wa=from.startsWith('wa:');
- const start=wa?Math.min(Math.max(0,Math.floor(Number(offset)||0)),Math.max(0,Math.floor((groups.length-1)/8)*8)):0,visible=wa?groups.slice(start,start+8):groups;
- await salvarSessaoPedido(from,{etapa:'esim_categorias',category_ids:visible.map(g=>g.id),category_offset:start});
+async function salvarCategoriaTelegram(id,nome,edits={}){
+ const plan=await get('SELECT * FROM esim_planos WHERE id=?',[id]);
+ const categoria=String(nome).trim().toUpperCase();
+ if(!esimCatalog.categories.includes(categoria))throw Error('Escolha TIM, CLARO, VIVO ou CHIP DE ATIVAÇÃO.');
+ const chip=categoria===esimCatalog.CHIP;
+ const tipo=chip?esimCatalog.types[3]:plan.tipo_plano===esimCatalog.types[3]?esimCatalog.types[4]:plan.tipo_plano;
+ const data=require('./esim-offers').fields({...plan,...edits,categoria});
+ await run(`UPDATE esim_planos SET categoria=?,operadora_slug=?,tipo_plano=?,revisar_categoria=0,
+   internet=?,possui_internet=?,validade=?,inicio_validade=?,descricao=? WHERE id=?`,
+   [categoria,chip?null:categoria.toLowerCase(),tipo,chip?'':data.internet,chip?0:edits.internet===undefined?plan.possui_internet:Number(internetLabel(data)!=='Sem internet'),data.validade,data.inicio_validade,data.descricao,id]);
+}
+async function mostrarCategoriasEsim(from,cliente,message=null){
+ const groups=await esimMenu.groups();
+ await salvarSessaoPedido(from,{etapa:'esim_categorias',category_ids:groups.map(g=>g.id)});
  if(from.startsWith('tg:')){
-  const title='📱 *Comprar eSIM*'+(groups.length?'':'\n\nNenhuma oferta disponível no momento.');
+  const title='📱 *COMPRAR eSIM*\n\nSelecione uma categoria abaixo.';
   const render=(custom)=>atualizarCardTelegram(from.slice(3),message,title,[
    ...groups.map(g=>[tgBtn(g.nome,`esim_cat32_${g.id}`,'primary',custom?({'🔵':'TG_ICON_TIM','🔴':'TG_ICON_CLARO','🟣':'TG_ICON_VIVO'}[esimCategoryIcon(g.nome)]||''):'',esimCategoryIcon(g.nome))]),
+   [tgBtn('Meus eSIMs','esim_after_list_0','primary','','📦')],
    [tgBtn('Voltar','menu_voltar','danger',custom?'TG_ICON_VOLTAR':'','⬅️')]
   ]);
   try { await carregarVisualTelegram(); }
@@ -10049,20 +10023,34 @@ async function mostrarCategoriasEsim(from,cliente,message=null,offset=0){
    return render(false);
   }
  }
- const text='📱 *COMPRAR eSIM*\n\n'+(visible.length?visible.map((g,i)=>`${i+1}️⃣ ${esimCategoryIcon(g.nome)} ${g.nome}`).join('\n'):'Nenhuma oferta disponível no momento.')+(wa?'\n\n9️⃣ 📦 Meus eSIMs':'')+'\n0️⃣ Voltar ao menu principal'+(wa&&start+8<groups.length?'\nDigite próximo para mais categorias.':'')+(wa&&start?'\nDigite anterior para voltar a página.':'');
+ const text='📱 *COMPRAR eSIM*\n\nSelecione uma categoria abaixo.\n\n'+groups.map((g,i)=>`${i+1}️⃣ ${esimCategoryIcon(g.nome)} ${g.nome}`).join('\n')+'\n\n9️⃣ 📦 Meus eSIMs\n0️⃣ 🏠 Menu principal\n\n👇 Digite a opção desejada.';
  return enviarTexto(from,text);
 }
-async function mostrarOfertasCategoriaEsim(from,cliente,categoryId,message=null){
- const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id)),group=groups.find(g=>Number(g.id)===Number(categoryId));
- if(!group){await enviarTexto(from,'Esta categoria está sem ofertas disponíveis.');return mostrarCategoriasEsim(from,cliente,message);}
- const labels=group.plans.map(esimVariantLabel);
- const label=p=>{const name=esimVariantLabel(p);return labels.filter(v=>v===name).length>1?name+' • '+p.nome_plano:name;};
- const text=`${esimCategoryIcon(group.nome)} *${group.nome}*\n\n`+group.plans.map((p,i)=>`${i+1}️⃣ ${label(p)} — ${brl(p.preco_revenda)}\n${Number(p.qtd)>0?'📦 Disponíveis: '+p.qtd:esimDeliveryNotice(p)}`).join('\n\n')+'\n\n0️⃣ Voltar';
- await salvarSessaoPedido(from,{etapa:'esim_ofertas',category_id:group.id,offer_ids:group.plans.map(p=>p.id)});
- if(from.startsWith('tg:'))return atualizarCardTelegram(from.slice(3),message,`${esimCategoryIcon(group.nome)} *${group.nome}*`,[...group.plans.map(p=>[tgBtn(`${label(p)} • ${brl(p.preco_revenda)} • ${Number(p.qtd)>0?p.qtd+' disp.':esimDeliveryNotice(p)}`,`esim_${p.id}`,'primary')]),[tgBtn('Voltar','menu_esim','danger')]]);
- return enviarTexto(from,text);
+async function mostrarOfertasCategoriaEsim(from,cliente,categoryId,message=null,page=0){
+ const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id));
+ const group=groups.find(g=>Number(g.id)===Number(categoryId));
+ if(!group)return mostrarCategoriasEsim(from,cliente,message);
+ const limit=8, last=Math.max(0,Math.ceil(group.plans.length/limit)-1);
+ page=Math.min(last,Math.max(0,page));
+ const plans=group.plans.slice(page*limit,(page+1)*limit);
+ const title=`${esimCategoryIcon(group.nome)} *${group.nome} — PLANOS DISPONÍVEIS*`;
+ const empty='Indisponível no momento.';
+ const stock=p=>Number(p.qtd)>0?'📦 Disponíveis: '+p.qtd:esimDeliveryNotice(p);
+ const back='0️⃣ ⬅️ Voltar';
+ await salvarSessaoPedido(from,{etapa:'esim_ofertas',category_id:group.id,offer_ids:plans.map(p=>p.id),page});
+ if(from.startsWith('tg:')){
+  const buttons=plans.map(p=>[tgBtn(`${esimVariantLabel(p)} • ${internetLabel(p)} • ${brl(p.preco_revenda)} • ${stock(p)}`,`esim_${p.id}`,'primary')]);
+  if(page)buttons.push([tgBtn('Anterior',`esim_cat32_${group.id}_${page-1}`)]);
+  if(page<last)buttons.push([tgBtn('Próximo',`esim_cat32_${group.id}_${page+1}`)]);
+  buttons.push([tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]);
+  return atualizarCardTelegram(from.slice(3),message,plans.length?title:title+'\n\n'+empty,buttons);
+ }
+ const lines=plans.map((p,i)=>`${i+1}️⃣ *${esimVariantLabel(p)}*\n🌐 ${internetLabel(p)}\n💰 ${brl(p.preco_revenda)}\n${stock(p)}`);
+ if(page)lines.push('Digite anterior para voltar uma página.');
+ if(page<last)lines.push('Digite próximo para mais planos.');
+ return enviarTexto(from,[title,...(lines.length?lines:[empty]),back].join('\n\n'));
 }
-async function voltarOfertasEsim(from,plano){const cliente=await getRevendaByJidOrNumber(from);const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id));const group=groups.find(g=>g.plans.some(p=>Number(p.id)===Number(plano?.id)));return group?mostrarOfertasCategoriaEsim(from,cliente,group.id):mostrarCategoriasEsim(from,cliente);}
+async function voltarOfertasEsim(from,plano){const cliente=await getRevendaByJidOrNumber(from);const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id));const group=groups.find(g=>g.plans.some(p=>Number(p.id)===Number(plano?.id)));return group?mostrarOfertasCategoriaEsim(from,cliente,group.id,null,Math.floor(group.plans.findIndex(p=>p.id===plano.id)/8)):mostrarCategoriasEsim(from,cliente);}
 async function tratarNavegacaoEsim32(from,cliente,texto){
  const s=await carregarSessaoPedido(from);if(!['esim_categorias','esim_ofertas'].includes(s?.etapa))return false;
  const input=String(texto||'').trim().toLowerCase();if(['menu','/menu','sair'].includes(input))return false;
@@ -10072,20 +10060,20 @@ async function tratarNavegacaoEsim32(from,cliente,texto){
  }
  if(s.etapa==='esim_categorias'&&from.startsWith('wa:')){
   if(input==='9'){await mostrarMeusEsims(from,cliente);return true;}
-  if(input==='próximo'||input==='proximo'){await mostrarCategoriasEsim(from,cliente,null,Number(s.category_offset||0)+8);return true;}
-  if(input==='anterior'){await mostrarCategoriasEsim(from,cliente,null,Math.max(0,Number(s.category_offset||0)-8));return true;}
+ } else if(s.etapa==='esim_ofertas' && ['anterior','próximo','proximo'].includes(input)){
+  await mostrarOfertasCategoriaEsim(from,cliente,s.category_id,null,(s.page||0)+(input==='anterior'?-1:1));return true;
  }
  if(!/^\d+$/.test(input)){await enviarTexto(from,'Digite uma opção da lista ou 0 para voltar.');return true;}
  if(s.etapa==='esim_categorias'){const id=s.category_ids?.[Number(input)-1];if(id)await mostrarOfertasCategoriaEsim(from,cliente,id);else await enviarTexto(from,'Escolha uma categoria da lista.');return true;}
  const id=s.offer_ids?.[Number(input)-1],plan=(await planosEsimDisponiveis(cliente.id)).find(p=>Number(p.id)===Number(id));
- if(!plan){await enviarTexto(from,'Essa oferta não está disponível.');await mostrarOfertasCategoriaEsim(from,cliente,s.category_id);return true;}
+ if(!plan||!(await esimMenu.groups([plan])).some(g=>g.id===s.category_id&&g.plans.length)){await enviarTexto(from,'Essa oferta não está disponível.');await mostrarOfertasCategoriaEsim(from,cliente,s.category_id);return true;}
  await salvarSessaoPedido(from,{etapa:'esim_ddd',plano:plan});if(from.startsWith('tg:'))await mostrarModalidadesEsimTelegram(from.slice(3),null,from,plan);else await enviarEscolhaDddEsim(from,plan,cliente.saldo);return true;
 }
 async function categoriasEstoqueTelegram32(chatId){
  await esimMenu.init();const plans=await all('SELECT * FROM esim_planos WHERE ativo=1 ORDER BY categoria,nome_plano,id'),groups=await esimMenu.groups(plans);
  return tgBot.sendMessage(chatId,'📥 ADICIONAR ESTOQUE\n\nEscolha a categoria:',{reply_markup:{inline_keyboard:[...groups.map(g=>[{text:esimCategoryIcon(g.nome)+' '+g.nome,callback_data:`admstockcat32_${g.id}`}]),[{text:'Voltar',callback_data:'admin_estoque'}]]}});
 }
-async function ofertasEstoqueTelegram32(chatId,id){await esimMenu.init();const plans=await all('SELECT * FROM esim_planos WHERE ativo=1 ORDER BY nome_plano,id'),groups=await esimMenu.groups(plans),g=groups.find(g=>Number(g.id)===Number(id));if(!g)return categoriasEstoqueTelegram32(chatId);return tgBot.sendMessage(chatId,`📥 ${g.nome}\n\nEscolha a oferta que receberá os QR Codes:`,{reply_markup:{inline_keyboard:[...g.plans.map(p=>[{text:`${esimVariantLabel(p)} • ${p.nome_plano} • ${brl(p.preco_revenda)}`,callback_data:`admstock_prod_${p.id}`}]),[{text:'Categorias',callback_data:'admstock_escolher'}]]}});}
+async function ofertasEstoqueTelegram32(chatId,id){await esimMenu.init();const plans=await all('SELECT * FROM esim_planos WHERE ativo=1 ORDER BY nome_plano,id'),groups=await esimMenu.groups(plans),g=groups.find(g=>Number(g.id)===Number(id));if(!g)return categoriasEstoqueTelegram32(chatId);return tgBot.sendMessage(chatId,`📥 ${g.nome}\n\nEscolha a oferta que receberá os QR Codes:`,{reply_markup:{inline_keyboard:[...g.plans.map(p=>[{text:`${esimVariantLabel(p)} • ${brl(p.preco_revenda)}`,callback_data:`admstock_prod_${p.id}`}]),[{text:'Categorias',callback_data:'admstock_escolher'}]]}});}
 
 function textoCatalogoEsimOfertas(planos){
  let categoria=null,txt='📱 *COMPRAR eSIM*\n\n';
@@ -15599,14 +15587,49 @@ app.post('/admin/esim/pedido/:id/manual',async(req,res)=>{
  try{await esimAfterSales.init();if(req.body.confirm!=='yes')throw Error('Confirme a entrega manual.');const o=await get('SELECT * FROM pedidos WHERE id=?',[Number(req.params.id)]);if(!o||!o.cobrado)throw Error('Pedido sem cobrança confirmada.');await esimAfterSales.owned(o.id,o.revenda_id);const active=await get("SELECT id FROM esim_qr_reviews WHERE order_id=? AND state IN ('approved','sending','failed')",[o.id]);if(active)throw Error('Resolva a substituição em andamento antes de marcar entrega manual.');if(!await esimAfterSales.current(o))throw Error('Cadastre e entregue o QR original no pedido antes de marcar como enviado.');await esimAfterSales.record(o.id,o.revenda_jid,true,'Entrega manual confirmada pelo administrador');await run("UPDATE pedidos SET status='FINALIZADO',finalizado_em=CURRENT_TIMESTAMP WHERE id=? AND status='PENDENTE' AND cobrado=1",[o.id]);voltarAtendimentoEsim(res,'Entrega manual registrada. Nenhum QR foi reenviado.');}catch(e){voltarAtendimentoEsim(res,e.message);}
 });
 
-function camposOfertaEsim(p={},cats=[]){return `<label>Categoria / submenu</label><select name="categoria" required><option value="">Selecione a categoria</option>${cats.map(c=>`<option value="${safeHtml(c.nome)}" ${c.nome===p.categoria?'selected':''}>${safeHtml(c.nome)}</option>`).join('')}${p.categoria&&!cats.some(c=>c.nome===p.categoria)?`<option selected value="${safeHtml(p.categoria)}">${safeHtml(p.categoria)}</option>`:''}</select><label>Operadora</label><select name="operadora_slug"><option value="">Outra / não definida</option>${['tim','vivo','claro'].map(x=>`<option value="${x}" ${p.operadora_slug===x?'selected':''}>${x.toUpperCase()}</option>`).join('')}</select><label>Internet incluída (opcional)</label><input name="internet" value="${safeHtml(p.internet||'')}" placeholder="Ex.: 16 GB" maxlength="80"><label>Validade do pacote (opcional)</label><input name="validade" value="${safeHtml(p.validade||'')}" placeholder="Ex.: 30 dias" maxlength="80"><label>Quando a validade começa (conforme a operadora)</label><input name="inicio_validade" value="${safeHtml(p.inicio_validade||'')}" placeholder="Ex.: após a primeira ativação" maxlength="200"><label>Descrição e condições</label><textarea name="descricao" maxlength="1200">${safeHtml(p.descricao||'')}</textarea>`;}
+function camposOfertaEsim(p={},cats=[]){
+ const {types,CHIP}=esimCatalog;
+ const selected=p.revisar_categoria?'':p.categoria;
+ const hasData=internetLabel(p)!=='Sem internet';
+ const value=p.internet||internetLabel(p).replace(/^Internet: /,'');
+ return `<label>Categoria</label><select name="categoria" required>
+ <option value="">Selecione a categoria</option>
+ ${cats.map(c=>`<option value="${safeHtml(c.nome)}" ${c.nome===selected?'selected':''}>${safeHtml(c.nome)}</option>`).join('')}</select>
+ ${p.revisar_categoria?`<p>Conferir categoria anterior: ${safeHtml(p.categoria||'')} • ${safeHtml(p.operadora_slug||'')}</p>`:''}
+ <label>Tipo de plano</label><select name="tipo_plano">
+ ${types.map(t=>`<option ${t===(p.tipo_plano||types[4])?'selected':''}>${t}</option>`).join('')}</select>
+ <label>Possui internet?</label><select name="possui_internet"><option value="0">Não</option><option value="1" ${hasData?'selected':''}>Sim</option></select>
+ <div data-quota><label>Franquia de internet</label><input name="internet" maxlength="80" value="${safeHtml(hasData?value:'')}"></div>
+ <label>Ordem de exibição</label><input name="ordem_exibicao" type="number" min="0" value="${Number(p.ordem_exibicao||0)}">
+ <script>
+ (function(form){
+   const {categoria:cat,tipo_plano:type,possui_internet:has,internet:input}=form.elements;
+   function sync(event){
+     if(event?.target===type){
+       if(type.value==='${types[3]}')cat.value='${CHIP}';
+       else if(cat.value==='${CHIP}')cat.value='';
+     }
+     const chip=cat.value==='${CHIP}';
+     if(chip){type.value='${types[3]}';has.value='0';}
+     else if(type.value==='${types[3]}')type.value='${types[4]}';
+     has.disabled=chip;
+     input.disabled=chip||has.value==='0';
+     input.required=!input.disabled;
+     form.querySelector('[data-quota]').hidden=input.disabled;
+   }
+   for(const el of [cat,type,has])el.addEventListener('change',sync);
+   sync();
+ })(document.currentScript.closest('form'));
+ </script>
+ <label>Validade do pacote (opcional)</label><input name="validade" value="${safeHtml(p.validade||'')}" placeholder="Ex.: 30 dias" maxlength="80"><label>Quando a validade começa (conforme a operadora)</label><input name="inicio_validade" value="${safeHtml(p.inicio_validade||'')}" placeholder="Ex.: após a primeira ativação" maxlength="200"><label>Descrição e condições</label><textarea name="descricao" maxlength="1200">${safeHtml(p.descricao||'')}</textarea>`;}
+
 
 app.post('/admin/esim/categoria',async(req,res)=>{
  await esimMenu.init();const nome=String(req.body.nome||'').trim().slice(0,160);if(!nome)return res.status(400).send('Informe o nome da categoria.');await run('INSERT OR IGNORE INTO categorias_produtos(nome) VALUES(?)',[nome]);const c=await get('SELECT id FROM categorias_produtos WHERE nome=?',[nome]);res.redirect('/admin/esim/categoria/'+c.id);
 });
 app.get('/admin/esim/categoria/:id',async(req,res)=>{
- await esimMenu.init();const c=await get('SELECT * FROM categorias_produtos WHERE id=?',[Number(req.params.id)]);if(!c)return res.status(404).send('Categoria não encontrada.');const ps=await all("SELECT p.*,COUNT(e.id) qtd FROM esim_planos p LEFT JOIN esim_estoque e ON e.plano_id=p.id AND e.status='DISPONIVEL' WHERE p.categoria=? GROUP BY p.id ORDER BY p.nome_plano,p.id",[c.nome]);
- res.send(page(c.nome,`<h1>${safeHtml(c.nome)}</h1><a class="btn green" href="/admin/esim?categoria_id=${c.id}">Adicionar oferta nesta categoria</a><a class="btn" href="/admin/esim">Categorias / estoque</a>`+ps.map(p=>`<div class="card"><h2>${safeHtml(esimVariantLabel(p))}</h2><p>${safeHtml(p.nome_plano)} • ${brl(p.preco_revenda)}<br>Disponíveis: ${p.qtd}</p><a class="btn" href="/admin/esim/plano/${p.id}/editar">Editar oferta / preço</a><a class="btn green" href="/admin/esim?categoria_id=${c.id}&plano_id=${p.id}#adicionar-qr">Adicionar QR Codes nesta oferta</a></div>`).join('')));
+ await esimMenu.init();const c=await get('SELECT * FROM categorias_produtos WHERE id=?',[Number(req.params.id)]);if(!c)return res.status(404).send('Categoria não encontrada.');const ps=await all("SELECT p.*,COUNT(e.id) qtd FROM esim_planos p LEFT JOIN esim_estoque e ON e.plano_id=p.id AND e.status='DISPONIVEL' WHERE p.categoria=? GROUP BY p.id ORDER BY p.ordem_exibicao,p.nome_plano,p.id",[c.nome]);
+ res.send(page(c.nome,`<h1>${safeHtml(c.nome)}</h1><a class="btn green" href="/admin/esim?categoria_id=${c.id}">Adicionar oferta nesta categoria</a><a class="btn" href="/admin/esim">Categorias / estoque</a>`+ps.map(p=>`<div class="card"><h2>${safeHtml(esimVariantLabel(p))}</h2><p>${brl(p.preco_revenda)}<br>Disponíveis: ${p.qtd}</p><a class="btn" href="/admin/esim/plano/${p.id}/editar">Editar oferta / preço</a><a class="btn green" href="/admin/esim?categoria_id=${c.id}&plano_id=${p.id}#adicionar-qr">Adicionar QR Codes nesta oferta</a></div>`).join('')));
 });
 app.get('/admin/esim/estoque/conferir/:token',async(req,res)=>{
  await esimMenu.init();const row=await get('SELECT * FROM esim_stock_drafts WHERE token=?',[String(req.params.token)]);if(!row)return res.status(404).send('Lote não encontrado.');const p=await get('SELECT * FROM esim_planos WHERE id=?',[row.plan_id]),items=JSON.parse(row.items_json);if(row.state!=='waiting')return res.send(page('Estado do lote','<p>Lote '+safeHtml(row.state)+'.</p><a href="/admin/esim">Voltar</a>'));
@@ -15622,16 +15645,16 @@ app.get('/admin/esim', async (req, res) => {
   // Lotes and notification settings also available directly below.
 
   await esimFulfillment.init();await esimOffers.init();await esimMenu.init();
-  const categorias32=await all('SELECT * FROM categorias_produtos WHERE ativo=1 ORDER BY nome,id');const categoria32=categorias32.find(c=>Number(c.id)===Number(req.query.categoria_id));
+  const categorias32=await esimMenu.groups();const categoria32=categorias32.find(c=>Number(c.id)===Number(req.query.categoria_id));
   const planos = await all(`
     SELECT p.*,
       COALESCE(SUM(CASE WHEN e.status='DISPONIVEL' THEN 1 ELSE 0 END),0) AS qtd
     FROM esim_planos p
     LEFT JOIN esim_estoque e
       ON e.plano_id=p.id
-    WHERE p.ativo=1
+
     GROUP BY p.id
-    ORDER BY p.nome_plano ASC
+    ORDER BY p.ordem_exibicao,p.nome_plano ASC
   `);
 
   const itens = await all('SELECT * FROM esim_estoque ORDER BY id DESC LIMIT 300');
@@ -15639,11 +15662,11 @@ app.get('/admin/esim', async (req, res) => {
 
   const semVinculo=await all("SELECT * FROM esim_estoque WHERE plano_id IS NULL AND status='DISPONIVEL' ORDER BY id LIMIT 100");
   const vincularHtml=semVinculo.length?'<div class="card"><h2>Conferir QR Codes antigos sem plano definido</h2><p>Estes itens foram preservados e não são vendidos até você escolher a oferta correta.</p>'+semVinculo.map(q=>`<form method="post" action="/admin/esim/${q.id}/vincular-plano"><b>QR #${q.id} • ${safeHtml(q.nome_plano)} • ${brl(q.preco_revenda)}</b><select name="plano_id" required>${planos.map(p=>`<option value="${p.id}">#${p.id} • ${safeHtml(p.nome_plano)} • ${brl(p.preco_revenda)}</option>`).join('')}</select><button class="btn">Vincular à oferta conferida</button></form>`).join('')+'</div>':'';
-  const categoriasHtml32='<div class="card"><h2>📂 Categorias de eSIM</h2>'+categorias32.map(c=>`<a class="btn" href="/admin/esim/categoria/${c.id}">${safeHtml(c.nome)}</a>`).join('')+'<form method="post" action="/admin/esim/categoria"><label>Nova categoria</label><input name="nome" placeholder="Ex.: TIM PRÉ" required maxlength="160"><button class="btn green">Criar categoria</button></form></div>';
+  const categoriasHtml32='<div class="card"><h2>📂 Categorias de eSIM</h2>'+categorias32.map(c=>`<a class="btn" href="/admin/esim/categoria/${c.id}">${safeHtml(c.nome)}</a>`).join('')+'</div>';
   let cards = categoriasHtml32+vincularHtml+'<a class="btn" href="/admin/esim/atendimento">📱 Entregas e análises de QR</a><div class="grid">';
   for (const p of planos) {
     const qtd = Number(p.qtd || 0);
-    const status = qtd > 0 ? `🟢 ${qtd} QR disponível${qtd > 1 ? 's' : ''}` : '🔴 Sem QR · venda manual';
+    const status = !p.ativo?'Inativo':p.revisar_categoria||!esimCatalog.categories.includes(p.categoria)?'⚠️ Revisar categoria em Editar':qtd > 0 ? `🟢 ${qtd} QR disponível${qtd > 1 ? 's' : ''}` : esimDeliveryNotice(p);
     cards += `<div class="card metric">
       <h2>📱 ${safeHtml(p.nome_plano)}</h2>
       <h1>${qtd}</h1>
@@ -15660,7 +15683,7 @@ app.get('/admin/esim', async (req, res) => {
   for (const p of planos) {
     planosTable += `<tr>
       <td>#${p.id}</td>
-      <td>${safeHtml(p.nome_plano)}</td>
+      <td>${safeHtml(p.nome_plano)} • ${p.ativo?'Ativo':'Inativo'}</td>
       <td>${brl(p.preco_revenda)}</td>
       <td>${Number(p.qtd || 0)}</td>
       <td>
@@ -15674,18 +15697,18 @@ app.get('/admin/esim', async (req, res) => {
   planosTable += '</table>';
 
 
-  const options = planos.map(p =>
-    `<option data-category="${safeHtml(p.categoria)}" value="${p.id}" ${Number(req.query.plano_id)===Number(p.id)?'selected':''}>${safeHtml(p.categoria)} • ${safeHtml(esimVariantLabel(p))} • ${safeHtml(p.nome_plano)} - ${brl(p.preco_revenda)} - ${Number(p.qtd || 0)} QR</option>`
+  const options = planos.filter(p=>p.ativo).map(p =>
+    `<option data-category="${safeHtml(p.categoria)}" value="${p.id}" ${Number(req.query.plano_id)===Number(p.id)?'selected':''}>${safeHtml(p.nome_plano)} - ${brl(p.preco_revenda)} - ${Number(p.qtd || 0)} QR</option>`
   ).join('');
 
   const formPlano = `<div class="card">
     <h2>➕ Cadastrar plano eSIM</h2>
     <form method="post" action="/admin/esim/plano">
       <div class="grid">
-        <input name="nome_plano" placeholder="Nome do plano. Ex: TIM 50GB" required>
-        <input name="preco_revenda" placeholder="Preço revenda. Ex: 55" required>
+        <label>Nome completo do produto<input name="nome_plano" required></label>
+        <label>Preço de revenda<input name="preco_revenda" inputmode="decimal" required></label>
       </div>
-<label>Modo de entrega</label><select name="delivery_mode"><option value="STOCK" ${null?.delivery_mode!=='HYBRID'?'selected':''}>Somente estoque</option><option value="HYBRID" ${null?.delivery_mode==='HYBRID'?'selected':''}>Estoque + entrega manual</option></select><label>Prazo manual (minutos)</label><input name="manual_minutes" type="number" min="1" max="10080" value="${Number(null?.manual_minutes||15)}"><label>DDDs manuais (separados por vírgula; vazio permite só aleatório)</label><input name="manual_ddds" value="${safeHtml(null?.manual_ddds||'')}">${camposOfertaEsim(categoria32?{categoria:categoria32.nome}:{},categorias32)}<button class="btn green">Salvar plano</button>
+<label>Modo de entrega</label><select name="delivery_mode"><option value="STOCK" ${null?.delivery_mode!=='HYBRID'?'selected':''}>Somente estoque</option><option value="HYBRID" ${null?.delivery_mode==='HYBRID'?'selected':''}>Estoque + entrega manual</option></select><label>Prazo manual (minutos)</label><input name="manual_minutes" type="number" min="1" max="10080" value="${Number(null?.manual_minutes||15)}"><label>DDDs manuais (separados por vírgula; vazio permite só aleatório)</label><input name="manual_ddds" value="${safeHtml(null?.manual_ddds||'')}">${camposOfertaEsim(categoria32?{categoria:categoria32.nome}:{},categorias32)}<label>Status</label><select name="ativo"><option value="1">Ativo</option><option value="0">Inativo</option></select><button class="btn green">Salvar plano</button>
     </form>
     <p class="muted">Escolha se o plano exige estoque ou aceita entrega manual.</p>
   </div>`;
@@ -15731,25 +15754,27 @@ app.get('/admin/esim', async (req, res) => {
 app.post('/admin/esim/:id/vincular-plano',async(req,res)=>{
  await esimOffers.init();const plan=await get('SELECT * FROM esim_planos WHERE id=?',[Number(req.body.plano_id)]);if(!plan)return res.status(400).send('Selecione uma oferta válida.');await run("UPDATE esim_estoque SET plano_id=? WHERE id=? AND plano_id IS NULL AND status='DISPONIVEL'",[plan.id,Number(req.params.id)]);res.redirect('/admin/esim');
 });
-app.post('/admin/esim/plano', async (req, res) => {
-  await esimFulfillment.init();await esimOffers.init();
-  const entregaModo=req.body.delivery_mode==='HYBRID'?'HYBRID':'STOCK';
-  const entregaMin=Math.min(10080,Math.max(1,Number(req.body.manual_minutes)||15));
-  const entregaDdds=esimDeliveryConfig({delivery_mode:entregaModo,manual_ddds:req.body.manual_ddds}).ddds.join(',');
-  const nome=esimNomeOferta32(req.body.categoria,req.body.nome_plano);
-  const preco = Number(String(req.body.preco_revenda || '0').replace(',', '.'));
-  if (nome && preco > 0) {
-    await run(`INSERT OR IGNORE INTO esim_planos (nome_plano, preco_revenda, preco_cliente, ativo,delivery_mode,manual_minutes,manual_ddds) VALUES (?, ?, ?, 1,?,?,?)`, [nome, preco, preco,entregaModo,entregaMin,entregaDdds]);
-    const novoPlano=await get('SELECT id FROM esim_planos WHERE nome_plano=? AND preco_revenda=?',[nome,preco]);if(novoPlano)await esimOffers.save(novoPlano.id,req.body);
-    notificarPainel('esim', '📱 Plano eSIM cadastrado', `${nome} - disponível para venda manual`);
-  }
+async function salvarPlanoPainel(req,res){
+ try{
+  await esimFulfillment.init();await esimOffers.init();await esimMenu.init();
+  const id=req.params.id==null?null:Number(req.params.id);
+  const {tx}=require('./esim-fulfillment');
+  const {savePlan}=require('./esim-offers');
+  await tx(DB_PATH,db=>savePlan(db,id,req.body));
+  notificarPainel('esim',id?'✏️ Plano eSIM alterado':'📱 Plano eSIM cadastrado',String(req.body.nome_plano));
   res.redirect('/admin/esim');
-});
-
+ }catch(err){
+  if(err.code==='SQLITE_CONSTRAINT')return res.status(400).send('Já existe um plano com este nome e preço.');
+  if(err.code){console.error('ESIM_PLAN_SAVE',err.code);return res.status(500).send('Erro ao salvar plano.');}
+  res.status(400).send(safeHtml(err.message));
+ }
+}
+app.post('/admin/esim/plano',salvarPlanoPainel);
+app.post('/admin/esim/plano/:id/editar',salvarPlanoPainel);
 
 
 app.get('/admin/esim/plano/:id/editar', async (req, res) => {
-  await esimOffers.init();await esimMenu.init();const categorias32=await all('SELECT * FROM categorias_produtos WHERE ativo=1 ORDER BY nome,id');
+  await esimOffers.init();await esimMenu.init();const categorias32=await esimMenu.groups();
   const plano = await get('SELECT * FROM esim_planos WHERE id=?', [req.params.id]);
   if (!plano) return res.redirect('/admin/esim');
 
@@ -15760,7 +15785,7 @@ app.get('/admin/esim/plano/:id/editar', async (req, res) => {
   const html = `<h1>✏️ Editar plano eSIM</h1>
   <div class="card">
     <form method="post">
-      <label>Nome do plano</label>
+      <label>Nome completo do produto</label>
       <input name="nome_plano" value="${safeHtml(plano.nome_plano || '')}" required>
 
       ${camposOfertaEsim(plano,categorias32)}
@@ -15787,57 +15812,6 @@ app.get('/admin/esim/plano/:id/editar', async (req, res) => {
   res.send(page('Editar plano eSIM', html));
 });
 
-app.post('/admin/esim/plano/:id/editar', async (req, res) => {
-  await esimFulfillment.init();await esimOffers.init();
-  const entregaModo=req.body.delivery_mode==='HYBRID'?'HYBRID':'STOCK';
-  const entregaMin=Math.min(10080,Math.max(1,Number(req.body.manual_minutes)||15));
-  const entregaDdds=esimDeliveryConfig({delivery_mode:entregaModo,manual_ddds:req.body.manual_ddds}).ddds.join(',');
-  const id = Number(req.params.id || 0);
-  const plano = await get('SELECT * FROM esim_planos WHERE id=?', [id]);
-  if (!plano) return res.redirect('/admin/esim');
-
-  const nomeNovo=String(req.body.nome_plano||'').trim()===plano.nome_plano?plano.nome_plano:esimNomeOferta32(req.body.categoria||plano.categoria,req.body.nome_plano);
-  const precoNovo = Number(String(req.body.preco_revenda || '0').replace(',', '.'));
-  const precoClienteNovo = Number(String(req.body.preco_cliente || req.body.preco_revenda || '0').replace(',', '.'));
-  const ativo = req.body.ativo === '1' ? 1 : 0;
-
-  if (nomeNovo && precoNovo > 0) {
-    const duplicado = await get(
-      `SELECT id FROM esim_planos
-       WHERE nome_plano=? AND preco_revenda=? AND id != ?`,
-      [nomeNovo, precoNovo, id]
-    );
-
-    if (duplicado) {
-      return res.status(400).send('Já existe um plano com este nome e preço.');
-    }
-
-    try {
-      // Atualiza o catálogo.
-      await run(`UPDATE esim_planos
-        SET nome_plano=?, preco_revenda=?, preco_cliente=?, ativo=?,delivery_mode=?,manual_minutes=?,manual_ddds=?
-        WHERE id=?`,
-        [nomeNovo, precoNovo, precoClienteNovo || precoNovo, ativo,entregaModo,entregaMin,entregaDdds,id]);
-    } catch (err) {
-      if (err.code === 'SQLITE_CONSTRAINT') {
-        return res.status(400).send('Já existe um plano com este nome e preço.');
-      }
-      console.error(err);
-      return res.status(500).send('Erro interno ao atualizar plano.');
-    }
-
-    // Atualiza apenas QR disponíveis, para não alterar histórico de QR vendidos.
-    await run(`UPDATE esim_estoque
-      SET nome_plano=?, preco_revenda=?, preco_cliente=?
-      WHERE plano_id=? AND status='DISPONIVEL'`,
-      [nomeNovo, precoNovo, precoClienteNovo || precoNovo, plano.id]);
-
-    await esimOffers.save(id,req.body);
-    notificarPainel('esim', '✏️ Plano eSIM alterado', `${plano.nome_plano} → ${nomeNovo}`);
-  }
-
-  res.redirect('/admin/esim');
-});
 
 app.post('/admin/esim/plano/:id/apagar', async (req, res) => {
   const id = Number(req.params.id || 0);

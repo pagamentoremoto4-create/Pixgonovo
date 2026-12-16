@@ -1,6 +1,6 @@
 'use strict';
 const clean=(v,n=160)=>String(v||'').trim().slice(0,n);
-function fields(p={}){return {categoria:clean(p.categoria)||'eSIM',operadora_slug:clean(p.operadora_slug,30).toLowerCase(),internet:clean(p.internet,80),validade:clean(p.validade,80),inicio_validade:clean(p.inicio_validade,200),descricao:clean(p.descricao,1200)};}
+function fields(p={}){return {categoria:clean(p.categoria)||'eSIM',operadora_slug:clean(p.operadora_slug,30).toLowerCase(),internet:p.categoria==='CHIP DE ATIVAÇÃO'||p.tipo_plano==='Chip de ativação'?'':clean(p.internet,80),validade:clean(p.validade,80),inicio_validade:clean(p.inicio_validade,200),descricao:clean(p.descricao,1200)};}
 function snapshot(p={}){return {plano_id:Number(p.id||p.plano_id)||null,nome_plano:clean(p.nome_plano),...fields(p)};}
 function details(p={},full=false){const lines=[];if(p.internet)lines.push('🌐 Internet: '+p.internet);if(p.validade)lines.push('📅 Validade: '+p.validade);if(full&&p.inicio_validade)lines.push('⏱ Início da validade: '+p.inicio_validade);if(full&&p.descricao)lines.push('ℹ️ '+p.descricao);return lines.join('\n');}
 function fromOrder(order){try{return JSON.parse(order?.esim_offer_json||'null')||null;}catch{return null;}}
@@ -22,3 +22,29 @@ function createEsimOffers(d){let schema;
  return {init,save,enrich};
 }
 module.exports={fields,snapshot,details,fromOrder,createEsimOffers};
+
+// The same transaction updates available stock only. Reservations and sold QR snapshots stay intact.
+async function savePlan(db,id,data){
+ const {attributes}=require('./esim-catalog');
+ const {config}=require('./esim-fulfillment');
+ const {mode,minutes,ddds}=config(data);
+ const nome_plano=String(data.nome_plano||'').trim();
+ const price=v=>Number(String(v).replace(',','.'));
+ const preco_revenda=price(data.preco_revenda);
+ const preco_cliente=price(data.preco_cliente||data.preco_revenda)||preco_revenda;
+ if(!nome_plano||!Number.isFinite(preco_revenda)||preco_revenda<=0||!Number.isFinite(preco_cliente)||preco_cliente<0)
+   throw Error('Verifique o nome e os preços.');
+ const record={...fields(data),...attributes(data),nome_plano,preco_revenda,preco_cliente,
+   ativo:String(data.ativo)==='0'?0:1,delivery_mode:mode,manual_minutes:minutes,manual_ddds:ddds.join(',')};
+ const keys=Object.keys(record),values=Object.values(record);
+ if(id==null){
+   const row=await db.run('INSERT INTO esim_planos ('+keys.join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')',values);
+   return row.lastID;
+ }
+ const result=await db.run('UPDATE esim_planos SET '+keys.map(k=>k+'=?').join(',')+' WHERE id=?',[...values,id]);
+ if(!result.changes)throw Error('Plano não encontrado.');
+ await db.run("UPDATE esim_estoque SET nome_plano=?,preco_revenda=?,preco_cliente=? WHERE plano_id=? AND status='DISPONIVEL'",
+   [nome_plano,preco_revenda,preco_cliente,id]);
+ return id;
+}
+module.exports.savePlan=savePlan;
