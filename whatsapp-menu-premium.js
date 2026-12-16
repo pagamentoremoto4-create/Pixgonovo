@@ -35,18 +35,56 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
    for(const section of params.sections)for(const row of section.rows){
     if(row.description===row.title)delete row.description;
    }
-   // Send the interactive card directly, outside the view-once envelope.
-   content={interactiveMessage:{header,body:{text:String(body)},footer:{text:footer},
-    nativeFlowMessage:{messageVersion:1,buttons:[{name:'single_select',buttonParamsJson:JSON.stringify(params)}]}}};
+   const flow=content.viewOnceMessage.message.interactiveMessage.nativeFlowMessage;
+   flow.messageVersion=1;
+   flow.buttons=[{name:'single_select',buttonParamsJson:JSON.stringify(params)}];
   }
   const kind=iphone?'ios_card':prepared.map(b=>b.name).join(',');diagnostic('SENDING',{kind,image:header.hasMediaAttachment,session:String(session.id)});
   const envelope=sdk.generateWAMessageFromContent(destination,sdk.proto.Message.fromObject(content),{userJid:session.socket.user?.id});
-  try{await session.socket.relayMessage(destination,envelope.message,{messageId:envelope.key.id,additionalNodes:[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{name:iphone?'single_select':'mixed',v:iphone?'1':'9'}}]}]}]});if(payload)await d.run("UPDATE whatsapp_menu_cards SET state='sent',message_id=? WHERE token=? AND state='ready'",[envelope.key.id,token]);diagnostic('SENT',{kind,image:header.hasMediaAttachment,id:envelope.key.id,edit:false});return {handled:true,reference:{transport:'whatsapp',key:envelope.key,sessionId:session.id,sentAt:stamp},token};}
+  let stop=()=>{};
+  if(iphone&&session.socket.ev?.on){
+   const ev=session.socket.ev;
+   const pending=new Promise(resolve=>{
+    let timer;
+    const update=changes=>{
+     for(const item of changes){
+      if(item.key?.id!==envelope.key.id)continue;
+      const status=item.update?.status;
+      if(status===0||status>=2){stop();resolve(status);break;}
+     }
+    };
+    stop=()=>{clearTimeout(timer);ev.off('messages.update',update);};
+    ev.on('messages.update',update);
+    timer=setTimeout(()=>{stop();resolve(null);},5000);
+
+   });
+   let receipt;
+   try{await session.socket.relayMessage(destination,envelope.message,relayOptions());receipt=await pending;}catch(_){stop();receipt=0;}
+   diagnostic('IOS_ACK',{status:receipt});
+   if(receipt===0){
+    await d.run("UPDATE whatsapp_menu_cards SET state='failed' WHERE token=? AND state='ready'",[token]);
+    return {handled:false};
+   }
+  }
+  function relayOptions(){return {messageId:envelope.key.id,additionalNodes:[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{name:'mixed',v:'9'}}]}]}]};}
+  try{if(!iphone||!session.socket.ev?.on)await session.socket.relayMessage(destination,envelope.message,relayOptions());if(payload)await d.run("UPDATE whatsapp_menu_cards SET state='sent',message_id=? WHERE token=? AND state='ready'",[envelope.key.id,token]);diagnostic(iphone?'IOS_RELAY':'SENT',{kind,image:header.hasMediaAttachment,id:envelope.key.id,edit:false});return {handled:true,reference:{transport:'whatsapp',key:envelope.key,sessionId:session.id,sentAt:stamp},token};}
   catch(_){diagnostic('SEND_FAILED',{kind,image:header.hasMediaAttachment});if(payload)await d.run("UPDATE whatsapp_menu_cards SET state='failed',error='Envio não confirmado; texto usado como alternativa.' WHERE token=?",[token]);return {handled:false};}
  }
  async function list(phone,{body,options,context,page=0,imagePath=null,search=true}){if(!await enabled(phone)||!options?.length)return {handled:false};const presentation=await settings();if(presentation.listFormat!=='with_image'){if(imagePath&&presentation.listFormat==='separate'){try{const c=await d.connection(phone),to=c&&await d.resolve(phone,c.socket);if(c?.socket&&to)await c.socket.sendMessage(to,{image:fs.readFileSync(imagePath)});}catch(_){diagnostic('SEPARATE_BANNER_FAILED',{});}}imagePath=null;}const root=context?.etapa==='hub_menu',back=options.find(o=>o.command==='0'),choices=back?options.filter(o=>o!==back):options;const size=root?10:6,pages=Math.max(1,Math.ceil(choices.length/size));page=Math.max(0,Math.min(Number(page)||0,pages-1));const rows=choices.slice(page*size,(page+1)*size).map(o=>({...o}));if(page>0)rows.push({title:'⬅️ Página anterior',internal:'page',page:page-1});if(page<pages-1)rows.push({title:'Próxima página ➡️',internal:'page',page:page+1});if(search&&choices.length>6)rows.push({title:'🔎 Pesquisar nesta lista',internal:'search'});if(back)rows.push({...back});const payload={body,options,page,imagePath,search,rows};const result=await native(phone,body+(pages>1?`\n\nPágina ${page+1}/${pages}`:''),token=>[{name:'single_select',buttonParamsJson:JSON.stringify({title:context?.etapa==='hub_menu'?'📋 Abrir menu':'📋 Ver opções',sections:(()=>{const output=rows.map((r,i)=>({id:`cu_menu_${token}_${i}`,title:Array.from(r.title).slice(0,24).join(''),description:clean(r.description||r.title).slice(0,72)}));if(root&&rows.every((r,i)=>!i||rows[i-1].group!== 'Sua conta e atendimento'||r.group==='Sua conta e atendimento'))return ['Produtos e serviços','Sua conta e atendimento'].map(title=>({title,rows:output.filter((_,i)=>rows[i].group===title)})).filter(s=>s.rows.length);return [{title:'Escolha uma opção',rows:output}];})()})}],{context,payload,imagePath});if(!result.handled&&String(context?.etapa||'').startsWith('ui_'))await raw(phone,'Não foi possível exibir as opções. Digite menu texto para continuar pelo menu numérico.');return result;}
  async function main(phone,customer,items,context){if(!await enabled(phone))return {handled:false};const c=await settings(),options=items.filter(x=>x.ativo).map(x=>({title:c.theme==='premium'&&d.defaultNames[x.id]===x.nome?LABELS[x.id]:`${x.emoji||''} ${x.nome}`.trim(),action:{kind:'hub',id:x.id},group:['conta','cancelamento','suporte'].includes(x.id)?'Sua conta e atendimento':'Produtos e serviços'}));
-  return list(phone,{body:`🔓 CENTRALUNLOCKER\n\nOlá, ${String(customer.nome||'Cliente').split(' ')[0]}! 👋\n💳 Saldo: ${d.brl(customer.saldo||0)}\n\nO que você deseja fazer hoje?`,options,context,imagePath:image(c.theme),search:false});}
+  const result=await list(phone,{body:`🔓 CENTRALUNLOCKER\n\nOlá, ${String(customer.nome||'Cliente').split(' ')[0]}! 👋\n💳 Saldo: ${d.brl(customer.saldo||0)}\n\nO que você deseja fazer hoje?`,options,context,imagePath:image(c.theme),search:false});
+  if(result.handled||!await d.get('SELECT 1 AS active FROM whatsapp_menu_compat WHERE phone=?',[phone]))return result;
+  const caption=['🔓 *CENTRALUNLOCKER*','Olá, '+String(customer.nome||'Cliente').split(' ')[0]+'! 👋','💳 Saldo: '+d.brl(customer.saldo||0),'',...options.map((o,i)=>(i+1)+'. '+o.title),'','Digite o número da opção desejada.'].join('\n');
+  diagnostic('IOS_FALLBACK',{});
+  try{
+   const conn=await d.connection(phone),banner=image(c.theme);
+   if(conn?.socket&&banner&&c.listFormat!=='text_only'){
+    const to=await d.resolve(phone,conn.socket);
+    if(to){await conn.socket.sendMessage(to,{image:fs.readFileSync(banner),caption});return {handled:true};}
+   }
+  }catch(_){}
+  return {handled:!!await raw(phone,caption)};
+ }
  async function text(phone,text,options={}){if(options.messageReference||!await enabled(phone))return {handled:false};const context=await d.loadSession('wa:'+phone);if(!knownStage(context?.etapa)||context.etapa==='hub_menu')return {handled:false};let menu=parseTextMenu(text);
   if(['servico_oferta','premium_product','cancelamento_confirmar','confirmacao_servico'].includes(context.etapa)){const marker=context.etapa==='servico_oferta'?'1️⃣ 🛒 COMPRAR AGORA':context.etapa==='premium_product'?(String(text).includes('1️⃣ Comprar')?'1️⃣ Comprar':'0️⃣ Voltar'):context.etapa==='cancelamento_confirmar'?'Deseja cancelar':'1️⃣ ✅ CONFIRMAR';const index=String(text).lastIndexOf(marker);if(index<0)return {handled:false};const tail=parseTextMenu(String(text).slice(index));menu={body:String(text).slice(0,index)+tail.body,options:tail.options};}
   if(!menu.options.length)return {handled:false};const c=await settings();if(c.theme==='premium'){if(context.etapa==='conta_menu'){menu.body=menu.body.replace('MINHA CONTA','CARTEIRA E PEDIDOS');const titles={'1':'Saldo e cadastro','2':'Adicionar saldo','3':'Meus pedidos','4':'CPF/CNPJ do Pix'};menu.options=menu.options.map(o=>({...o,title:titles[o.command]||o.title}));}if(context.etapa==='premium_list')menu.body=menu.body.replace(/Assinaturas Premium/gi,'Assinaturas digitais');if(context.etapa==='hero_central_menu')menu.body=menu.body.replace('CENTRAL WHATSAPP SMS','NÚMEROS WHATSAPP');if(context.etapa==='pix_cadastro_menu')menu.body=menu.body.replace(/Cadastrar PIX/gi,'CPF/CNPJ do Pix');}
