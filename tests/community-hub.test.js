@@ -9,7 +9,7 @@ test('masking hides customer identity and rejects JIDs as contact',()=>{assert.e
 test('destination types preserve negative Telegram IDs and WhatsApp JIDs',()=>{assert.equal(target('tg_sales','-100200'),'-100200');assert.equal(target('wa_sales','123-456@g.us'),'123-456@g.us');assert.equal(target('wa_ads','123@newsletter'),'123@newsletter');assert.throws(()=>target('tg_sales','123456'));assert.throws(()=>target('wa_sales','55750000'));});
 test('membership supports restricted members and rejects departed users',()=>{assert(member({status:'member'}));assert(member({status:'restricted',is_member:true}));for(const status of ['left','kicked','restricted'])assert.equal(member({status}),false);});
 test('paid order controls stay accessible; new purchases need membership',()=>{for(const s of ['hero_sms_orders','hero_sms_status_21','hero_sms_codes_21_0','hero_sms_finish_confirm_21','hero_sms_replace_21','hero_sms_cancel_21','menu_historico','menu_suporte','esim_manual_2'])assert(allowedCallback(s),s);for(const s of ['hero_sms_buy_1','hero_sms_cat_whatsapp','prem_buy_12_x','esim_pay_saldo_1'])assert.equal(allowedCallback(s),false,s);});
-test('activation skips historical sales; unpaid and deposits are not announced',async t=>{const f=await fixture(t);await f.run("INSERT INTO pedidos(id,cobrado,status,revenda_id,valor) VALUES(1,1,'FINALIZADO',1,25)");await f.hub.save(f.settings);await f.run("INSERT INTO pedidos(id,cobrado,status,revenda_id,valor) VALUES(2,0,'PENDENTE',1,25)");await f.hub.tick();assert.equal(f.calls.length,0);await f.run('UPDATE pedidos SET cobrado=1 WHERE id=2');await f.hub.tick();assert.equal(f.calls.length,0);await f.run("UPDATE pedidos SET status='FINALIZADO' WHERE id=2");await f.hub.tick();assert.equal(f.calls.length,1);assert.match(f.calls[0][2],/👤 Ad\*\*\*/);assert.doesNotMatch(f.calls[0][2],/Adriano|Si\*|📞/);assert(!f.calls[0][2].includes('5575999991234'));assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,100);});
+test('activation skips historical sales; unpaid and deposits are not announced',async t=>{const f=await fixture(t);await f.run("INSERT INTO pedidos(id,cobrado,status,revenda_id,valor) VALUES(1,1,'FINALIZADO',1,25)");await f.hub.save(f.settings);await f.run("INSERT INTO pedidos(id,cobrado,status,revenda_id,valor) VALUES(2,0,'PENDENTE',1,25)");await f.hub.tick();assert.equal(f.calls.length,0);await f.run('UPDATE pedidos SET cobrado=1 WHERE id=2');await f.hub.tick();assert.equal(f.calls.length,0);await f.run("UPDATE pedidos SET status='FINALIZADO' WHERE id=2");await f.hub.tick();assert.equal(f.calls.length,1);assert.match(f.calls[0][2],/👤 Cliente:<\/b> Ad\*\*\*/);assert.doesNotMatch(f.calls[0][2],/Adriano|Si\*|📞/);assert(!f.calls[0][2].includes('5575999991234'));assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,100);});
 test('duplicate scans send once; cancellation and refund delete original',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.run("INSERT INTO pedidos(id,cobrado,status,revenda_id,valor,servico_nome) VALUES(5,1,'FINALIZADO',1,25,'eSIM')");await f.hub.tick();await f.hub.tick();assert.equal(f.calls.length,1);await f.run("UPDATE pedidos SET status='CANCELADO',estornado=1 WHERE id=5");await f.hub.tick();assert.equal(f.calls[1][0],'delete');assert.equal(f.calls[1][1],'-100200');assert.equal(f.calls[1][2],1);assert.equal((await f.get('SELECT state FROM community_outbox')).state,'removed');});
 test('Hero requires receipt, excludes external/test and never exposes purchased number or OTP',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.run("INSERT INTO hero_sms_orders VALUES(19,1,'saldo','number_received','none',25,'5518981976165','999888','123')");await f.hub.tick();assert.equal(f.calls.length,0);await f.run('INSERT INTO hero_sms_wallet_debits VALUES(19)');await f.hub.tick();assert.equal(f.calls.length,0);await f.run("UPDATE hero_sms_orders SET status='finished' WHERE id=19");await f.hub.tick();assert.equal(f.calls.length,1);assert(!f.calls[0][2].includes('5518981976165'));assert(!f.calls[0][2].includes('999888'));await f.run("INSERT INTO hero_sms_orders VALUES(20,1,'external','number_received','none',25,'123','456','456')");await f.run('INSERT INTO hero_sms_wallet_debits VALUES(20)');await f.hub.tick();assert.equal(f.calls.length,1);});
 test('membership prompt retains intent and admin access, read errors fail closed',async t=>{const f=await fixture(t);await f.hub.save({...f.settings,required:true,invite:'https://t.me/+example'});f.setMember({status:'left'});assert.equal(await f.hub.access(123,'hero'),false);assert.equal(await f.hub.takeIntent(123),'hero');assert.equal(await f.hub.access(77),true);f.setMember({status:'member'});assert.equal(await f.hub.access(123),true);f.setConnected(false);assert.equal(await f.hub.access(123),false);});
@@ -27,7 +27,7 @@ test('group gate can be disabled even when a previously validated provider is di
 test('ConsultaVIP does not expose Telegram user ID stored as cliente_numero',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.run("INSERT INTO consulta_assinatura_pagamentos VALUES(7,'PAGO','Cliente','1234567890',25,'cvtg:1234567890',CURRENT_TIMESTAMP)");await f.hub.tick();assert.equal(f.calls.length,1);assert(!f.calls[0][2].includes('📞'));});
 test('real Telegram purchase input flows check membership again before collecting payment',async()=>{const fs=require('fs'),vm=require('vm'),source=fs.readFileSync(require.resolve('../index.js'),'utf8');const start=source.indexOf('  const communitySession=await carregarSessaoPedido(from);'),end=source.indexOf('  const sessHeroTelegram=',start);assert(start>0&&end>start);for(const etapa of ['entrada','dhru_campo','premium_product','hero_cpf_pix','esim_confirmar','aguardando_gateway_pix']){let checks=0;const context=vm.createContext({from:'tg:123',texto:'abc@example.com',textoOriginal:'abc@example.com',opcao:'abc@example.com',msg:{from:{id:123}},carregarSessaoPedido:async()=>({etapa}),communityHub:{access:async()=>{checks++;return false;}}});const result=await vm.runInContext('(async()=>{'+source.slice(start,end)+"return 'PASSED_GATE';})()",context);assert.equal(checks,1,etapa);assert.equal(result,undefined,etapa);}});
 
-test('public sale contains neither customer price nor internal order reference, and Telegram link exists only on button',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.hub.record('hero:28',{finished:true,service:'Número WhatsApp SMS',name:'Adriano',contact:'5575999991234',amount:5,payload:'hero'});await f.hub.flush();const call=f.calls[0];assert.match(call[2],/✅ Nova Venda Realizada/);assert.doesNotMatch(call[2],/R\$|💰|5,00|hero:28|t.me|Crédito|cancelado/i);assert.equal(call[3].reply_markup.inline_keyboard[0][0].text,'🛒 Comprar também');assert.equal(call[3].reply_markup.inline_keyboard[0][0].url,'https://t.me/shop_bot?start=hero');const event=JSON.parse((await f.get('SELECT body FROM community_events')).body);assert.equal(event.amount,undefined);assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,100);});
+test('public sale contains neither customer price nor internal order reference, and Telegram link exists only on button',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.hub.record('hero:28',{finished:true,service:'Número WhatsApp SMS',name:'Adriano',contact:'5575999991234',amount:5,payload:'hero'});await f.hub.flush();const call=f.calls[0];assert.match(call[2],/🎉 VENDA REALIZADA COM SUCESSO!/);assert.doesNotMatch(call[2],/R\$|💰|5,00|hero:28|t.me|Crédito|cancelado/i);assert.equal(call[3].reply_markup.inline_keyboard[0][0].text,'🛒 COMPRAR AGORA');assert.equal(call[3].reply_markup.inline_keyboard[0][0].url,'https://t.me/shop_bot?start=hero');const event=JSON.parse((await f.get('SELECT body FROM community_events')).body);assert.equal(event.amount,undefined);assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,100);});
 test('a cancellation before delivery suppresses queued announcements without any provider call',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.hub.record('hero:28',{finished:true,amount:5});await f.hub.record('hero:28',{amount:5,canceled:true});await f.hub.flush();assert.equal(f.calls.length,0);assert.equal((await f.get('SELECT state FROM community_outbox')).state,'removed');});
 test('WhatsApp keeps private purchase link and deletes original message on cancellation',async t=>{const f=await fixture(t);await f.hub.save({...f.settings,wa_sales:'123@g.us'});await f.hub.record('hero:28',{finished:true,amount:5});await f.hub.flush();const sent=f.calls.find(c=>c[0]==='wa');assert.match(sent[2].text,/wa.me/);assert.doesNotMatch(sent[2].text,/R\$|💰|5,00/);await f.hub.record('hero:28',{amount:5,canceled:true});await f.hub.flush();const deleted=f.calls.filter(c=>c[0]==='wa')[1];assert.equal(deleted[2].delete.id,'WA1');assert.equal(deleted[2].text,undefined);assert.equal((await f.all("SELECT * FROM community_outbox WHERE state='removed'")).length,2);});
 test('Telegram delete permission errors are recorded and never produce a cancellation announcement',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.hub.record('hero:28',{finished:true,amount:5});await f.hub.flush();f.setError(Object.assign(Error('message cannot be deleted'),{response:{body:{error_code:400}}}));await f.hub.record('hero:28',{canceled:true});await f.hub.flush();assert.equal(f.calls.length,2);assert.equal(f.calls[1][0],'delete');assert.equal((await f.get('SELECT state FROM community_outbox')).state,'failed');await f.hub.flush();assert.equal(f.calls.length,2);});
@@ -108,7 +108,7 @@ test('venda confirmada sem identificação e remoção nos dois destinos',async 
  await f.run("UPDATE pedidos SET cobrado=1,status='FINALIZADO'");
  await f.hub.tick();await f.hub.tick();
  assert.equal(f.calls.length,2);
- for(const c of f.calls)assert.doesNotMatch(c[2],/CLIENTE|998877|40|📞|👤/);
+ for(const c of f.calls)assert.doesNotMatch(c[2],/CLIENTE|998877|R\$|📞|👤/);
  await f.run("UPDATE pedidos SET estornado=1");await f.hub.tick();
  assert.equal(f.calls.filter(c=>c[0]==='delete').length,2);
 });
@@ -173,8 +173,9 @@ test('eSIM vendido: plano congelado, DDD do estoque, uma publicação por destin
  await f.hub.tick();await createHub({...f.deps,officialChannel:official.id}).tick();
  assert.equal(f.calls.length,2);
  for(const [,id,text,opts] of f.calls){
-  assert.equal(text,'✅ Nova Venda Realizada\n\n📦 '+plan+'\n📍 DDD 11\n👤 Ad***');
-  assert.deepEqual(opts.reply_markup.inline_keyboard,[[{text:'🛒 Comprar também',url:'https://t.me/shop_bot?start=esim_4'}]]);
+  assert.ok(text.includes(plan));assert.match(text,/DDD:<\/b> 11/);assert.ok(text.includes('Ad***'));
+  assert.equal(opts.parse_mode,'HTML');
+  assert.deepEqual(opts.reply_markup.inline_keyboard,[[{text:'🛒 COMPRAR AGORA',url:'https://t.me/shop_bot?start=esim_4',style:'primary'}],[{text:'📦 VER TODO O ESTOQUE',url:'https://t.me/shop_bot?start=estoque',style:'primary'}]]);
  }
  assert.equal(await f.hub.access(18,'esim_5'),true);
  assert.equal(await f.hub.access(18,'esim_4'),false);
@@ -193,16 +194,16 @@ test('conclusão, privacidade, títulos, botões e emojis por produto',async()=>
  assert.equal(completed('consulta',{status:'PAGO'}),false);
  assert.equal(completed('pedido',{status:'PENDENTE',cobrado:1}),false);
  for(const [source,payload,title,button] of [
-  ['consulta','consulta','⭐ Nova Assinatura VIP Realizada','Assinar também'],
-  ['pedido','premium_9','💎 Nova Assinatura Premium Realizada','Assinar também'],
-  ['pedido','servico_3','✅ Serviço Concluído','Contratar também'],
-  ['hero','hero','✅ Nova Venda Realizada','Comprar também']
+  ['consulta','consulta','⭐ NOVA ASSINATURA VIP!','COMPRAR AGORA'],
+  ['pedido','premium_9','💎 NOVA ASSINATURA PREMIUM!','COMPRAR AGORA'],
+  ['pedido','servico_3','✅ SERVIÇO CONCLUÍDO!','CONTRATAR AGORA'],
+  ['hero','hero','🎉 VENDA REALIZADA COM SUCESSO!','COMPRAR AGORA']
  ]){
   const body=await notice({get:async()=>({nome:'Plano Teste'})},async()=>true,source,{servico_id:3,plano_id:9},{payload,name:'Ana B',service:'Número WhatsApp SMS'});
   assert.equal(body.payload,payload);assert.ok(body.button.endsWith(button));
-  const out=fx.decorate('sendMessage',[1,body.text,{}],{enabled:true,off:[],ids},'anuncio');
-  assert.equal(out[1].replace(/<[^>]+>/g,''),body.text);
-  assert.ok(body.text.startsWith(title+'\n'));assert.ok(body.text.endsWith('👤 An***'));
+  const out=fx.decorate('sendMessage',[1,body.text,{parse_mode:'HTML'}],{enabled:true,off:[],ids},'compra');
+  assert.equal((out?.[1]||body.text).replace(/<[^>]+>/g,''),body.text.replace(/<[^>]+>/g,''));
+  assert.ok(body.text.startsWith('<b>'+title+'</b>\n'));assert.ok(body.text.includes('👤 Cliente:</b> An***'));
  }
 });
 test('estoque público mantém personalização e completa campos ausentes',()=>{
@@ -213,4 +214,63 @@ test('estoque público mantém personalização e completa campos ausentes',()=>
   for(const value of ['Teste','12GB','7','19'])assert.ok(result.includes(value));
   if(text.startsWith('Oferta'))assert.ok(result.includes('Oferta especial'));
  }
+});
+
+test('lote gera um aviso por destino após concluir todas as unidades, com total público e retirada ao estornar',async t=>{
+ const f=await dual(t);
+ await f.run('CREATE TABLE esim38_units(order_id INTEGER,checkout_key TEXT)');
+ await f.run('CREATE TABLE esim38_checkouts(checkout_key TEXT,ddd TEXT)');
+ await f.run("INSERT INTO esim38_checkouts VALUES('batch','11')");
+ await f.run("INSERT INTO esim38_units VALUES(41,'batch'),(42,'batch')");
+ await f.run('ALTER TABLE pedidos ADD COLUMN esim_offer_json TEXT');
+ await f.run('ALTER TABLE pedidos ADD COLUMN finalizado_em TEXT');
+ await f.run('CREATE TABLE esim_planos(id INTEGER,preco_cliente REAL,preco_revenda REAL)');
+ await f.run('INSERT INTO esim_planos VALUES(4,40,12)');
+ await f.hub.tick();
+ for(const id of [41,42])await f.run("INSERT INTO pedidos(id,cobrado,status,servico_nome,valor,revenda_id,esim_offer_json,finalizado_em) VALUES(?,1,?,'eSIM',12,1,?,'2026-12-16 22:04:00')",[id,id===41?'FINALIZADO':'PENDENTE',JSON.stringify({plano_id:4,categoria:'VIVO',nome_plano:'VIVO 70GB'})]);
+ await f.hub.tick();assert.equal(f.calls.length,0);
+ await f.run("UPDATE pedidos SET status='FINALIZADO'");
+ await f.hub.tick();await f.hub.tick();assert.equal(f.calls.length,2);
+ const text=f.calls[0][2];
+ for(const part of ['🟣','VIVO 70GB','2 unidades','R$ 80,00','16/12 às 19:04','DDD:</b> 11'])assert.ok(text.includes(part),text);
+ assert.doesNotMatch(text,/12,00|24,00|Adriano|batch/);
+ await f.run('UPDATE pedidos SET estornado=1 WHERE id=42');
+ await f.hub.tick();assert.equal(f.calls.filter(c=>c[0]==='delete').length,2);
+});
+test('public settings rotate independently and escape markup without exposing customer prices',async t=>{
+ const f=await fixture(t),input={...f.settings,cardForm:1};
+ for(const k of ['esim','stock','service','vip','premium','sms'])input['card_'+k]='Venda & <teste>\nA\nB\nC\nD\nE';
+ await f.hub.save(input);
+ for(let n=1;n<=6;n++){
+  await f.hub.record('hero:'+n,{finished:true,amount:32,payload:'hero',service:'WhatsApp'});
+  await f.hub.flush();
+  const text=f.calls.at(-1)[2];assert.match(text,/Venda &amp; &lt;teste&gt;/);
+  assert.ok(text.endsWith('ABCDEA'[n-1]+' 👇'));assert.doesNotMatch(text,/R\$/);
+ }
+ const cards=require('../telegram-sale-cards');
+ const chip=cards.stockCard((await f.hub.config()).cards,{added:2},{nome_plano:'Ativação',categoria:'CHIP DE ATIVAÇÃO',internet:'50GB',preco_cliente:25},5);
+ assert.doesNotMatch(chip.text,/Internet|50GB|R\$/);
+ assert.throws(()=>cards.settings({card_sms:'x'}));
+});
+test('SMS usa catálogo, país, aplicativo e botões separados sem telefone, código ou desconto',async()=>{
+ const {notice}=require('../public-notices');
+ const sale=await notice({smsPublicOffer:async()=>({preco:23,nome:'WhatsApp'})},async()=>false,'hero',{service:'wa',country:73,sms_code:'838281',phone:'5511999999999',price_brl:10},{payload:'hero',name:'Maria'});
+ assert.match(sale.text,/Brasil/);assert.match(sale.text,/23,00/);assert.doesNotMatch(sale.text,/838281|99999|10,00|Maria/);
+ assert.equal(sale.payload,'sms_wa');assert.equal(sale.route,'hero');
+});
+test('Telegram links open each intended screen after the membership check',async()=>{
+ const source=require('fs').readFileSync(require.resolve('../index.js'),'utf8');
+ const vm=require('vm'),calls=[];
+ const capture=name=>(...args)=>calls.push([name,...args]);
+ const plan={id:8};
+ const ctx={communityHub:{access:async()=>true,takeIntent:async()=>{}},tgJid:id=>'tg:'+id,
+  cadastrarClienteTelegram:async()=>({cliente:{id:7}}),planosEsimDisponiveis:async()=>[plan],esimMenu:{groups:async()=>[{plans:[plan]}]},
+  mostrarCategoriasEsim:capture('stock'),mostrarModalidadesEsimTelegram:capture('plan'),communityServiceCard:capture('service'),
+  enviarServicosBotoesTelegram:capture('services'),premium:{list:capture('premium')},heroTelegramApps:capture('sms'),heroTelegramPaises:capture('countries')};
+ vm.runInNewContext(source.slice(source.indexOf('async function communityResume('),source.indexOf('const ggsoma = require(')),ctx);
+ for(const [payload,screen] of Object.entries({estoque:'stock',esim_8:'plan',servico_4:'service',premium_7:'service',assinaturas:'premium',servicos:'services',hero:'sms',sms_wa:'countries'})){
+  await ctx.communityResume({from:{id:9}},payload);assert.equal(calls.at(-1)[0],screen);
+ }
+ ctx.communityHub.access=async()=>false;
+ await ctx.communityResume({from:{id:9}},'esim_8');assert.equal(calls.length,8);
 });

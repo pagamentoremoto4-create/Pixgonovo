@@ -1,5 +1,6 @@
 'use strict';
 // Public communication is deliberately isolated from financial operations and private notices.
+const cards=require('./telegram-sale-cards');
 const notices=require('./public-notices');
 const crypto=require('crypto');
 const fs=require('fs');
@@ -39,6 +40,7 @@ function createHub(d){
  return v;}
  async function save(input){const old=await config(),c={...old};for(const s of Object.keys(slots)){const value=String(input[s]||'').trim();c[s]=value!==String(old[s]||'')||(!old.enabled&&input.enabled)||(!old.required&&input.required)?await validate(s,value):value;}
  c.enabled=!!input.enabled;c.required=!!input.required;c.invite=String(input.invite||'').trim();
+ if(input.cardForm)c.cards=cards.settings(input);
  if(input.officialForm)c.officialSales=!!input.officialSales;
  if(c.required&&(!c.tg_sales||!/^https:\/\/t.me\/[A-Za-z0-9_+/-]+$/.test(c.invite)))throw Error('Informe o grupo Telegram de vendas e seu link de entrada t.me.');
  if(c.enabled&&!c.tg_sales&&!c.wa_sales)throw Error('Selecione pelo menos um grupo de vendas.');
@@ -82,7 +84,7 @@ function createHub(d){
     [body,fingerprint,state,state==='uncertain'?'Confira o destino: envio antigo sem referência, remoção manual necessária.':null,row.id]);
   }
  }
- async function removePublicPosts(key){
+ async function removePublicPosts(key,batchOnly=false){
   const body=JSON.stringify({action:'delete'}),fingerprint=digest(body);
   // Include original destinations even if the administrator has since changed the group.
   await d.run(`UPDATE community_outbox SET body=?,fingerprint=?,state=CASE
@@ -92,7 +94,7 @@ function createHub(d){
     WHEN state='uncertain' THEN 'uncertain'
     ELSE 'removed' END,
     error=CASE WHEN ref IS NULL AND state='uncertain' THEN 'Confira o destino: envio sem referência, remoção manual necessária.' ELSE error END,
-    updated_at=CURRENT_TIMESTAMP WHERE event_key=? AND slot IN ('tg_sales','wa_sales','tg_official')`,[body,fingerprint,fingerprint,key]);
+    updated_at=CURRENT_TIMESTAMP WHERE event_key=? AND slot IN ('tg_sales','wa_sales','tg_official') AND (?=0 OR (slot!='wa_sales' AND json_extract(body,'$.batch')=1))`,[body,fingerprint,fingerprint,key,Number(batchOnly)]);
  }
  async function record(key,raw,groups=true,order={},official=false){
  const c=await config();
@@ -123,11 +125,18 @@ function createHub(d){
    return row.destination===id&&!row.ref&&['pending','retry'].includes(row.state)&&!JSON.parse(row.body).noticeVersion;
   });
   if(!pending.length)return;
-  const sale=await notices.notice(d,hasTable,source,r,p);
+  let rotation;
+  const sale=await notices.notice(d,hasTable,source,r,p,c.cards,async kind=>{
+   const last=await d.get("SELECT json_extract(body,'$.rotation') n FROM community_outbox WHERE slot IN ('tg_sales','tg_official') AND json_extract(body,'$.kind')=? ORDER BY id DESC LIMIT 1",[kind]);
+   return rotation=((last?.n??-1)+1)%5;
+  });
+  if(sale?.skip)return;
   if(!sale)return false;
   const url=(await links(sale.payload)).telegram;
   if(!/^https:\/\/t\.me\/[a-zA-Z0-9_]+(?:\?start=[a-zA-Z0-9_-]+)?$/.test(url||''))return false;
-  const body=JSON.stringify({noticeVersion:3,text:sale.text,button:sale.button,url});
+  const other=(await links(sale.route)).telegram;
+  if(!/^https:\/\/t\.me\/[a-zA-Z0-9_]+(?:\?start=[a-zA-Z0-9_-]+)?$/.test(other||''))return false;
+  const body=JSON.stringify({noticeVersion:3,...sale,url,other,rotation});
   for(const [slot,id] of pending){
    await d.run("INSERT INTO community_outbox(event_key,slot,destination,body,fingerprint) VALUES(?,?,?,?,?) ON CONFLICT(event_key,slot,destination) DO UPDATE SET body=excluded.body,fingerprint=excluded.fingerprint WHERE ref IS NULL AND state IN ('pending','retry')",[key,slot,id,body,digest(body)]);
   }
@@ -149,6 +158,10 @@ function createHub(d){
  if(!p)continue;
  if(p.refunded||/CANCEL|ESTORN|REFUND|REJEIT|FALH|FAILED/i.test(r.status))p.canceled=true;
  if(p.canceled){
+  if(source==='pedido'&&await hasTable('esim38_units')){
+   const batch=await d.get('SELECT MIN(order_id) leader FROM esim38_units WHERE checkout_key=(SELECT checkout_key FROM esim38_units WHERE order_id=?)',[r.id]);
+   if(batch.leader&&batch.leader!==r.id)await removePublicPosts('pedido:'+batch.leader,true);
+  }
   if(await d.get('SELECT event_key FROM community_events WHERE event_key=?',[key]))await record(key,p,false);
   else if(await d.get('SELECT id FROM community_outbox WHERE event_key=?',[key]))await removePublicPosts(key);
   continue;
@@ -165,7 +178,7 @@ function createHub(d){
   const sock=await d.socket();if(!sock)throw Object.assign(Error('WhatsApp desconectado.'),{beforeSend:true});await sock.sendMessage(row.destination,{delete:old.key});return old;
  }
  if(row.slot.startsWith('tg_')){const bot=d.bot();if(!bot)throw Object.assign(Error('Telegram desconectado.'),{beforeSend:true});const text=body.text;
- const buttons=body.url?{reply_markup:{inline_keyboard:[[{text:body.button||(row.slot==='tg_official'?'🛒 Comprar agora':'🛒 Comprar também'),url:body.url}]]}}:{reply_markup:{inline_keyboard:[]}};
+ const buttons=body.other?cards.keyboard(body,body.url,body.other):body.url?{reply_markup:{inline_keyboard:[[{text:body.button||(row.slot==='tg_official'?'🛒 Comprar agora':'🛒 Comprar também'),url:body.url}]]}}:{reply_markup:{inline_keyboard:[]}};
  if(old){await bot.editMessageText(text,{chat_id:row.destination,message_id:old.message_id,disable_web_page_preview:true,...buttons});return old;}
  const m=body.image?await bot.sendPhoto(row.destination,body.image,{caption:text.slice(0,1024),...buttons}):await bot.sendMessage(row.destination,text,{disable_web_page_preview:true,...buttons});if(!m?.message_id)throw Error('Envio sem confirmação');return {message_id:m.message_id};}
  const sock=await d.socket();if(!sock)throw Object.assign(Error('WhatsApp desconectado.'),{beforeSend:true});const text=body.text+(body.url?'\n\n🛒 Comprar também: '+body.url:'');
@@ -230,7 +243,7 @@ function createHub(d){
  }
  function mount(app,page){const wrap=fn=>async(req,res)=>{try{await init();await fn(req,res);}catch(e){res.status(400).send(page('Canais e vendas',`<p>${html(e.message)}</p><a href="/admin/comunidade">Voltar</a>`));}};
  app.get('/admin/comunidade',wrap(async(req,res)=>{const c=await config();let groups=[];try{groups=await d.groups();}catch(_){}const rows=await d.all('SELECT id,event_key,slot,state,attempts,error,updated_at FROM community_outbox ORDER BY id DESC LIMIT 80');const field=s=>`<label>${slots[s]}</label>${s==='wa_sales'?`<select name="${s}"><option value="">Desativado</option>${!groups.some(g=>g.id===c[s])&&c[s]?`<option selected>${html(c[s])}</option>`:''}${groups.map(g=>`<option value="${html(g.id)}" ${g.id===c[s]?'selected':''}>${html(g.nome)}</option>`).join('')}</select>`:`<input name="${s}" value="${html(c[s]||'')}" placeholder="${s.startsWith('tg')?'ID negativo ou @canal':'Link whatsapp.com/channel/... ou JID @newsletter'}">`}`;
- res.send(page('Canais e vendas',`<h1>Canais e vendas</h1><p>Configure quatro destinos separados. O bot Telegram deve ser administrador. No WhatsApp, utilize a sessão habilitada para anúncios. Salvar valida permissões sem publicar mensagens.</p><form method="post" action="/admin/comunidade">${Object.keys(slots).map(field).join('')}<input type="hidden" name="officialForm" value="1"><label><input type="checkbox" name="officialSales" ${c.officialSales?'checked':''}> Publicar novas vendas anônimas no CentralUnlocker Oficial</label><p>Disponível com o canal oficial configurado. Apenas categoria e botão de compra, sem dados do cliente ou valores.</p><label>Link de entrada no grupo Telegram</label><input name="invite" value="${html(c.invite||'')}" placeholder="https://t.me/+..."><label><input type="checkbox" name="enabled" ${c.enabled?'checked':''}> Publicar novas vendas confirmadas nos grupos</label><br><label><input type="checkbox" name="required" ${c.required?'checked':''}> Exigir entrada no grupo Telegram para novas compras</label><button>Validar e salvar</button></form><h2>Exemplo público</h2><pre>${html(saleText({service:'Número WhatsApp SMS',name:maskName('Adriano Silva'),contact:maskPhone('5575999991234'),key:'hero:21'}))}</pre><p>As recargas não são publicadas. Nenhum pedido antigo será anunciado ao ativar. Configure os canais de anúncios nas campanhas.</p><h2>Testar destinos</h2><p>Cada botão abaixo envia uma mensagem de teste ao destino configurado.</p>${Object.keys(slots).map(s=>`<form method="post" action="/admin/comunidade/teste/${s}"><button ${c[s]?'':'disabled'}>Enviar teste: ${slots[s]}</button></form>`).join('')}<h2>Fila e histórico</h2><p>uncertain: confira a mensagem no destino antes de autorizar reenvio. Os avisos públicos não mostram valores. Cancelamentos removem o aviso original; falhas de remoção ficam visíveis aqui.</p><table><tr><th>Evento</th><th>Destino</th><th>Estado</th><th>Tentativas</th><th>Detalhe</th><th>Ação</th></tr>${rows.map(r=>`<tr><td>${html(r.event_key)}</td><td>${html(r.slot)}</td><td>${html(r.state)}</td><td>${r.attempts}</td><td>${html(r.error||r.updated_at)}</td><td>${['uncertain','failed'].includes(r.state)?`<form method="post" action="/admin/comunidade/fila/${r.id}"><button name="action" value="retry">Reenviar após conferir</button><button name="action" value="dismiss">Arquivar sem reenviar</button></form>`:''}</td></tr>`).join('')}</table><a href="/admin/anuncios">Campanhas</a>`));}));
+ res.send(page('Canais e vendas',`<h1>Canais e vendas</h1><p>Configure quatro destinos separados. O bot Telegram deve ser administrador. No WhatsApp, utilize a sessão habilitada para anúncios. Salvar valida permissões sem publicar mensagens.</p><form method="post" action="/admin/comunidade">${Object.keys(slots).map(field).join('')}<input type="hidden" name="officialForm" value="1"><label><input type="checkbox" name="officialSales" ${c.officialSales?'checked':''}> Publicar novas vendas anônimas no CentralUnlocker Oficial</label><p>Nome abreviado e preços públicos quando disponíveis. Descontos individuais ficam privados.</p>${cards.form(c.cards)}<label>Link de entrada no grupo Telegram</label><input name="invite" value="${html(c.invite||'')}" placeholder="https://t.me/+..."><label><input type="checkbox" name="enabled" ${c.enabled?'checked':''}> Publicar novas vendas confirmadas nos grupos</label><br><label><input type="checkbox" name="required" ${c.required?'checked':''}> Exigir entrada no grupo Telegram para novas compras</label><button>Validar e salvar</button></form><h2>Exemplo público</h2><pre>${html(saleText({service:'Número WhatsApp SMS',name:maskName('Adriano Silva'),contact:maskPhone('5575999991234'),key:'hero:21'}))}</pre><p>As recargas não são publicadas. Nenhum pedido antigo será anunciado ao ativar. Configure os canais de anúncios nas campanhas.</p><h2>Testar destinos</h2><p>Cada botão abaixo envia uma mensagem de teste ao destino configurado.</p>${Object.keys(slots).map(s=>`<form method="post" action="/admin/comunidade/teste/${s}"><button ${c[s]?'':'disabled'}>Enviar teste: ${slots[s]}</button></form>`).join('')}<h2>Fila e histórico</h2><p>uncertain: confira a mensagem no destino antes de autorizar reenvio. Os avisos públicos não mostram valores. Cancelamentos removem o aviso original; falhas de remoção ficam visíveis aqui.</p><table><tr><th>Evento</th><th>Destino</th><th>Estado</th><th>Tentativas</th><th>Detalhe</th><th>Ação</th></tr>${rows.map(r=>`<tr><td>${html(r.event_key)}</td><td>${html(r.slot)}</td><td>${html(r.state)}</td><td>${r.attempts}</td><td>${html(r.error||r.updated_at)}</td><td>${['uncertain','failed'].includes(r.state)?`<form method="post" action="/admin/comunidade/fila/${r.id}"><button name="action" value="retry">Reenviar após conferir</button><button name="action" value="dismiss">Arquivar sem reenviar</button></form>`:''}</td></tr>`).join('')}</table><a href="/admin/anuncios">Campanhas</a>`));}));
  app.post('/admin/comunidade',wrap(async(req,res)=>{await save(req.body);res.redirect('/admin/comunidade');}));
  app.post('/admin/comunidade/teste/:slot',wrap(async(req,res)=>{const c=await config(),s=req.params.slot;if(!slots[s]||!c[s])throw Error('Destino não configurado.');await validate(s,c[s]);await send({slot:s,destination:c[s],body:JSON.stringify({text:'🔓 CENTRALUNLOCKER — Teste de conexão. Nenhuma compra foi realizada.'})});res.redirect('/admin/comunidade');}));
  app.post('/admin/comunidade/fila/:id',wrap(async(req,res)=>{if(!['retry','dismiss'].includes(req.body.action))throw Error('Ação inválida.');await d.run("UPDATE community_outbox SET state=?,error=NULL WHERE id=? AND state IN ('failed','uncertain')",[req.body.action==='retry'?'pending':'dismissed',Number(req.params.id)]);res.redirect('/admin/comunidade');}));

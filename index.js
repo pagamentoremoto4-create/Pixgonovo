@@ -4805,7 +4805,9 @@ const esimAfterSales=createEsimAfterSales({run,get,all,filename:DB_PATH,decode:l
 // V38: quantity checkout, owned stock reservations and Telegram restock queue.
 let esim38WorkerTimer=null,esim38PrimaryUsername=null;
 const esim38Bulk=require('./esim-bulk').createEsimBulk({run,get,all,filename:DB_PATH,prepare:async()=>{await esimFulfillment.init();await esimOffers.init();await esimAfterSales.init();}});
-const esim38Restock=require('./esim-restock').createEsimRestock({officialChannel:require('./official-channel').id,resolveChat:async id=>String((await tgBot.getChat(id)).id),run,get,all,filename:DB_PATH,getConfig,setConfig,
+const esim38Restock=require('./esim-restock').createEsimRestock({
+ publicCards:async()=>JSON.parse((await get('SELECT body FROM community_settings WHERE id=1'))?.body||'{}').cards,
+ officialChannel:require('./official-channel').id,resolveChat:async id=>String((await tgBot.getChat(id)).id),run,get,all,filename:DB_PATH,getConfig,setConfig,
  defaultGroup:async()=>{try{return JSON.parse((await get('SELECT body FROM community_settings WHERE id=1'))?.body||'{}').tg_sales||'';}catch{return ''; }},
  customers:async()=>(await all("SELECT DISTINCT telegram_id FROM revendas WHERE status='ATIVA' AND telegram_id IS NOT NULL")).map(r=>r.telegram_id),
  purchaseUrl:async id=>integratedTelegram.context.run({mirror:false},async()=>{if(!esim38PrimaryUsername)esim38PrimaryUsername=(await tgBot.getMe()).username;if(!esim38PrimaryUsername)throw Error('Bot principal sem usuário.');return 'https://t.me/'+esim38PrimaryUsername+'?start=esim_'+Number(id);}),
@@ -9464,29 +9466,7 @@ Exemplo: 50`);
           return iniciarFluxoPagamento(from, { valor_pix: valor, tipo_pix: 'SALDO' }, cliente, async (m) => tgBot.sendMessage(chatId, m));
         }
         const servMatch = data.match(/^servico_(\d+)$/);
-        if (servMatch) {
-          const servico=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[Number(servMatch[1])]);
-          if(!servico)return tgBot.sendMessage(chatId,'❌ Serviço indisponível.');
-          if(['GGSOMA','RENQIS'].includes(servico.api_provider))return premium.show(from,cliente,servico.id,true);
-          if(servico.api_provider==='PREMIUM')return tgBot.sendMessage(chatId,'❌ Esta categoria antiga foi desativada.');
-          const preco=await precoDaRevenda(cliente.id,servico.id);
-          // V225: descricoes externas DHRU podem ter Markdown invalido ou legenda longa.
-          const nome=String(servico.nome_exibicao||servico.nome||'Servico').trim();
-          const desc=String(servico.descricao_exibicao||servico.descricao||servico.descricao_cliente||'').trim();
-          const prazoOferta=String(servico.prazo||'').trim();
-          const voltar=servico.api_provider==='GGSOMA'?'menu_assinatura_premium':(servico.categoria_id?`svc_cat_${servico.categoria_id}`:'menu_servicos');
-          const oferta=[`🛍️ ${nome}`,desc,prazoOferta?`⏳ Prazo: ${prazoOferta}`:'',`💰 Valor: ${brl(preco)}`].filter(Boolean).join('\n\n').slice(0,3500);
-          const botoes=[[tgBtn('COMPRAR',`comprar_servico_${servico.id}`,'success','TG_ICON_COMPRAR','🛒')],[tgBtn('Voltar',voltar,'danger','TG_ICON_VOLTAR','⬅️')]];
-          try {
-            if(q.message?.message_id && (q.message.photo||q.message.animation||q.message.video||q.message.document) && oferta.length<=1000){
-              await tgBot.editMessageCaption(oferta,{chat_id:chatId,message_id:q.message.message_id,reply_markup:{inline_keyboard:botoes}});return;
-            }
-            if(q.message?.message_id && !(q.message.photo||q.message.animation||q.message.video||q.message.document)){
-              await tgBot.editMessageText(oferta,{chat_id:chatId,message_id:q.message.message_id,reply_markup:{inline_keyboard:botoes}});return;
-            }
-          }catch(err){console.log('⚠️ V225 CARD SERVICO TG:',err.message);}
-          return tgBot.sendMessage(chatId,oferta,{reply_markup:{inline_keyboard:botoes}});
-        }
+        if(servMatch)return communityServiceCard(chatId,from,cliente,Number(servMatch[1]),q.message);
         const comprarServMatch=data.match(/^comprar_servico_(\d+)$/);
         if(comprarServMatch){
           const servico=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[Number(comprarServMatch[1])]);if(!servico)return tgBot.sendMessage(chatId,'❌ Serviço indisponível.');
@@ -14339,7 +14319,9 @@ const whatsAppUiTest=createWhatsAppUiTest({run,get,all,html:safeHtml,qrBuffer:co
 });
 whatsAppUiTest.mount(app,page);
 const customerBilling=createCustomerBilling({run,get,all,filename:DB_PATH,legacyMode:modalidadeServicoRevenda,esimMode:modalidadeEsimRevenda,html:safeHtml,brl});
-const communityHub=createHub({officialChannel:require('./official-channel').id,run,get,all,adminId:ADMIN_TELEGRAM_ID,bot:()=>cuFX.hub(tgBot),
+const communityHub=createHub({
+ smsPublicOffer:async r=>(await heroCommerce.list(r.service)).find(x=>String(x.country)===String(r.country)),
+ officialChannel:require('./official-channel').id,run,get,all,adminId:ADMIN_TELEGRAM_ID,bot:()=>cuFX.hub(tgBot),
  socket:async()=> (await sessaoParaAnuncios())?.socket||null,groups:listarGruposAnuncios,
  excludeCustomer:async(id,row)=>{if(row?.cliente_jid&&mirrorRealId(tgIdFromJid(row.cliente_jid)))return true;const r=id?await get('SELECT telegram_id FROM revendas WHERE id=?',[id]):null;return !!mirrorRealId(r?.telegram_id);},links:communityPurchaseLinks,orderPayload:communityOrderPayload,adLinks:async c=>communityPurchaseLinks(communityCampaignPayload(c))});
 const consultaVipCampaign=require('./consultavip-campaign').create({run,get,all,getConfig,setConfig,DATA_DIR,assets:require('./consultavip-art.json'),community:communityHub,artFiles:()=>consultaVipAdverts.files(),adTexts:require('./consultavip-adverts').texts});
@@ -14377,12 +14359,51 @@ async function communityPurchaseLinks(payload){
  if(numero)whatsapp='https://wa.me/'+numero+'?text='+encodeURIComponent(phrase);
  return {telegram,whatsapp};
 }
+async function communityServiceCard(chatId,from,cliente,serviceId,message){
+  const servico=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[serviceId]);
+  if(!servico)return tgBot.sendMessage(chatId,'❌ Serviço indisponível.');
+  if(['GGSOMA','RENQIS'].includes(servico.api_provider))return premium.show(from,cliente,servico.id,true);
+  if(servico.api_provider==='PREMIUM')return tgBot.sendMessage(chatId,'❌ Esta categoria antiga foi desativada.');
+  const preco=await precoDaRevenda(cliente.id,servico.id);
+  // V225: descricoes externas DHRU podem ter Markdown invalido ou legenda longa.
+  const nome=String(servico.nome_exibicao||servico.nome||'Servico').trim();
+  const desc=String(servico.descricao_exibicao||servico.descricao||servico.descricao_cliente||'').trim();
+  const prazoOferta=String(servico.prazo||'').trim();
+  const voltar=servico.api_provider==='GGSOMA'?'menu_assinatura_premium':(servico.categoria_id?`svc_cat_${servico.categoria_id}`:'menu_servicos');
+  const oferta=[`🛍️ ${nome}`,desc,prazoOferta?`⏳ Prazo: ${prazoOferta}`:'',`💰 Valor: ${brl(preco)}`].filter(Boolean).join('\n\n').slice(0,3500);
+  const botoes=[[tgBtn('COMPRAR',`comprar_servico_${servico.id}`,'success','TG_ICON_COMPRAR','🛒')],[tgBtn('Voltar',voltar,'danger','TG_ICON_VOLTAR','⬅️')]];
+  try {
+    if(message?.message_id && (message.photo||message.animation||message.video||message.document) && oferta.length<=1000){
+      await tgBot.editMessageCaption(oferta,{chat_id:chatId,message_id:message.message_id,reply_markup:{inline_keyboard:botoes}});return;
+    }
+    if(message?.message_id && !(message.photo||message.animation||message.video||message.document)){
+      await tgBot.editMessageText(oferta,{chat_id:chatId,message_id:message.message_id,reply_markup:{inline_keyboard:botoes}});return;
+    }
+  }catch(err){console.log('⚠️ V225 CARD SERVICO TG:',err.message);}
+  return tgBot.sendMessage(chatId,oferta,{reply_markup:{inline_keyboard:botoes}});
+}
 async function communityResume(msg,payload){
  const id=msg.from.id;if(!await communityHub.access(id,payload||'menu'))return;
  await communityHub.takeIntent(id);
- const mapping={hero:'hero_sms_apps',menu:'menu_voltar'};
- const data=mapping[payload]||(/^(servico|esim)_\d+$/.test(payload)?payload:/^premium_\d+$/.test(payload)?payload.replace('premium_','prem_show_'):null);
- if(data){const card=await tgBot.sendMessage(id,'Escolha uma opção para continuar.',{reply_markup:{inline_keyboard:[[{text:'🛒 Continuar compra',callback_data:data}],[{text:'Menu principal',callback_data:'menu_voltar'}]]}});return card;}
+ if(['estoque','servicos','assinaturas','hero'].includes(payload)||/^sms_[a-z0-9]{1,16}$/.test(payload)){
+  const {cliente}=await cadastrarClienteTelegram(msg.from),from=tgJid(id);
+  if(payload==='estoque')return mostrarCategoriasEsim(from,cliente);
+  if(payload==='servicos')return enviarServicosBotoesTelegram(id,cliente);
+  if(payload==='assinaturas')return premium.list(from,cliente,true);
+  if(payload==='hero')return heroTelegramApps(id,null,from,cliente);
+  return heroTelegramPaises(id,null,from,cliente,0,'recommended',payload.slice(4));
+ }
+ if(/^esim_\d+$/.test(payload)){
+  const {cliente}=await cadastrarClienteTelegram(msg.from),from=tgJid(id);
+  const plan=(await planosEsimDisponiveis(cliente.id)).find(p=>'esim_'+p.id===payload);
+  if(!plan||!(await esimMenu.groups([plan])).some(g=>g.plans.length))return mostrarCategoriasEsim(from,cliente);
+  return mostrarModalidadesEsimTelegram(id,null,from,plan);
+ }
+ const product=payload.match(/^(servico|premium)_(\d+)$/);
+ if(product){
+  const {cliente}=await cadastrarClienteTelegram(msg.from),from=tgJid(id);
+  return communityServiceCard(id,from,cliente,Number(product[2]),null);
+ }
  const {cliente}=await cadastrarClienteTelegram(msg.from);return enviarMenuTelegram(id,cliente);
 }
 
@@ -15545,7 +15566,7 @@ app.get('/admin/esim/lotes/:id',async(req,res)=>{
 });
 app.get('/admin/esim/reposicao',async(req,res)=>{
  await esim38Restock.init();const c=await esim38Restock.config(),counts=await all('SELECT state,COUNT(*) n FROM esim38_restock_outbox GROUP BY state');const groupJobs=await all("SELECT destination,state,error FROM esim38_restock_outbox WHERE kind='group' ORDER BY id DESC LIMIT 10");
- res.send(page('Avisos de reposição',`<h1>📣 Reposição de eSIM</h1><a class="btn" href="/admin/esim">Estoque</a><a class="btn" href="/admin/esim/lotes">Compras em quantidade</a><p>Envio somente pelo Telegram principal: clientes ativos e grupo de avisos. Sem preço público. Pedidos pagos aguardando estoque têm prioridade. Nenhum estoque antigo gera avisos.</p><p>${counts.map(x=>safeHtml(x.state)+': '+x.n).join(' • ')}</p>${!c.group?'<p>Configure o grupo de avisos de compra em Canais e vendas, ou selecione outro grupo abaixo.</p>':''}<details><summary>Últimos envios para grupos</summary>${groupJobs.map(j=>'<p>'+safeHtml(j.destination)+' • '+safeHtml(j.state)+(j.error?' • '+safeHtml(j.error):'')+'</p>').join('')||'<p>Ainda não há envio para grupo.</p>'}</details><form method="post"><label><input type="checkbox" name="enabled" value="1" ${c.enabled?'checked':''}> Ativar avisos</label><label><input type="checkbox" name="followSales" value="1" ${c.followSales?'checked':''}> Usar o mesmo grupo Telegram dos avisos de compra</label><label>Outro grupo (desmarque a opção acima para usar este campo)</label><input name="group" value="${safeHtml(c.group)}"><p>Campos: {plano}, {internet}, {adicionados}, {disponiveis}. O botão Comprar agora é automático.</p>${c.models.map((m,i)=>`<h3>Modelo ${i+1}</h3><label><input type="checkbox" name="active${i}" value="1" ${m.enabled?'checked':''}> Ativo</label><textarea name="text${i}" maxlength="1200" required rows="7">${safeHtml(m.text)}</textarea>`).join('')}<button class="btn green">Salvar</button></form>`));
+ res.send(page('Avisos de reposição',`<h1>📣 Reposição de eSIM</h1><a class="btn" href="/admin/esim">Estoque</a><a class="btn" href="/admin/esim/lotes">Compras em quantidade</a><p>Envio somente pelo Telegram principal: clientes ativos, grupo e canal oficial. Os modelos abaixo são para mensagens privadas. Configure textos e preços públicos em <a href="/admin/comunidade">Canais e vendas</a>. Pedidos pagos aguardando estoque têm prioridade. Nenhum estoque antigo gera avisos.</p><p>${counts.map(x=>safeHtml(x.state)+': '+x.n).join(' • ')}</p>${!c.group?'<p>Configure o grupo de avisos de compra em Canais e vendas, ou selecione outro grupo abaixo.</p>':''}<details><summary>Últimos envios para grupos</summary>${groupJobs.map(j=>'<p>'+safeHtml(j.destination)+' • '+safeHtml(j.state)+(j.error?' • '+safeHtml(j.error):'')+'</p>').join('')||'<p>Ainda não há envio para grupo.</p>'}</details><form method="post"><label><input type="checkbox" name="enabled" value="1" ${c.enabled?'checked':''}> Ativar avisos</label><label><input type="checkbox" name="followSales" value="1" ${c.followSales?'checked':''}> Usar o mesmo grupo Telegram dos avisos de compra</label><label>Outro grupo (desmarque a opção acima para usar este campo)</label><input name="group" value="${safeHtml(c.group)}"><p>Campos: {plano}, {internet}, {adicionados}, {disponiveis}. O botão Comprar agora é automático.</p>${c.models.map((m,i)=>`<h3>Modelo ${i+1}</h3><label><input type="checkbox" name="active${i}" value="1" ${m.enabled?'checked':''}> Ativo</label><textarea name="text${i}" maxlength="1200" required rows="7">${safeHtml(m.text)}</textarea>`).join('')}<button class="btn green">Salvar</button></form>`));
 });
 app.post('/admin/esim/reposicao',async(req,res)=>{
  try{await esim38Restock.save({enabled:req.body.enabled==='1',followSales:req.body.followSales==='1',group:req.body.group,models:Array.from({length:5},(_,i)=>({enabled:req.body['active'+i]==='1',text:req.body['text'+i]}))});res.redirect('/admin/esim/reposicao');}catch(e){res.status(400).send(page('Conferir avisos','<p>'+safeHtml(e.message)+'</p><a href="/admin/esim/reposicao">Voltar</a>'));}

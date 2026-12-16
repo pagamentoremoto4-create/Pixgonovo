@@ -10,7 +10,7 @@ const methods=['sendMessage','sendPhoto','sendAnimation','sendVideo','sendDocume
 function hub(bot){
  return bot&&new Proxy(bot,{get(t,k){
   if(!methods.includes(k))return t[k]
-  return (...args)=>run(JSON.stringify(args[k.startsWith('edit')?1:2]?.reply_markup||{}).includes('Comprar também')?'compra':'anuncio',()=>t[k](...args))
+  return (...args)=>run(/Comprar também|VER TODO O ESTOQUE|VER TODOS OS NÚMEROS|VER TODOS OS SERVIÇOS|VER ASSINATURAS|VER PLANOS VIP/.test(JSON.stringify(args[k.startsWith('edit')?1:2]?.reply_markup||{}))?'compra':'anuncio',()=>t[k](...args))
  }})
 }
 function classify(s,scope){
@@ -43,7 +43,7 @@ function decorate(method,args,cfg,scope=context.getStore()){
  const main=types[type]
  const limit=caption?1024:4096
  let length=(media?o.caption:args[ti]).length
- if(!/^[⭐💎] Nova Assinatura /u.test(s)&&!s.includes(keys[main])&&length+keys[main].length+1<=limit){
+ if(!s.includes('━━━━━━━━━━━━━━━━━━━━')&&!/^[⭐💎] Nova Assinatura /u.test(s)&&!s.includes(keys[main])&&length+keys[main].length+1<=limit){
   s=keys[main]+' '+s;length+=keys[main].length+1
  }
  const parts=s.split(/(<(?:code|pre|a)\b[^>]*>[\s\S]*?<\/(?:code|pre|a)>|<[^>]*>|https?:\/\/\S+)/gi)

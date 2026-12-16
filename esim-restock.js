@@ -1,4 +1,5 @@
 'use strict';
+const cards=require('./telegram-sale-cards');
 const {tx}=require('./esim-fulfillment');
 const DEFAULTS=[
 '📦 CHEGOU MAIS eSIM!\n\n📱 {plano}\n📶 {internet}\n➕ Reposição: {adicionados} unidade(s)\n📊 Disponíveis agora: {disponiveis}\n\n⚡ Entrega automática após o pagamento.',
@@ -45,9 +46,10 @@ function createEsimRestock(d){let ready,busy=false;
   for(const e of events){const p=await d.get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[e.plan_id]);const stock=await available(e.plan_id);if(!p||stock<1){await d.run("UPDATE esim38_restock SET state='skipped' WHERE id=? AND state='pending'",[e.id]);continue;}
    const active=c.models.map((m,i)=>m.enabled?i:null).filter(x=>x!==null);if(!active.length)continue;
    const users=await d.customers();const dest=[...new Map([...[...await publicGroups(c)].map(id=>({id,kind:'group'})),...users.map(id=>({id:String(id),kind:'customer'})).filter(x=>/^\d+$/.test(x.id)&&Number.isSafeInteger(Number(x.id))&&Number(x.id)>0&&Number(x.id)<2**52)].map(x=>[x.id,x])).values()];
+   const settings=await d.publicCards?.();
    await tx(d.filename,async({get,run})=>{const event=await get("SELECT id FROM esim38_restock WHERE id=? AND state='pending'",[e.id]);if(!event)return;
     const last=await get('SELECT model_index FROM esim38_restock WHERE model_index IS NOT NULL ORDER BY id DESC LIMIT 1');const pos=active.indexOf(last?.model_index),index=active[(pos+1)%active.length];
-    await run('INSERT OR IGNORE INTO esim38_public_text VALUES(?,?)',[e.id,publicStock(c,{...e,model_index:index},p,stock)]);
+    await run('INSERT OR IGNORE INTO esim38_public_text VALUES(?,?)',[e.id,cards.stockCard(settings,{...e,model_index:index},p,stock).text]);
     for(const target of dest)await run("INSERT OR IGNORE INTO esim38_restock_outbox(event_id,destination,kind) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM esim38_restock_blocked WHERE destination=? AND ?='customer')",[e.id,target.id,target.kind,target.id,target.kind]);
     await run("UPDATE esim38_restock SET state='queued',model_index=? WHERE id=? AND state='pending'",[index,e.id]);
    });
@@ -60,7 +62,13 @@ function createEsimRestock(d){let ready,busy=false;
   const allowed=rows.some(r=>r.kind==="group")?await publicGroups(c):null;
   for(const row of rows){if(row.kind==='group'&&!allowed.has(row.destination)){await d.run("UPDATE esim38_restock_outbox SET state='destination_changed',error='Destino alterado; aviso antigo não reenviado.' WHERE id=? AND state='pending'",[row.id]);continue;}const p=await d.get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[row.plan_id]),stock=await available(row.plan_id);if(!p||!stock){await d.run("UPDATE esim38_restock_outbox SET state='sold_out' WHERE id=? AND state='pending'",[row.id]);continue;}
    const claim=await d.run("UPDATE esim38_restock_outbox SET state='sending',attempts=attempts+1 WHERE id=? AND state='pending'",[row.id]);if(!claim.changes)continue;
-   try{const button=row.kind==='group'?{text:'🛒 Comprar agora',url:await d.purchaseUrl(p.id)}:{text:'🛒 Comprar agora',callback_data:'comprar_esim_'+p.id};if(row.kind==='group'&&!/^https:\/\/t\.me\//.test(button.url||''))throw Error('Link de compra indisponível.');const result=await d.send(row.destination,row.kind==='group'?(row.public_text?.startsWith('📦 Estoque Renovado\n\n')?row.public_text:publicStock(c,row,p,stock)):render(c,row,p,stock),{reply_markup:{inline_keyboard:[[button]]}});if(!result?.message_id)throw Error('Envio não confirmado.');await d.run("UPDATE esim38_restock_outbox SET state='sent',message_id=?,error=NULL WHERE id=?",[String(result.message_id),row.id]);}
+   try{const button=row.kind==='group'?{text:'🛒 Comprar agora',url:await d.purchaseUrl(p.id)}:{text:'🛒 Comprar agora',callback_data:'comprar_esim_'+p.id};if(row.kind==='group'&&!/^https:\/\/t\.me\//.test(button.url||''))throw Error('Link de compra indisponível.');
+    const group=row.kind==='group';
+    const card=group&&cards.stockCard(await d.publicCards?.(),row,p,stock);
+    const result=group
+      ?await d.send(row.destination,row.public_text?.startsWith('<b>')?row.public_text:card.text,cards.keyboard(card,button.url,button.url.split('?')[0]+'?start=estoque'))
+      :await d.send(row.destination,render(c,row,p,stock),{reply_markup:{inline_keyboard:[[button]]}});
+    if(!result?.message_id)throw Error('Envio não confirmado.');await d.run("UPDATE esim38_restock_outbox SET state='sent',message_id=?,error=NULL WHERE id=?",[String(result.message_id),row.id]);}
    catch(error){const body=error.response?.body||{},status=Number(body.error_code||error.response?.statusCode),wait=Number(body.parameters?.retry_after||0);if(status===429){await d.run("UPDATE esim38_restock_outbox SET state='pending',retry_at=?,error='Limite do Telegram' WHERE state='pending' OR id=?",[Date.now()+Math.max(1000,wait*1000),row.id]);break;}
     const state=status===403?'blocked':status>=400&&status<500?'failed':'uncertain';await d.run('UPDATE esim38_restock_outbox SET state=?,error=? WHERE id=?',[state,status?'Telegram HTTP '+status:'Envio sem confirmação; conferir antes de repetir.',row.id]);if(state==='blocked'&&row.kind==='customer')await d.run('INSERT OR IGNORE INTO esim38_restock_blocked(destination) VALUES(?)',[row.destination]);
    }
