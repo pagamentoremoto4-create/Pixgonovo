@@ -3801,7 +3801,7 @@ async function heroBuyPaid(id){
   const o=await get('SELECT * FROM hero_sms_orders WHERE id=?',[id]);
   try{
     if(!heroValidCountry(o.country)||!heroValidService(o.service)||o.cost_at_quote==null||!Number.isFinite(Number(o.cost_at_quote))||Number(o.cost_at_quote)<0)throw new Error('Pedido com país ou serviço inválido.');
-    const response=await heroSmsV1('POST','/activations',{service:o.service,country:Number(o.country),amount:1,verificationType:'sms',resellerUserId:o.payment_method==='external'?'shared_'+o.id:'client_'+o.customer_id,maxPrice:Number(o.cost_at_quote)});
+    const response=await heroSmsV1('POST','/activations',{service:o.service,country:Number(o.country),amount:1,verificationType:'sms',resellerUserId:o.payment_method==='external'?'shared_'+o.id:'client_'+o.customer_id,maxPrice:Number(o.price_retry_limit??o.cost_at_quote)});
     const {activationId:activation,phoneNumber:phone}=heroProtocol.parsePurchasedActivation(response);
     await run('UPDATE hero_sms_orders SET activation_id=? WHERE id=? AND activation_id IS NULL',[activation,id]);
     if(!phone)throw new Error('Hero SMS retornou a ativação '+activation+' sem número confirmado; conferir no fornecedor.');
@@ -4062,11 +4062,14 @@ async function heroPixConfirmed(paymentId,ctx,verification=null){
   await run("UPDATE pix_pedidos SET status='completed' WHERE payment_id=? AND status IN ('pending','expired')",[String(paymentId)]);
   await run("UPDATE hero_sms_orders SET status='paid',last_error=NULL WHERE id=? AND status IN ('awaiting_payment','payment_expired')",[o.id]);
   if(String(o.customer_jid).startsWith('wa:'))await whatsappMenu.pixUpdate?.(String(o.customer_jid).slice(3),payment.gateway,String(paymentId));
-  // An order left in paid before a restart is safe to claim. Purchasing/uncertain
-  // are never automatically retried: the provider may already have executed it.
+  // Only a definitive price rejection can be reclaimed after validated payment.
+  if(o.status==='uncertain'&&!o.price_retry_limit&&o.last_error?.includes('WRONG_MAX_PRICE')){
+    await require('./hero-price-recovery').recover(o,payment,heroCommerce.live,run);
+  }
   await heroBuyPaid(o.id);
   const fresh=await get('SELECT * FROM hero_sms_orders WHERE id=?',[o.id]);
   const delivered=heroPixDelivered(fresh);
+  if(fresh?.price_retry_limit&&o.status==='uncertain')console.log('HERO_PRICE_RESULT',o.id,fresh.status,!!fresh.phone,!!fresh.last_error);
   if(delivered)await run("UPDATE pix_pedidos SET status='delivered' WHERE payment_id=? AND status IN ('completed','delivery_pending','delivered')",[String(paymentId)]);
   else await run("UPDATE pix_pedidos SET status='delivery_pending' WHERE payment_id=? AND status IN ('completed','delivery_pending')",[String(paymentId)]);
   return delivered;
@@ -4090,6 +4093,7 @@ async function heroRecoverPix(){
   try{
     await heroPedidosInit();
     await heroRecoverRejectedPurchases();
+    if(Date.now()<Date.parse('2026-12-16T23:30:00Z'))console.log('HERO_75_STATE',JSON.stringify(await get("SELECT o.status,o.created_at,o.country,o.price_brl,o.refund_status,o.activation_id IS NOT NULL activated,o.last_error LIKE '%WRONG_MAX_PRICE%' refused,p.status pix,r.order_id IS NOT NULL card FROM hero_sms_orders o LEFT JOIN pix_pedidos p ON p.payment_id=o.payment_id LEFT JOIN hero_sms_message_refs r ON r.order_id=o.id WHERE o.id=75")));
     const rows=await all(`SELECT p.* FROM pix_pedidos p JOIN hero_sms_orders o ON o.payment_id=p.payment_id WHERE o.payment_method='pix' AND p.status IN ('pending','expired','completed','delivery_pending') AND o.status IN ('awaiting_payment','payment_expired','paid','purchasing','uncertain','number_received','sms_received','finished') ORDER BY p.criado_em DESC LIMIT 50`);
     for(const p of rows){
       const context=parseHeroPixContext(p.contexto_json);if(!context)continue;
@@ -17732,6 +17736,7 @@ async function heroPedidosInit(){
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
   )`);
+  await addColumnIfMissing('hero_sms_orders','price_retry_limit','REAL');
   try{await addColumnIfMissing('hero_sms_orders','number_received_at','TEXT');}
   catch(e){if(!/duplicate column/i.test(String(e.message)))throw e;}
   for(const [column,type] of Object.entries({sms_received:'INTEGER NOT NULL DEFAULT 0',expires_at:'TEXT',provider_created_at:'TEXT',provider_cost:'REAL',provider_currency:'TEXT',provider_status:'INTEGER',last_reconciled_at:'TEXT',last_polled_at:'TEXT',display_sms_page:'INTEGER NOT NULL DEFAULT -1'}))await addColumnIfMissing('hero_sms_orders',column,type);
