@@ -42,3 +42,19 @@ test('newly canceled published orders are removed even when new sales notificati
 test('an order canceled during an outbound sale is deleted once its message reference arrives',async t=>{const f=await fixture(t);await f.hub.save(f.settings);let release,started;const signal=new Promise(r=>started=r);f.deps.bot().sendMessage=async(...args)=>{f.calls.push(['send',...args]);started();return new Promise(r=>release=()=>r({message_id:99}));};await f.hub.record('hero:28',{amount:5});const flushing=f.hub.flush();await signal;await f.hub.record('hero:28',{canceled:true});release();await flushing;await f.hub.flush();assert.equal(f.calls.length,2);assert.deepEqual(f.calls[1],['delete','-100200',99]);assert.equal((await f.get('SELECT state FROM community_outbox')).state,'removed');});
 
 test('paid but unfulfilled Hero purchase cannot announce a successful sale',async t=>{const f=await fixture(t);await f.hub.save(f.settings);await f.run("INSERT INTO hero_sms_orders VALUES(34,1,'pix','uncertain','none',5,NULL,NULL,NULL)");await f.run('INSERT INTO hero_sms_pix_receipts VALUES(34)');await f.hub.tick();assert.equal(f.calls.length,0);await f.run("UPDATE hero_sms_orders SET status='canceled',refund_status='credited' WHERE id=34");await f.hub.tick();assert.equal(f.calls.length,0);});
+
+test('canal oficial publica só novas vendas anônimas e remove cancelamentos',async t=>{
+ const f=await fixture(t);
+ await f.run("INSERT INTO community_settings VALUES(1,?)",[JSON.stringify({tg_ads:'-1001923840588'})]);
+ const order=(id,paid)=>f.run("INSERT INTO pedidos(id,cobrado,status,servico_nome,valor,revenda_id,servico_id) VALUES(?,?,'FINALIZADO','eSIM 555 CLIENTE',75,1,17)",[id,paid]);
+ await order(1,1);await f.hub.tick();await order(2,0);await f.hub.tick();assert.equal(f.calls.length,0);
+ await f.run('UPDATE pedidos SET cobrado=1 WHERE id=2');await f.hub.tick();await f.hub.tick();
+ assert.equal(f.calls.length,1);const [,chat,text,opts]=f.calls[0];
+ assert.equal(chat,'-1001923840588');assert.match(text,/eSIM/);assert.doesNotMatch(text,/555|CLIENTE|Adriano|75|R\$/);
+ assert.equal(opts.reply_markup.inline_keyboard[0][0].url,'https://t.me/shop_bot?start=servico_17');
+ await f.run("UPDATE pedidos SET status='CANCELADO' WHERE id=2");await f.hub.tick();assert.equal(f.calls[1][0],'delete');
+ await f.hub.save({officialForm:'1',tg_ads:chat});await order(3,1);await f.hub.tick();
+ await f.hub.save({officialForm:'1',officialSales:'on',tg_ads:chat});await f.hub.tick();
+ assert.equal(f.calls.length,2);
+ await order(4,1);await f.hub.tick();assert.equal(f.calls.length,3);
+});

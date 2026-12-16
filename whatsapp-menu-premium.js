@@ -84,7 +84,7 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
   pendingMenus.delete(phone);
  }
  async function main(phone,customer,items,context){cancelMenu(phone);if(!await enabled(phone))return {handled:false};const c=await settings(),options=items.filter(x=>x.ativo).map(x=>({title:c.theme==='premium'&&d.defaultNames[x.id]===x.nome?LABELS[x.id]:`${x.emoji||''} ${x.nome}`.trim(),action:{kind:'hub',id:x.id},group:['conta','cancelamento','suporte'].includes(x.id)?'Sua conta e atendimento':'Produtos e serviços'}));
-  const result=await list(phone,{body:`🔓 CENTRALUNLOCKER\n\nOlá, ${String(customer.nome||'Cliente').split(' ')[0]}! 👋\n💳 Saldo: ${d.brl(customer.saldo||0)}\n\nO que você deseja fazer hoje?`,options,context,imagePath:image(c.theme),search:false});
+  const result=await list(phone,{body:`🔓 CENTRALUNLOCKER\n\nOlá, ${String(customer.nome||'Cliente').split(' ')[0]}! 👋\n💳 Saldo: ${d.brl(customer.saldo||0)}\n\nO que você deseja fazer hoje?\n\n🎁 *Ofertas, novidades e reposições*\nEntre no canal oficial do Telegram\nhttps://t.me/CentralUnlockerupdates`,options,context,imagePath:image(c.theme),search:false});
   if(!await d.get('SELECT 1 AS active FROM whatsapp_menu_compat WHERE phone=?',[phone]))return result;
   if(result.handled){
    if(!result.token)return result;
@@ -103,7 +103,7 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
   }
   return fallback();
   async function fallback(){
-  const caption=['🔓 *CENTRALUNLOCKER*','Olá, '+String(customer.nome||'Cliente').split(' ')[0]+'! 👋','💳 Saldo: '+d.brl(customer.saldo||0),'',...options.map((o,i)=>(i+1)+'. '+o.title),'','Digite o número da opção desejada.'].join('\n');
+  const caption=['🔓 *CENTRALUNLOCKER*','Olá, '+String(customer.nome||'Cliente').split(' ')[0]+'! 👋','💳 Saldo: '+d.brl(customer.saldo||0),'',...options.map((o,i)=>(i+1)+'. '+o.title),'','Digite o número da opção desejada.','','🎁 *Ofertas, novidades e reposições*\nEntre no canal oficial do Telegram\nhttps://t.me/CentralUnlockerupdates'].join('\n');
   diagnostic('IOS_FALLBACK',{});
   try{
    const conn=await d.connection(phone),banner=image(c.theme);

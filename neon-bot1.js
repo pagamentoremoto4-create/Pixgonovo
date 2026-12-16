@@ -135,6 +135,7 @@ module.exports=function install(app,admin,token,bot,api){
     [b('Meus pedidos','menu_historico','PEDIDOS','📦','box')],
     [b('Suporte','menu_suporte','SUPORTE','🎧','horn')],
    ]
+   if(!account)rows.push([{text:'📢 Canal Oficial • Ofertas',url:'https://t.me/CentralUnlockerupdates',...(simple?{}:{style:'success'})}])
    if(!account&&owner(id))rows.push([b('Administração','admin_inicio','ADMIN','🔐','gear','danger')])
    return {inline_keyboard:rows.flat().map(button=>[button])}
   }
