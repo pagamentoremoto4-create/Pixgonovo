@@ -3157,6 +3157,7 @@ function page(title, body, options={}) {
 <div class="nav-block"><strong>Comunicação</strong>
 <a title="Mensagens" aria-label="Mensagens" href="/admin/mensagens">◉ <span>Mensagens</span></a>
 <a title="Anúncios automáticos" aria-label="Anúncios automáticos" href="/admin/anuncios">◈ <span>Anúncios automáticos</span></a>
+<a title="Central de Avisos" aria-label="Central de Avisos" href="/admin/central-avisos">🔔 <span>Central de Avisos</span></a>
 <a title="Destinatários de avisos" aria-label="Destinatários de avisos" href="/admin/destinatarios-avisos">♢ <span>Destinatários de avisos</span></a>
 </div>
 <div class="nav-block"><strong>Sistema</strong>
@@ -5035,6 +5036,8 @@ function textoEscolhaDispositivoEsim() {
 Digite *1* ou *2*.`;
 }
 function adminsJids() { return ADMIN_TELEGRAM_ID ? [tgJid(ADMIN_TELEGRAM_ID)] : []; }
+const {createNoticeHistory,renderNoticeHistory}=require('./admin-notice-history');
+const noticeHistory=createNoticeHistory({run,all});
 const COLUNA_AVISO_POR_TIPO = {
   NOVO_SERVICO: 'novos_servicos',
   ESIM: 'pedidos_esim',
@@ -5059,20 +5062,25 @@ async function cuOriginal_enviarAvisoDestinatarios(tipo, texto) {
         ok = await enviarTexto(`wa:${normalizarNumeroWhatsApp(d.destino)}`, String(texto || ''));
         if (!ok) throw new Error('WhatsApp de serviços não conectado ou envio recusado');
       }
-      if (ok) enviados++;
-      await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', ['SUCESSO', d.id]);
+      if (!ok) throw new Error('Canal de aviso indisponível');
+      enviados++;
     } catch (e) {
       falhas++;
-      const detalhe = String(e.message || e).slice(0, 180);
-      await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [`ERRO: ${detalhe}`, d.id]);
-      console.log(`⚠️ Falha aviso ${d.nome}:`, detalhe);
+      ok = false;
     }
+    await noticeHistory.record(d.id,d.canal,String(tipo).toUpperCase(),ok?'sent':'failed');
+    try {
+      await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?',
+        [ok?'SUCESSO':'ERRO: envio não confirmado',d.id]);
+    } catch { console.warn('NOTICE_LAST_STATUS_WRITE_FAILED'); }
   }
   // Mantém o ADMIN_TELEGRAM_ID como emergência quando ele ainda não estiver cadastrado.
   const adminJaCadastrado = rows.some(d => d.canal === 'TELEGRAM' && String(d.destino) === String(ADMIN_TELEGRAM_ID));
   if (ADMIN_TELEGRAM_ID && tgBot && !adminJaCadastrado) {
-    try { await tgBot.sendMessage(ADMIN_TELEGRAM_ID, String(texto || ''), { parse_mode: 'Markdown' }); enviados++; }
-    catch (e) { falhas++; console.log('⚠️ Falha ao avisar admin Telegram:', e.message); }
+    let sent=false;
+    try { await tgBot.sendMessage(ADMIN_TELEGRAM_ID, String(texto || ''), { parse_mode: 'Markdown' }); enviados++; sent=true; }
+    catch { falhas++; }
+    await noticeHistory.record(null,'admin',String(tipo).toUpperCase(),sent?'sent':'failed');
   }
   return { total: rows.length + (ADMIN_TELEGRAM_ID && !adminJaCadastrado ? 1 : 0), enviados, falhas };
 }
@@ -14957,6 +14965,12 @@ function destinoAvisoNormalizado(canal, destino) {
   if (canal === 'WHATSAPP') return normalizarNumeroWhatsApp(destino);
   return String(destino || '').replace(/\D/g, '');
 }
+app.get('/admin/central-avisos', async (req,res,next)=>{
+  try {
+    res.set('Cache-Control','no-store');
+    res.send(page('Central de Avisos',renderNoticeHistory(await noticeHistory.read())));
+  } catch(error){next(error);}
+});
 app.get('/admin/destinatarios-avisos', async (req, res) => {
   const rows = await all('SELECT * FROM destinatarios_avisos ORDER BY ativo DESC, nome COLLATE NOCASE ASC, id DESC');
   let tabela = `<table><tr><th>Nome</th><th>Canal</th><th>Destino</th><th>Avisos</th><th>Status</th><th>Último envio</th><th>Ações</th></tr>`;
@@ -14990,8 +15004,12 @@ app.post('/admin/destinatarios-avisos/:id/testar', async (req, res) => {
     const texto = `✅ Teste realizado com sucesso!\n\n${d.nome}, este contato está cadastrado para receber os avisos de serviços da CentralUnlocker.`;
     if (d.canal === 'TELEGRAM') { if (!tgBot) throw new Error('Bot Telegram não conectado'); await tgBot.sendMessage(String(d.destino), texto); ok = true; }
     else { const numeroTeste = normalizarNumeroWhatsApp(d.destino); ok = await enviarWhatsAppTexto(numeroTeste, texto); if (!ok) throw new Error('WhatsApp de serviços não conectado, número não localizado ou envio recusado'); }
-    await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status="SUCESSO", atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [d.id]);
-  } catch (e) { erro = e.message; await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [`ERRO: ${String(erro).slice(0,180)}`, d.id]); }
+  } catch (e) { erro = e.message; }
+  await noticeHistory.record(d.id,d.canal,'TESTE',ok?'sent':'failed');
+  try {
+    await run('UPDATE destinatarios_avisos SET ultimo_envio=CURRENT_TIMESTAMP, ultimo_status=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?',
+      [ok?'SUCESSO':'ERRO: teste não confirmado',d.id]);
+  } catch { console.warn('NOTICE_LAST_STATUS_WRITE_FAILED'); }
   res.redirect('/admin/destinatarios-avisos?' + (ok ? 'ok=' + encodeURIComponent('Mensagem de teste enviada para ' + d.nome + '.') : 'erro=' + encodeURIComponent('Falha no teste: ' + erro)));
 });
 app.post('/admin/destinatarios-avisos/:id/toggle', async (req, res) => { await run('UPDATE destinatarios_avisos SET ativo=CASE WHEN ativo=1 THEN 0 ELSE 1 END, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [req.params.id]); res.redirect('/admin/destinatarios-avisos'); });
