@@ -14,6 +14,7 @@ function hub(bot){
  }})
 }
 function classify(s,scope){
+ if(/^(?:⭐ Nova Assinatura VIP Realizada|💎 Nova Assinatura Premium Realizada|✅ Serviço Concluído)\n/u.test(s))return 'compra'
  if(scope==='estoque'||scope==='compra')return scope
  const h=s.slice(0,145).replace(/<[^>]*>/g,'')
  if(/reposiç|estoque (renovado|atualizado)|chegou mais esim/i.test(h))return 'estoque'
@@ -42,7 +43,7 @@ function decorate(method,args,cfg,scope=context.getStore()){
  const main=types[type]
  const limit=caption?1024:4096
  let length=(media?o.caption:args[ti]).length
- if(!s.includes(keys[main])&&length+keys[main].length+1<=limit){
+ if(!/^[⭐💎] Nova Assinatura /u.test(s)&&!s.includes(keys[main])&&length+keys[main].length+1<=limit){
   s=keys[main]+' '+s;length+=keys[main].length+1
  }
  const parts=s.split(/(<(?:code|pre|a)\b[^>]*>[\s\S]*?<\/(?:code|pre|a)>|<[^>]*>|https?:\/\/\S+)/gi)

@@ -8,6 +8,19 @@ const DEFAULTS=[
 '📦 SEU PRÓXIMO eSIM ESTÁ AQUI!\n\n📱 {plano}\n📶 {internet}\n➕ Novas unidades: {adicionados}\n📊 Disponíveis agora: {disponiveis}\n\n🛒 Compre uma ou mais unidades!'
 ];
 function models(value){if(!Array.isArray(value)||value.length!==5)throw Error('Mantenha os cinco modelos.');return value.map((m,i)=>{const text=String(m.text||'').trim();if(!text||text.length>1200||/R\$\s*\d|\{(?:preco|price|valor)\}/i.test(text)||[...text.matchAll(/\{([^}]+)\}/g)].some(x=>!['plano','internet','adicionados','disponiveis'].includes(x[1])))throw Error('Modelo '+(i+1)+' inválido. Use apenas os campos permitidos e não inclua preço.');return {enabled:m.enabled!==false,text};});}
+function publicStock(c,e,p,stock){
+ const values={plano:p.nome_plano,internet:p.internet||'Conforme o plano',adicionados:e.added,disponiveis:stock};
+ const headings={plano:'📱 Plano',internet:'📶 Internet',adicionados:'➕ Adicionados',disponiveis:'📊 Disponíveis'};
+ const model=String(c.models[e.model_index]?.text||'').trim();
+ const lines=model.split(/\r?\n/);
+ // Keep custom copy and field order. Replace only the standard headline.
+ if(DEFAULTS.includes(model)||/^([^\p{L}\d]*)(estoque renovado|aviso de reposição|chegou mais esim)[!. ]*$/iu.test(lines[0]))lines.shift();
+ const body=lines.join('\n').trim();
+ const result=['📦 Estoque Renovado',''];
+ if(body)result.push(body.replace(/\{(plano|internet|adicionados|disponiveis)\}/g,(_,key)=>String(values[key])));
+ for(const key of Object.keys(values))if(!body.includes('{'+key+'}'))result.push(headings[key]+': '+values[key]);
+ return result.join('\n');
+}
 function createEsimRestock(d){let ready,busy=false;
  async function init(){if(!ready)ready=(async()=>{
   await d.run("CREATE TABLE IF NOT EXISTS esim38_restock(id INTEGER PRIMARY KEY AUTOINCREMENT,event_key TEXT NOT NULL UNIQUE,plan_id INTEGER NOT NULL,added INTEGER NOT NULL,model_index INTEGER,state TEXT NOT NULL DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
@@ -34,7 +47,7 @@ function createEsimRestock(d){let ready,busy=false;
    const users=await d.customers();const dest=[...new Map([...[...await publicGroups(c)].map(id=>({id,kind:'group'})),...users.map(id=>({id:String(id),kind:'customer'})).filter(x=>/^\d+$/.test(x.id)&&Number.isSafeInteger(Number(x.id))&&Number(x.id)>0&&Number(x.id)<2**52)].map(x=>[x.id,x])).values()];
    await tx(d.filename,async({get,run})=>{const event=await get("SELECT id FROM esim38_restock WHERE id=? AND state='pending'",[e.id]);if(!event)return;
     const last=await get('SELECT model_index FROM esim38_restock WHERE model_index IS NOT NULL ORDER BY id DESC LIMIT 1');const pos=active.indexOf(last?.model_index),index=active[(pos+1)%active.length];
-    await run('INSERT OR IGNORE INTO esim38_public_text VALUES(?,?)',[e.id,render(c,{...e,model_index:index},p,stock)]);
+    await run('INSERT OR IGNORE INTO esim38_public_text VALUES(?,?)',[e.id,publicStock(c,{...e,model_index:index},p,stock)]);
     for(const target of dest)await run("INSERT OR IGNORE INTO esim38_restock_outbox(event_id,destination,kind) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM esim38_restock_blocked WHERE destination=? AND ?='customer')",[e.id,target.id,target.kind,target.id,target.kind]);
     await run("UPDATE esim38_restock SET state='queued',model_index=? WHERE id=? AND state='pending'",[index,e.id]);
    });
@@ -47,7 +60,7 @@ function createEsimRestock(d){let ready,busy=false;
   const allowed=rows.some(r=>r.kind==="group")?await publicGroups(c):null;
   for(const row of rows){if(row.kind==='group'&&!allowed.has(row.destination)){await d.run("UPDATE esim38_restock_outbox SET state='destination_changed',error='Destino alterado; aviso antigo não reenviado.' WHERE id=? AND state='pending'",[row.id]);continue;}const p=await d.get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[row.plan_id]),stock=await available(row.plan_id);if(!p||!stock){await d.run("UPDATE esim38_restock_outbox SET state='sold_out' WHERE id=? AND state='pending'",[row.id]);continue;}
    const claim=await d.run("UPDATE esim38_restock_outbox SET state='sending',attempts=attempts+1 WHERE id=? AND state='pending'",[row.id]);if(!claim.changes)continue;
-   try{const button=row.kind==='group'?{text:'🛒 Comprar agora',url:await d.purchaseUrl(p.id)}:{text:'🛒 Comprar agora',callback_data:'comprar_esim_'+p.id};if(row.kind==='group'&&!/^https:\/\/t\.me\//.test(button.url||''))throw Error('Link de compra indisponível.');const result=await d.send(row.destination,(row.kind==="group"&&row.public_text)||render(c,row,p,stock),{reply_markup:{inline_keyboard:[[button]]}});if(!result?.message_id)throw Error('Envio não confirmado.');await d.run("UPDATE esim38_restock_outbox SET state='sent',message_id=?,error=NULL WHERE id=?",[String(result.message_id),row.id]);}
+   try{const button=row.kind==='group'?{text:'🛒 Comprar agora',url:await d.purchaseUrl(p.id)}:{text:'🛒 Comprar agora',callback_data:'comprar_esim_'+p.id};if(row.kind==='group'&&!/^https:\/\/t\.me\//.test(button.url||''))throw Error('Link de compra indisponível.');const result=await d.send(row.destination,row.kind==='group'?(row.public_text?.startsWith('📦 Estoque Renovado\n\n')?row.public_text:publicStock(c,row,p,stock)):render(c,row,p,stock),{reply_markup:{inline_keyboard:[[button]]}});if(!result?.message_id)throw Error('Envio não confirmado.');await d.run("UPDATE esim38_restock_outbox SET state='sent',message_id=?,error=NULL WHERE id=?",[String(result.message_id),row.id]);}
    catch(error){const body=error.response?.body||{},status=Number(body.error_code||error.response?.statusCode),wait=Number(body.parameters?.retry_after||0);if(status===429){await d.run("UPDATE esim38_restock_outbox SET state='pending',retry_at=?,error='Limite do Telegram' WHERE state='pending' OR id=?",[Date.now()+Math.max(1000,wait*1000),row.id]);break;}
     const state=status===403?'blocked':status>=400&&status<500?'failed':'uncertain';await d.run('UPDATE esim38_restock_outbox SET state=?,error=? WHERE id=?',[state,status?'Telegram HTTP '+status:'Envio sem confirmação; conferir antes de repetir.',row.id]);if(state==='blocked'&&row.kind==='customer')await d.run('INSERT OR IGNORE INTO esim38_restock_blocked(destination) VALUES(?)',[row.destination]);
    }
@@ -56,4 +69,4 @@ function createEsimRestock(d){let ready,busy=false;
  }finally{busy=false;}}
  return {init,config,save,record,materialize,flush,available,render};
 }
-module.exports={createEsimRestock,DEFAULTS,models};
+module.exports={publicStock,createEsimRestock,DEFAULTS,models};
