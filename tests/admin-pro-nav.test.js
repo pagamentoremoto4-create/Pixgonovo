@@ -16,6 +16,7 @@ const routes = [
   "/admin/apis",
   "/admin/backup",
   "/admin/bot-telegram-integrado",
+  "/admin/central-avisos",
   "/admin/comunidade",
   "/admin/config",
   "/admin/consultas-assinatura",
@@ -39,7 +40,7 @@ const routes = [
   "/admin/temas",
   "/admin/whatsapp"
 ];
-test('Pro preserves the 27 destinations across eight groups',()=>{
+test('Pro preserves the 28 destinations across eight groups',()=>{
   const nav=html.match(/<nav class="pro-nav"[^>]*>([\s\S]*?)<\/nav>/)[1];
   assert.equal(nav.match(/class="nav-block"/g).length,8);
   assert.deepEqual([...nav.matchAll(/href="([^"]+)"/g)].map(m=>m[1]).sort(),routes);
@@ -73,7 +74,7 @@ test('mobile search, accents, empty result, reset and logout guard',()=>{
   vm.runInNewContext(script,{document,layout:{classList:classes},innerWidth:390,location:{pathname:'/admin'}});
   handlers.click();
   assert.ok(classes.has('mobile-open')&&!classes.has('side-collapsed'));
-  for(const [term,count] of [['naoexiste',0],['comunicacao',3],['sair',1],['trafego',1]]){
+  for(const [term,count] of [['naoexiste',0],['comunicacao',4],['sair',1],['trafego',1]]){
     input.value=term;
     handlers.input();
     assert.equal(visible().length,count);
@@ -82,5 +83,5 @@ test('mobile search, accents, empty result, reset and logout guard',()=>{
     assert.equal(selected,term==='trafego'?'/admin/diagnostico-trafego':null);
   }
   handlers.keydown({key:'Escape'});
-  assert.equal(visible().length,27);
+  assert.equal(visible().length,28);
 });
