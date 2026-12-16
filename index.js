@@ -7019,17 +7019,16 @@ async function enviarMenuWhatsApp(from, cliente, primeiroAcesso=false, semSaudac
   const p = await get('SELECT COUNT(*) qtd FROM pedidos WHERE revenda_id=? AND status IN ("PENDENTE", "EM PROCESSO")', [cliente.id]);
   const atual = await get('SELECT * FROM revendas WHERE id=?', [cliente.id]) || cliente;
   const texto = await menuWhatsAppTexto(atual, primeiroAcesso, Number(p?.qtd || 0), semSaudacao);
+  const photo=await menuPhoto.current();
   if(!options.plain&&String(from).startsWith('wa:')&&await whatsappMenu.enabled(String(from).slice(3))){
    const items=await menuWhatsAppItens();let context=await carregarSessaoPedido(from);
    if(context?.etapa!=='hub_menu'){await salvarSessaoPedido(from,{etapa:'hub_menu'});context=await carregarSessaoPedido(from);}
-   try{const visual=await whatsappMenu.main(String(from).slice(3),atual,items,context);if(visual.handled)return true;}catch(e){console.log('MENU_VISUAL_FALLBACK',e.code||'UNAVAILABLE');}
+   try{const visual=await whatsappMenu.main(String(from).slice(3),atual,items,context,photo.visual);if(visual.handled)return true;}catch(e){console.log('MENU_VISUAL_FALLBACK',e.code||'UNAVAILABLE');}
   }
 
   // Menu principal unificado: foto configurável no painel + menu na mesma mensagem.
   // Mantém o banner embarcado como padrão até o administrador trocar/remover pelo painel.
-  const fotoConfig = String(await getConfig('menu_principal_foto','')).trim();
-  const bannerPadrao = path.join(__dirname, 'media', 'menu-principal-centralunlocker.png');
-  const fotoMenu = fotoConfig || bannerPadrao;
+  const fotoMenu = photo.classic;
   if (fotoMenu && fs.existsSync(fotoMenu)) {
     const ok = await enviarImagem(from, fotoMenu, texto);
     if (ok) return;
@@ -14439,7 +14438,7 @@ app.get('/admin/consultavip',async(req,res)=>{
   const kr=chaves.map(k=>`<tr><td>#${k.id}</td><td>••••-${safeHtml(k.chave_final||'')}</td><td>${safeHtml(k.plano_nome||'-')}</td><td>${safeHtml(k.status)}</td><td>${safeHtml(k.usada_telegram_chat_id||'-')}</td><td>${safeHtml(k.criada_em||'-')}</td></tr>`).join('')||'<tr><td colspan="6">Nenhuma chave.</td></tr>';
   res.send(page('CONSULTAVIP',`<p><a class="btn" href="/admin/consultavip/tech">✨ ConsultaVIP Tech · vínculos e divulgação</a></p><h1>🕵️🔎 CONSULTAVIP</h1><p class="muted">Segundo bot Telegram independente. O WhatsApp e o bot de vendas continuam funcionando normalmente.</p>${req.query.ok?`<div class="card"><b>✅ ${safeHtml(req.query.ok)}</b></div>`:''}${req.query.erro?`<div class="card"><b>❌ ${safeHtml(req.query.erro)}</b></div>`:''}
   <div class="grid"><div class="card"><h3>Status</h3><p><b>${safeHtml(consultaVipBotStatus)}</b></p><small>${safeHtml(consultaVipBotErro||'Sem erros')}</small></div><div class="card"><h3>Bot</h3><p><b>${username?'@'+safeHtml(username):'Não identificado'}</b></p><small>Token: ${token?consultaSegredoMask(token):'Não cadastrado'}</small></div><div class="card"><h3>Licenças</h3><p><b>${licencas.filter(x=>consultavipStatusLicenca(x)==='ATIVA').length} ativas</b></p></div></div>
-  <div class="card"><h2>🖼️ Foto do Menu Principal</h2><p>Troque a imagem exibida junto do menu principal do WhatsApp. Esta foto é independente da entrada do ConsultaVIP.</p><form method="post" action="/admin/consultavip/menu-principal" enctype="multipart/form-data"><label>Nova foto (opcional)</label><input type="file" name="foto" accept="image/*"><label><input style="width:auto" type="checkbox" name="remover_foto" value="1"> Remover foto personalizada</label><button class="btn green">💾 Salvar foto do menu</button></form><small>Ao remover a foto personalizada, o banner padrão do projeto volta a ser usado. O menu continua funcionando em texto se nenhuma imagem estiver disponível.</small></div>
+  <div class="card"><a href="/admin/menu-whatsapp#foto-menu">Alterar foto do menu principal do WhatsApp</a></div>
   <div class="card"><h2>🖼️ Entrada do ConsultaVIP no WhatsApp</h2><p>Personalize a foto e a mensagem mostradas quando o cliente entra no ConsultaVIP. A assinatura é verificada logo depois.</p><form method="post" action="/admin/consultavip/entrada" enctype="multipart/form-data"><label>Foto de entrada (opcional)</label><input type="file" name="foto" accept="image/*"><label>Título</label><input name="titulo" value="${safeHtml(await getConfig('consultavip_entrada_titulo','SEJA BEM-VINDO AO CONSULTAVIP'))}" maxlength="80"><label>Mensagem</label><textarea name="mensagem" rows="4" maxlength="500">${safeHtml(await getConfig('consultavip_entrada_mensagem',''))}</textarea><label><input style="width:auto" type="checkbox" name="remover_foto" value="1"> Remover foto atual</label><button class="btn green">💾 Salvar entrada</button></form><small>A foto fica salva no disco persistente e pode ser trocada sem alterar o código.</small></div>
   <div class="card"><h2>🤖 Configurar o segundo bot</h2><form method="post" action="/admin/consultavip/salvar-token"><label>Token fornecido pelo BotFather</label><input type="password" name="token" placeholder="${token?'Deixe vazio para manter o token atual':'Cole o token aqui'}"><label><input style="width:auto" type="checkbox" name="auto" value="1" ${auto?'checked':''}> Iniciar automaticamente com o servidor</label><button class="btn green">💾 Salvar e conectar</button></form><div class="actions" style="margin-top:12px"><form method="post" action="/admin/consultavip/iniciar"><button class="btn green">▶ Iniciar</button></form><form method="post" action="/admin/consultavip/parar"><button class="btn red">■ Parar</button></form><form method="post" action="/admin/consultavip/testar"><button class="btn">🧪 Testar conexão</button></form></div><small>Depois de criar o bot no BotFather, cole o token somente aqui. Não coloque no GitHub ou no Render.</small></div>
   <div class="card"><h2>💎 Planos</h2><p>Os mesmos planos abaixo atendem o WhatsApp, o individual e os grupos. Para editar preços e dias:</p><a class="btn" href="/admin/consultas-assinatura">Abrir planos e consultas</a></div>
@@ -14450,6 +14449,8 @@ app.get('/admin/consultavip',async(req,res)=>{
 });
 
 
+const menuPhoto=require('./whatsapp-menu-photo').createMenuPhoto({dir:CONSULTAVIP_MEDIA_DIR,getConfig,setConfig,sharp});
+menuPhoto.mount(app,multer);
 app.post('/admin/consultavip/menu-principal',uploadConsultaVip.single('foto'),async(req,res)=>{
   try{
     const antiga=String(await getConfig('menu_principal_foto','')).trim();
@@ -16835,6 +16836,7 @@ app.get('/admin/menu-whatsapp',async(req,res)=>{
     const previa=ativos.map((x,i)=>`${i+1}️⃣ ${safeHtml(x.emoji)} <b>${safeHtml(x.nome)}</b>`).join('<br>');
     res.send(page('Menu principal WhatsApp',`<div class="card"><a class="btn purple" href="/admin/menu-whatsapp/modelos">🎨 Modelos e ativação do menu</a> <a class="btn green" href="/admin/menu-whatsapp/testes">🧪 Testar menu com botões e Copiar Pix no meu celular</a></div><div class="hero"><h1>☰ Menu principal do WhatsApp</h1><p>Edite nomes, emojis, ordem e visibilidade sem alterar as funções, pagamentos ou o Telegram.</p></div>
     ${req.query.ok?'<div class="card">✅ Alteração salva.</div>':''}${req.query.erro?`<div class="card">⚠️ ${safeHtml(req.query.erro)}</div>`:''}
+    ${await menuPhoto.panel(await whatsappMenu.settings())}
     <div class="card"><h2>👁️ Prévia</h2>${previa||'Nenhuma opção visível'}<p class="mini-help">O menu é enviado quando o cliente digita menu. As alterações valem no próximo menu exibido.</p></div>
     ${cards}<div class="card"><form method="post" action="/admin/menu-whatsapp/restaurar" onsubmit="return confirm('Restaurar todos os nomes, emojis, posições e visibilidade padrão?')"><button class="btn gray">↩️ Restaurar padrão</button></form></div>`));
   }catch(e){res.status(500).send('Erro ao carregar menu: '+safeHtml(e.message));}
