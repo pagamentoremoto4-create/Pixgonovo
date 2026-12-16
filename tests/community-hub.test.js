@@ -58,3 +58,26 @@ test('canal oficial publica só novas vendas anônimas e remove cancelamentos',a
  assert.equal(f.calls.length,2);
  await order(4,1);await f.hub.tick();assert.equal(f.calls.length,3);
 });
+
+test('welcome uses official channel once and retries only pin',async t=>{
+ const f=await fixture(t),bot=f.deps.bot(),{welcome}=require('../welcome')
+ const id='-1001923840588'
+ const publish=()=>welcome(f.deps,f.hub.config)
+ await publish()
+ assert.equal(f.calls.length,0)
+ await f.run('INSERT OR REPLACE INTO community_settings VALUES(1,?)',[JSON.stringify({tg_ads:id})])
+ bot.getChat=async()=>({id:Number(id),type:'channel',username:'CentralUnlockerupdates'})
+ assert.equal(await publish(),'permissions')
+ bot.getChatMember=async()=>({can_post_messages:true,can_edit_messages:true})
+ bot.pinChatMessage=async()=>{throw Error('timeout')}
+ await assert.rejects(publish(),/timeout/)
+ bot.pinChatMessage=async(chat,msg)=>chat===id&&msg===1
+ assert.equal(await publish(),'pinned')
+ assert.equal(await publish(),'done')
+ assert.equal(f.calls.length,1)
+ const options=f.calls[0][3]
+ assert.match(options.caption,/Desbloqueios/)
+ assert.equal(options.reply_markup.inline_keyboard[1][0].url,'https://t.me/shop_bot?start=canal_suporte')
+ assert.equal(await f.hub.access(222,'canal_suporte'),false)
+ assert.equal(f.calls[1][1],222)
+})

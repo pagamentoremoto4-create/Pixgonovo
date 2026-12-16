@@ -46,7 +46,7 @@ function createHub(d){
   await d.run("UPDATE community_outbox SET state='removed' WHERE slot='tg_official' AND ref IS NULL AND state IN ('retry','pending')");
  }
  await d.run('INSERT OR REPLACE INTO community_settings VALUES(1,?)',[JSON.stringify(c)]);return c;}
- async function access(userId,payload){const c=await config();if(!c.required||String(userId)===String(d.adminId||''))return true;if(payload)await d.run('INSERT OR REPLACE INTO community_intents VALUES(?,?)',[String(userId),payload]);let result;
+ async function access(userId,payload){if(payload==='canal_suporte')return require('./welcome').support(d.bot(),userId);const c=await config();if(!c.required||String(userId)===String(d.adminId||''))return true;if(payload)await d.run('INSERT OR REPLACE INTO community_intents VALUES(?,?)',[String(userId),payload]);let result;
  try{result=await d.bot()?.getChatMember(c.tg_sales,userId);}catch(_){result=null;}
  if(member(result))return true;
  const kb=[[{text:'Entrar no grupo',url:c.invite}],[{text:'Já entrei — Verificar acesso',callback_data:'community_verify'}],[{text:'Meus números e códigos',callback_data:'hero_sms_orders'},{text:'Meu histórico',callback_data:'menu_historico'}],[{text:'Suporte',callback_data:'menu_suporte'}]];
@@ -152,7 +152,14 @@ function createHub(d){
  await d.run('UPDATE community_outbox SET state=?,error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[state,state==='sent'?null:(deleting?'Falha ao remover aviso; verifique permissões e prazo da plataforma. Resultado: ':'Falha no envio; verifique conexão e permissões. Resultado: ')+(code||state),row.id]);}
  }}
  async function tick(){if(busy)return;busy=true;try{await collect();await flush();}finally{busy=false;}}
- function start(){if(timer)return;timer=setInterval(()=>tick().catch(e=>console.log('COMMUNITY_WORKER',e.message)),30000);timer.unref();}
+ let welcomeBusy=false,welcomeDone=false;
+ async function publishWelcome(){
+  if(welcomeBusy||welcomeDone)return;
+  welcomeBusy=true;
+  try{const status=await require('./welcome').welcome(d,config);if(status)console.log('CHANNEL_WELCOME',status);welcomeDone=['done','pinned','uncertain'].includes(status);}
+  catch(e){console.log('CHANNEL_WELCOME error',e.response?.body?.error_code||'unavailable');}finally{welcomeBusy=false;}
+ }
+ function start(){if(timer)return;timer=setInterval(()=>{publishWelcome();return tick().catch(e=>console.log('COMMUNITY_WORKER',e.message))},30000);timer.unref();}
  async function ads(campaign,text,image){const c=await config();for(const s of ['tg_ads','wa_ads'])if(Number(campaign['community_'+s])===1){if(!c[s])throw Error('Configure o destino em Canais e vendas.');const l=await d.adLinks(campaign);const round=campaign.community_round||campaign.proximo_envio||campaign.ultimo_envio||'manual';await enqueue('ad:'+campaign.id+':'+round,s,c[s],{text,url:s==='tg_ads'?l.telegram:l.whatsapp,image:image||null});}return {total:0,enviadas:0,falhas:0,detalhes:['Canais públicos: envio registrado na fila.']};}
  function mount(app,page){const wrap=fn=>async(req,res)=>{try{await init();await fn(req,res);}catch(e){res.status(400).send(page('Canais e vendas',`<p>${html(e.message)}</p><a href="/admin/comunidade">Voltar</a>`));}};
  app.get('/admin/comunidade',wrap(async(req,res)=>{const c=await config();let groups=[];try{groups=await d.groups();}catch(_){}const rows=await d.all('SELECT id,event_key,slot,state,attempts,error,updated_at FROM community_outbox ORDER BY id DESC LIMIT 80');const field=s=>`<label>${slots[s]}</label>${s==='wa_sales'?`<select name="${s}"><option value="">Desativado</option>${!groups.some(g=>g.id===c[s])&&c[s]?`<option selected>${html(c[s])}</option>`:''}${groups.map(g=>`<option value="${html(g.id)}" ${g.id===c[s]?'selected':''}>${html(g.nome)}</option>`).join('')}</select>`:`<input name="${s}" value="${html(c[s]||'')}" placeholder="${s.startsWith('tg')?'ID negativo ou @canal':'Link whatsapp.com/channel/... ou JID @newsletter'}">`}`;
@@ -164,3 +171,4 @@ function createHub(d){
  return {init,config,save,validate,access,takeIntent,record,collect,enqueue,flush,tick,start,ads,mount,stop:()=>clearInterval(timer)};
 }
 module.exports={createHub,maskName,maskPhone,target,member,allowedCallback};
+
