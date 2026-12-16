@@ -30,11 +30,13 @@ function renderOrderCard(order, waitSeconds=0, telegram=false) {
     else if(order.refund_status==='credited'){
       lines.push('💰 Valor devolvido à sua carteira: '+money(order.price_brl));
       if(order.wallet_balance!=null)lines.push('💳 Saldo atual: '+money(order.wallet_balance));
-    }else lines.push('⏳ Devolução do crédito em verificação.');
+    }else if(order.sms_received||order.sms_code)lines.push('⚠️ SMS registrado. Solicite a conferência do suporte.');
+    else lines.push('⏳ Devolução do crédito em verificação. Assim que for confirmada, o valor ficará na carteira do PixGo.');
   }
   const received=Boolean(order.sms_received||order.sms_code||messages.length);
   const expired=remaining===0;
   const eligible=order.status==='number_received'&&!received&&waitSeconds<=0&&!expired;
+  if(order.status==='number_received'&&!received&&!expired&&waitSeconds>0)lines.push('Sem SMS, você pode solicitar troca ou cancelamento após 2 minutos da entrega do número.');
   const canFinish=['number_received','sms_received'].includes(order.status)&&received&&!expired;
   const buttons=[];
   if(eligible)buttons.push([{text:'🔄 Solicitar troca',callback_data:`hero_sms_replace_${order.id}`}],[{text:'❌ Solicitar cancelamento',callback_data:`hero_sms_cancel_${order.id}`}]);

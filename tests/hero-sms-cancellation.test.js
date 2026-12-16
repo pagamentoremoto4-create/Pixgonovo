@@ -106,3 +106,10 @@ test('closing an explicitly declared test changes only that order, leaving Pix a
 test('test closure refuses an order with a real activation and preserves its state',async t=>{
  const f=await fixture(t);await assert.rejects(f.ctx.heroCloseTestOrder(1));assert.equal((await f.get('SELECT status FROM hero_sms_orders')).status,'number_received');assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,50);
 });
+test('a repeated request during refund review only reports the pending wallet credit',async t=>{
+ const f=await fixture(t);
+ await f.run("UPDATE hero_sms_orders SET status='canceled',refund_status='none'");
+ assert.match(await f.ctx.heroCancelOrder('wa:5511',1),/carteira em conferência/);
+ assert.equal(f.calls(),0);
+ assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,50);
+});

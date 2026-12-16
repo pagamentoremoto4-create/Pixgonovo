@@ -3825,7 +3825,12 @@ async function heroCancelOrder(jid,orderId){
   await heroPedidosInit();
   const o=await get('SELECT * FROM hero_sms_orders WHERE id=? AND customer_jid=?',[Number(orderId),jid]);
   if(!o)throw new Error('Pedido não encontrado.');
-  if(o.status==='canceled'&&o.refund_status==='credited')return '✅ Pedido #'+o.id+' já cancelado e reembolsado.';
+  if(o.status==='canceled'){
+    if(o.refund_status==='credited')return '✅ Pedido #'+o.id+' já cancelado e reembolsado.';
+    if(o.refund_status==='not_charged')return '✅ Pedido #'+o.id+' cancelado sem cobrança.';
+    if(o.sms_received||o.sms_code)return '⚠️ Pedido #'+o.id+' com SMS registrado. Solicite a conferência do suporte.';
+    return '⏳ Pedido #'+o.id+' já cancelado. Devolução à carteira em conferência. Não é preciso cancelar novamente.';
+  }
   if(o.status==='sms_received'||o.sms_code||o.sms_received)throw new Error('O código já foi recebido; cancelamento indisponível.');
   if(o.status==='cancel_pending'){
     const receipt=await get('SELECT activation_id FROM hero_sms_cancel_receipts WHERE order_id=?',[o.id]);
@@ -4093,7 +4098,6 @@ async function heroRecoverPix(){
   try{
     await heroPedidosInit();
     await heroRecoverRejectedPurchases();
-    if(Date.now()<Date.parse('2026-12-16T23:30:00Z'))console.log('HERO_75_STATE',JSON.stringify(await get("SELECT o.status,o.created_at,o.country,o.price_brl,o.refund_status,o.activation_id IS NOT NULL activated,o.last_error LIKE '%WRONG_MAX_PRICE%' refused,p.status pix,r.order_id IS NOT NULL card FROM hero_sms_orders o LEFT JOIN pix_pedidos p ON p.payment_id=o.payment_id LEFT JOIN hero_sms_message_refs r ON r.order_id=o.id WHERE o.id=75")));
     const rows=await all(`SELECT p.* FROM pix_pedidos p JOIN hero_sms_orders o ON o.payment_id=p.payment_id WHERE o.payment_method='pix' AND p.status IN ('pending','expired','completed','delivery_pending') AND o.status IN ('awaiting_payment','payment_expired','paid','purchasing','uncertain','number_received','sms_received','finished') ORDER BY p.criado_em DESC LIMIT 50`);
     for(const p of rows){
       const context=parseHeroPixContext(p.contexto_json);if(!context)continue;
@@ -4195,13 +4199,13 @@ async function heroStatusUpdates(){
   try{
     await heroPedidosInit();
     await heroRecoverRejectedPurchases();
-    const confirmed=await all("SELECT o.id FROM hero_sms_orders o JOIN hero_sms_cancel_receipts c ON c.order_id=o.id AND c.activation_id=o.activation_id WHERE o.refund_status='none' AND o.status IN ('cancel_pending','canceled') LIMIT 100");
+    const confirmed=await all("SELECT o.id FROM hero_sms_orders o JOIN hero_sms_cancel_receipts c ON c.order_id=o.id AND c.activation_id=o.activation_id WHERE o.refund_status='none' AND o.status IN ('cancel_pending','canceled') AND o.sms_received=0 AND o.sms_code IS NULL AND NOT EXISTS(SELECT 1 FROM hero_sms_sms_events s WHERE s.order_id=o.id AND s.activation_id=o.activation_id) LIMIT 100");
     for(const o of confirmed)try{await heroCreditConfirmedRefund(o,true);}catch(e){console.log('Hero estorno pendente #'+o.id,String(e.message).slice(0,120));}
-    const historyRefunds=await all("SELECT o.id FROM hero_sms_orders o JOIN hero_sms_refund_receipts r ON r.order_id=o.id AND r.activation_id=o.activation_id WHERE o.refund_status='none' AND r.provider_status=10 AND o.status!='test_closed' LIMIT 100");
+    const historyRefunds=await all("SELECT o.id FROM hero_sms_orders o JOIN hero_sms_refund_receipts r ON r.order_id=o.id AND r.activation_id=o.activation_id WHERE o.refund_status='none' AND r.provider_status=10 AND o.status!='test_closed' AND o.sms_received=0 AND o.sms_code IS NULL AND NOT EXISTS(SELECT 1 FROM hero_sms_sms_events s WHERE s.order_id=o.id AND s.activation_id=o.activation_id) LIMIT 100");
     for(const o of historyRefunds)try{await heroCreditConfirmedRefund(o,false);}catch(e){console.log('Hero reembolso pendente #'+o.id,String(e.message).slice(0,120));}
     const legacyPending=await all('SELECT order_id FROM hero_sms_notifications WHERE delivered=0 LIMIT 100');
     for(const notification of legacyPending)await heroQueueExternalUpdate(notification.order_id);
-    const orders=await all("SELECT o.id,o.status,e.state AS event_state,e.delivered AS event_delivered,n.code AS pending_code FROM hero_sms_orders o LEFT JOIN hero_sms_message_refs r ON r.order_id=o.id LEFT JOIN hero_sms_external_events e ON e.order_id=o.id LEFT JOIN hero_sms_notifications n ON n.order_id=o.id AND n.delivered=0 WHERE o.payment_method!='external' AND (o.activation_id IS NOT NULL OR e.delivered=0 OR n.order_id IS NOT NULL) AND o.status IN ('number_received','sms_received','canceled','finished','replace_pending','replace_uncertain','cancel_pending','finish_pending','test_closed') AND (r.order_id IS NOT NULL OR o.status='number_received' OR e.delivered=0 OR n.order_id IS NOT NULL) AND (o.status NOT IN ('finished','canceled','test_closed') OR e.delivered=0 OR n.order_id IS NOT NULL OR datetime(o.updated_at)>datetime(r.updated_at)) ORDER BY CASE WHEN e.delivered=0 OR n.order_id IS NOT NULL THEN 0 ELSE 1 END,o.id DESC LIMIT 300");
+    const orders=await all("SELECT o.id,o.status,e.state AS event_state,e.delivered AS event_delivered,n.code AS pending_code FROM hero_sms_orders o LEFT JOIN hero_sms_message_refs r ON r.order_id=o.id LEFT JOIN hero_sms_external_events e ON e.order_id=o.id LEFT JOIN hero_sms_notifications n ON n.order_id=o.id AND n.delivered=0 WHERE o.payment_method!='external' AND (o.activation_id IS NOT NULL OR e.delivered=0 OR n.order_id IS NOT NULL) AND o.status IN ('number_received','sms_received','canceled','finished','replace_pending','replace_uncertain','cancel_pending','finish_pending','test_closed') AND (r.order_id IS NOT NULL OR o.status='number_received' OR e.delivered=0 OR n.order_id IS NOT NULL) AND (o.status NOT IN ('finished','canceled','test_closed') OR e.delivered=0 OR n.order_id IS NOT NULL OR datetime(o.updated_at)>datetime(r.updated_at) OR (o.status='canceled' AND o.refund_status IN ('credited','not_charged') AND instr(r.fingerprint,'canceled:pending')>0)) ORDER BY CASE WHEN e.delivered=0 OR n.order_id IS NOT NULL THEN 0 ELSE 1 END,o.id DESC LIMIT 300");
     for(const o of orders){
       if((heroCardRetryAfter.get(o.id)||0)>Date.now())continue;
       try{

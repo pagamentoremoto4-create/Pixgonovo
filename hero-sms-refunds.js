@@ -15,6 +15,15 @@ async function creditHeroRefund(filename,orderId,{requireReceipt=true}={}){
     if(order.refund_status==='credited'){await run('COMMIT');transaction=false;return {credited:true,alreadyCredited:true,amount:order.price_brl};}
     if(order.payment_method==='external')throw new Error('Pedido externo: devolução deve ocorrer no bot de origem.');
     if(order.status==='test_closed'||order.sms_received||order.sms_code)throw new Error('Pedido com SMS ou teste encerrado exige conferência; crédito automático bloqueado.');
+    // A crash can leave a persisted SMS before the order flags have been updated.
+    if(await get('SELECT 1 FROM hero_sms_sms_events WHERE order_id=? AND activation_id=? LIMIT 1',[order.id,order.activation_id]))
+      throw Error('SMS registrado para a ativação. Crédito automático bloqueado.');
+    async function queueNotice(refund_status){
+      const state=JSON.stringify({status:'canceled',phone:order.phone,refund_status,payment_method:order.payment_method});
+      await run(`INSERT INTO hero_sms_external_events(order_id,state,delivered) VALUES(?,?,0)
+        ON CONFLICT(order_id) DO UPDATE SET state=excluded.state,delivered=0,updated_at=CURRENT_TIMESTAMP
+        WHERE hero_sms_external_events.state<>excluded.state`,[order.id,state]);
+    }
     if(requireReceipt){
       const receipt=await get('SELECT activation_id FROM hero_sms_cancel_receipts WHERE order_id=?',[orderId]);
       if(!receipt||String(receipt.activation_id)!==String(order.activation_id))throw new Error('Cancelamento sem confirmação persistida para esta ativação.');
@@ -27,6 +36,7 @@ async function creditHeroRefund(filename,orderId,{requireReceipt=true}={}){
     if(!Number.isFinite(amount)||amount<=0)throw new Error('Valor de estorno inválido.');
     if(order.payment_method==='postpaid'&&!await get('SELECT order_id FROM hero_sms_wallet_debits WHERE order_id=?',[orderId])){
       await run("UPDATE hero_sms_orders SET status='canceled',refund_status='not_charged',last_error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",[orderId]);
+      await queueNotice('not_charged');
       await run('COMMIT');transaction=false;return {credited:false,notCharged:true,amount:0};
     }
     const existing=await get('SELECT order_id FROM hero_sms_refund_ledger WHERE order_id=?',[orderId]);
@@ -35,6 +45,7 @@ async function creditHeroRefund(filename,orderId,{requireReceipt=true}={}){
     const credit=await run('UPDATE revendas SET saldo=COALESCE(saldo,0)+?,atualizado_em=CURRENT_TIMESTAMP WHERE id=?',[amount,order.customer_id]);
     if(!credit.changes)throw new Error('Conta não encontrada para estorno.');
     await run("UPDATE hero_sms_orders SET status='canceled',refund_status='credited',last_error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",[orderId]);
+    await queueNotice('credited');
     await run('COMMIT');transaction=false;
     return {credited:true,alreadyCredited:false,amount};
   }catch(e){if(transaction)await run('ROLLBACK').catch(()=>{});throw e;}

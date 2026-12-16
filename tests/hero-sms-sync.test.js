@@ -15,7 +15,9 @@ async function fixture(t){
   const get=(sql,args=[])=>new Promise((resolve,reject)=>db.get(sql,args,(e,r)=>e?reject(e):resolve(r)));
   const all=(sql,args=[])=>new Promise((resolve,reject)=>db.all(sql,args,(e,r)=>e?reject(e):resolve(r)));
   const sent=[];
-  const ctx=vm.createContext({settlePostpaidHero:async()=>({charged:false}),DB_PATH:':memory:',run,get,all,createHeroLifecycle:require('../hero-sms-lifecycle').createHeroLifecycle,heroProtocol:protocol,renderOrderCard,createOrderMessenger,console,URLSearchParams,Date,Number,Map,Set,JSON,String,
+  let clock=Date.now();
+  class TestDate extends Date {static now(){return clock;}}
+  const ctx=vm.createContext({settlePostpaidHero:async()=>({charged:false}),DB_PATH:':memory:',run,get,all,createHeroLifecycle:require('../hero-sms-lifecycle').createHeroLifecycle,heroProtocol:protocol,renderOrderCard,createOrderMessenger,console,URLSearchParams,Date:TestDate,Number,Map,Set,JSON,String,
     enviarTexto:async(jid,msg)=>{sent.push({jid,msg});return {transport:'test',messageId:sent.length};},
     isTgJid:jid=>String(jid).startsWith('tg:'),tgIdFromJid:jid=>String(jid).slice(3),salvarSessaoPedido:async()=>{},
     addColumnIfMissing:async()=>{},heroSmsV1:async()=>({data:[],meta:{hasMore:false}}),
@@ -30,7 +32,7 @@ async function fixture(t){
   await run('CREATE TABLE revendas(id INTEGER PRIMARY KEY,saldo REAL,atualizado_em TEXT)');
   await run('INSERT INTO revendas(id,saldo) VALUES(1,50)');
   await run("INSERT INTO hero_sms_orders(customer_id,customer_jid,service,country,price_brl,cost_at_quote,payment_method,activation_id,phone,status) VALUES(1,'test','wa','73',25,1,'saldo','123','5511000000000','number_received')");
-  return {ctx,run,get,all,sent};
+  return {ctx,run,get,all,sent,advance:ms=>{clock+=ms;}};
 }
 test('real replacement handler saves the documented array response and sends line breaks',async t=>{
   const f=await fixture(t);
@@ -65,7 +67,7 @@ test('a failed card edit is retried without sending a duplicate message',async t
   const f=await fixture(t);await f.ctx.heroUpdateOrderCard(1);
   await f.run("UPDATE hero_sms_orders SET phone='5511999999999' WHERE id=1");
   let attempts=0;f.ctx.heroEditOrderMessage=async()=>{if(++attempts===1)throw new Error('temporary failure');};
-  await f.ctx.heroStatusUpdates();await f.ctx.heroStatusUpdates();await f.ctx.heroStatusUpdates();
+  await f.ctx.heroStatusUpdates();await f.ctx.heroStatusUpdates();assert.equal(attempts,1);f.advance(60001);await f.ctx.heroStatusUpdates();
   assert.equal(attempts,2);assert.equal(f.sent.length,1);
 });
 test('overlapping sync cycles do not duplicate provider requests',async t=>{
@@ -93,7 +95,7 @@ test('a failed channel send keeps SMS pending and retries after reconnect',async
   await f.ctx.heroPollSms();
   const pending=await f.get('SELECT delivered FROM hero_sms_external_events WHERE order_id=1');
   assert.equal(pending.delivered,0);
-  f.ctx.enviarTexto=send;await f.ctx.heroPollSms();
+  f.ctx.enviarTexto=send;f.advance(60001);await f.ctx.heroPollSms();
   assert.equal((await f.get('SELECT delivered FROM hero_sms_external_events WHERE order_id=1')).delivered,1);
   assert.equal(f.sent.length,1);
 });
@@ -161,7 +163,7 @@ test('an unsuccessful cancellation notification remains queued for retry',async 
   const f=await fixture(t);const send=f.ctx.enviarTexto;f.ctx.enviarTexto=async()=>false;
   f.ctx.heroSmsApi=async()=> 'STATUS_CANCEL';await f.ctx.heroPollSms();
   assert.equal((await f.get('SELECT delivered FROM hero_sms_external_events WHERE order_id=1')).delivered,0);
-  f.ctx.enviarTexto=send;await f.ctx.heroStatusUpdates();assert.equal(f.sent.length,1);
+  f.ctx.enviarTexto=send;f.advance(60001);await f.ctx.heroStatusUpdates();assert.equal(f.sent.length,1);
   assert.equal((await f.get('SELECT delivered FROM hero_sms_external_events WHERE order_id=1')).delivered,1);
 });
 

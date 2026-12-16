@@ -44,7 +44,7 @@ function createHeroLifecycle({run,get,all,api,compat,credit,notify=async()=>{},n
   }
   throw new Error('Histórico de SMS parcial; operação adiada.');
  }
- async function markCanceled(id,activation){const saved=await run("UPDATE hero_sms_orders SET status='canceled',updated_at=CURRENT_TIMESTAMP WHERE id=? AND activation_id=? AND status!='test_closed'",[id,String(activation)]);if(saved.changes)await notify(id);}
+ async function markCanceled(id,activation){const saved=await run("UPDATE hero_sms_orders SET status='canceled',updated_at=CURRENT_TIMESTAMP WHERE id=? AND activation_id=? AND status NOT IN ('test_closed','canceled') AND refund_status NOT IN ('credited','not_charged')",[id,String(activation)]);if(saved.changes)await notify(id);}
  async function preflight(order){
   await otp(order);
   const status=String(await compat('getStatus',{id:order.activation_id})).replace(/^"|"$/g,'').trim();
@@ -109,7 +109,9 @@ function createHeroLifecycle({run,get,all,api,compat,credit,notify=async()=>{},n
     const windowFrom=new Date(windowStart).toISOString().replace(/\.\d{3}Z$/,'Z'),windowTo=new Date(Math.min(historyEnd,windowStart+13*86400000)).toISOString().replace(/\.\d{3}Z$/,'Z');
    for(let page=1;page<=100;page++){
     const r=await api('GET','/activations/history?'+new URLSearchParams({from:windowFrom,to:windowTo,page:String(page),size:'25'}));if(!Array.isArray(r?.data))throw new Error('Histórico Hero inválido.');
-    for(const row of r.data){const o=map.get(String(row.id));if(!o)continue;found.add(String(row.id));
+    for(const row of r.data){const o=map.get(String(row.id));if(!o)continue;
+     // A cancellation is not a refund. A later history page can contain the refund.
+     if(Number(row.status)!==8)found.add(String(row.id));
      if(row.moreCodes)await sms(o,{text:row.moreCodes,code:(String(row.moreCodes).match(/(?:^|\D)(\d{4,8})(?!\d)/)||[])[1]||null,type:'sms'});
      await run('UPDATE hero_sms_orders SET provider_status=? WHERE id=? AND activation_id=?',[row.status,o.id,String(row.id)]);
      if(Number(row.status)===10)await settleRefund(o);
