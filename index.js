@@ -3255,6 +3255,23 @@ body.theme-command-blue{--card:#030914;--card2:#061326;--soft:#08182e;--line:#12
 body.theme-command-blue .pro-hero:after,body.theme-cyber-purple .pro-hero:after,body.theme-security-red .pro-hero:after,body.theme-gold-premium .pro-hero:after{background:linear-gradient(90deg,rgba(1,4,8,.88) 0%,rgba(1,4,8,.30) 38%,rgba(1,4,8,.05) 72%,rgba(1,4,8,.38) 100%)}
 @media(max-width:1100px){.pro-quick-card .quick-actions{grid-template-columns:repeat(3,1fr)}}@media(max-width:650px){.pro-quick-card .quick-actions{grid-template-columns:repeat(2,1fr)}}
 
+/* Keep the full currency amount clear of the icon on compact cards. */
+.pro-kpi:has([data-metric="hoje"]){
+  container-type:inline-size;
+  grid-template-columns:auto minmax(0,1fr);
+  overflow-wrap:anywhere;
+}
+@container (max-width:245px){
+  .pro-kpi:has([data-metric="hoje"]) > div:not(.spark){display:contents}
+  .pro-kpi:has([data-metric="hoje"]) .ico{width:32px;height:32px;font-size:19px}
+  .pro-kpi:has([data-metric="hoje"]) .label{align-self:center;font-size:clamp(10px,8cqi,12px)}
+  .pro-kpi [data-metric="hoje"]{grid-column:1/-1;font-size:clamp(16px,17cqi,27px);line-height:1.15}
+  .pro-kpi:has([data-metric="hoje"]) .trend{grid-column:1/-1}
+}
+@container (max-width:130px){
+  .pro-kpi:has([data-metric="hoje"]) .ico{display:none}
+  .pro-kpi:has([data-metric="hoje"]) .label{grid-column:1/-1}
+}
 #adminSide.pro-side{overflow-y:auto}
 #adminSide .nav-block strong{display:block;margin:16px 12px 5px;color:#b3c5bb;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
 #adminSide .nav-block [hidden],#adminSide [hidden]{display:none!important}
