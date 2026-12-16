@@ -3104,13 +3104,71 @@ function clienteEntradaHtml(s) {
   return `<label>${label}</label><textarea name="entrada" rows="3" required placeholder="Digite aqui."></textarea>`;
 }
 
+function proWhatsAppState() {
+  try {
+    const sessions = Array.from(whatsappSessoes.values());
+    if (!sessions.length) return 'Desconhecido';
+    const count = sessions.filter(s => s.conectado && s.socket).length;
+    return count ? 'Conectado (' + count + ')' : 'Desconectado';
+  } catch {
+    return 'Desconhecido';
+  }
+}
+
 function page(title, body, options={}) {
   const themeId = TEMAS_PAINEL[options.themeOverride] ? options.themeOverride : temaAtual();
   const bgMode = ['strong','soft','none'].includes(options.bgModeOverride) ? options.bgModeOverride : PAINEL_BG_MODE;
   const efeitos = typeof options.effectsOverride === 'boolean' ? options.effectsOverride : PAINEL_EFEITOS;
   const isProTheme = ['central-hacker-pro','command-blue','cyber-purple','security-red','gold-premium'].includes(themeId);
-  const sidebarHtml = isProTheme ? `<aside class="side pro-side" id="adminSide"><div class="pro-logo"><div class="pro-lock">🔐</div><div><strong>CENTRAL<br><em>UNLOCKER</em></strong><small>UNLOCK EVERYTHING</small></div></div><nav class="pro-nav"><a href="/admin">⌂ <span>Dashboard</span></a><a href="/admin/pedidos">▣ <span>Pedidos</span></a><a href="/admin/dados-internos-imei">⌕ <span>Base Dados IMEI</span></a><a href="/admin/revendas">♙ <span>Clientes</span></a><a href="/admin/servicos">⚒ <span>Serviços</span></a><a href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a><a href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a><a href="/admin/esim">▤ <span>eSIM</span></a><a href="/admin/esim-compartilhado">⇄ <span>Estoque compartilhado</span></a><a href="/admin/mensagens">◉ <span>Mensagens</span></a><a href="/admin/comunidade">📣 Canais e vendas</a><a href="/admin/anuncios">◈ <span>Anúncios automáticos</span></a> <a href="/admin/diagnostico-trafego">📊 Tráfego</a> <a href="/admin/bot-telegram-integrado">🤖 Bot eSIM integrado</a><a href="/admin/financeiro">◉ <span>Financeiro</span></a><a href="/admin/pagamentos-config">▣ <span>Formas de pagamento</span></a><a href="/admin/relatorios">▥ <span>Relatórios</span></a><a href="/admin/backup">▤ <span>Backup</span></a><a href="/admin/whatsapp">◉ <span>Conectar WhatsApp</span></a><a href="/admin/destinatarios-avisos">♢ <span>Destinatários de avisos</span></a><a href="/admin/temas">◈ <span>Temas do Painel</span></a><a href="/admin/premium">⭐ Assinaturas Premium</a><a href="/admin/apis">🔌 <span>APIs</span></a><a href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a><a href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a><a href="/admin/config">⚙ <span>Configurações</span></a><a href="/admin/logout">↪ <span>Sair</span></a></nav><div class="pro-quote-card"><img src="/theme-banner/central-hacker-pro-side.jpg?v=106" alt="Hacker CentralUnlocker"><blockquote>“A persistência<br>é o caminho do êxito.”</blockquote><small>— Central Unlocker</small></div></aside>` : `<aside class="side" id="adminSide"><div class="brand"><span class="brand-text">CentralUnlocker</span></div><div class="nav-title">Painel</div><a href="/admin">📊 <span>Dashboard</span></a><a href="/admin/pedidos">📋 <span>Pedidos</span></a><a href="/admin/dados-internos-imei">🔎 <span>Base Dados IMEI</span></a><a href="/admin/revendas">👥 <span>Clientes</span></a><a href="/admin/servicos">🛠 <span>Serviços</span></a><a href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a><a href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a><a href="/admin/esim">📱 <span>eSIM</span></a><a href="/admin/esim-compartilhado">🔗 <span>Estoque compartilhado</span></a><a href="/admin/mensagens">📢 <span>Mensagens</span></a><a href="/admin/comunidade">📣 Canais e vendas</a><a href="/admin/anuncios">📣 <span>Anúncios automáticos</span></a><a href="/admin/financeiro">💰 <span>Financeiro</span></a><a href="/admin/pagamentos-config">💳 <span>Formas de pagamento</span></a><a href="/admin/relatorios">📈 <span>Relatórios</span></a><a href="/admin/backup">💾 <span>Backup</span></a><div class="nav-title">Sistema</div><a href="/admin/whatsapp">📲 <span>Conectar WhatsApp</span></a><a href="/admin/destinatarios-avisos">🔔 <span>Destinatários de avisos</span></a><a href="/admin/temas">🎨 <span>Temas do Painel</span></a><a href="/admin/apis">🔌 <span>APIs</span></a><a href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a><a href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a><a href="/admin/config">⚙️ <span>Configurações</span></a><a href="/admin/logout">🚪 <span>Sair</span></a><div class="side-profile"><b>Admin Master</b></div></aside>`;
-  const headerHtml = isProTheme ? `<div class="admin-head pro-head"><button type="button" class="menu-toggle" id="menuToggle" aria-label="Abrir ou recolher menu">☰</button><div class="pro-search">⌕ <span>Buscar no sistema...</span></div><div class="pro-head-items"><span>🟢 <b>BOT WHATSAPP</b><small>Conectado</small></span><span>◷ <b class="head-clock" id="headClock"></b></span><span>🔔</span><span class="pro-admin">🧑‍💻 <b>Admin</b><small>MASTER</small></span></div></div>` : `<div class="admin-head"><button type="button" class="menu-toggle" id="menuToggle" aria-label="Abrir ou recolher menu">☰</button><div class="head-brand"><b>CentralUnlocker</b><span>Central de administração</span></div><div class="head-status"><span class="system-dot" id="systemDot"></span><span id="systemText">Sistema online</span><span class="head-clock" id="headClock"></span></div></div>`;
+  const sidebarHtml = isProTheme ? `<aside class="side pro-side" id="adminSide"><div class="pro-logo"><div class="pro-lock">🔐</div><div><strong>CENTRAL<br><em>UNLOCKER</em></strong><small>UNLOCK EVERYTHING</small></div></div><nav class="pro-nav" aria-label="Navegação administrativa">
+<input type="search" id="navFilter" placeholder="Buscar no menu" aria-label="Buscar no menu" autocomplete="off">
+<small id="navEmpty" role="status" hidden>Nenhuma página encontrada</small>
+<div class="nav-block"><strong>Visão geral</strong>
+<a title="Dashboard" aria-label="Dashboard" href="/admin">⌂ <span>Dashboard</span></a>
+<a title="Tráfego" aria-label="Tráfego" href="/admin/diagnostico-trafego">📊 <span>Tráfego</span></a>
+</div>
+<div class="nav-block"><strong>Vendas</strong>
+<a title="Pedidos" aria-label="Pedidos" href="/admin/pedidos">▣ <span>Pedidos</span></a>
+<a title="Clientes" aria-label="Clientes" href="/admin/revendas">♙ <span>Clientes</span></a>
+<a title="Base Dados IMEI" aria-label="Base Dados IMEI" href="/admin/dados-internos-imei">⌕ <span>Base Dados IMEI</span></a>
+</div>
+<div class="nav-block"><strong>Produtos</strong>
+<a title="Serviços" aria-label="Serviços" href="/admin/servicos">⚒ <span>Serviços</span></a>
+<a title="Fotos e ofertas" aria-label="Fotos e ofertas" href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a>
+<a title="Assinaturas Premium" aria-label="Assinaturas Premium" href="/admin/premium">⭐ <span>Assinaturas Premium</span></a>
+<a title="Consultas por assinatura" aria-label="Consultas por assinatura" href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a>
+<a title="CONSULTAVIP" aria-label="CONSULTAVIP" href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a>
+</div>
+<div class="nav-block"><strong>Estoque</strong>
+<a title="eSIM" aria-label="eSIM" href="/admin/esim">▤ <span>eSIM</span></a>
+<a title="Estoque compartilhado" aria-label="Estoque compartilhado" href="/admin/esim-compartilhado">⇄ <span>Estoque compartilhado</span></a>
+</div>
+<div class="nav-block"><strong>Financeiro</strong>
+<a title="Financeiro" aria-label="Financeiro" href="/admin/financeiro">◉ <span>Financeiro</span></a>
+<a title="Formas de pagamento" aria-label="Formas de pagamento" href="/admin/pagamentos-config">▣ <span>Formas de pagamento</span></a>
+<a title="Relatórios" aria-label="Relatórios" href="/admin/relatorios">▥ <span>Relatórios</span></a>
+</div>
+<div class="nav-block"><strong>Bots e canais</strong>
+<a title="Conectar WhatsApp" aria-label="Conectar WhatsApp" href="/admin/whatsapp">◉ <span>Conectar WhatsApp</span></a>
+<a title="Menu WhatsApp" aria-label="Menu WhatsApp" href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a>
+<a title="Bot eSIM integrado" aria-label="Bot eSIM integrado" href="/admin/bot-telegram-integrado">🤖 <span>Bot eSIM integrado</span></a>
+<a title="Canais e vendas" aria-label="Canais e vendas" href="/admin/comunidade">📣 <span>Canais e vendas</span></a>
+</div>
+<div class="nav-block"><strong>Comunicação</strong>
+<a title="Mensagens" aria-label="Mensagens" href="/admin/mensagens">◉ <span>Mensagens</span></a>
+<a title="Anúncios automáticos" aria-label="Anúncios automáticos" href="/admin/anuncios">◈ <span>Anúncios automáticos</span></a>
+<a title="Destinatários de avisos" aria-label="Destinatários de avisos" href="/admin/destinatarios-avisos">♢ <span>Destinatários de avisos</span></a>
+</div>
+<div class="nav-block"><strong>Sistema</strong>
+<a title="APIs" aria-label="APIs" href="/admin/apis">🔌 <span>APIs</span></a>
+<a title="Temas do Painel" aria-label="Temas do Painel" href="/admin/temas">◈ <span>Temas do Painel</span></a>
+<a title="Backup" aria-label="Backup" href="/admin/backup">▤ <span>Backup</span></a>
+<a title="Configurações" aria-label="Configurações" href="/admin/config">⚙ <span>Configurações</span></a>
+<a title="Sair" aria-label="Sair" href="/admin/logout">↪ <span>Sair</span></a>
+</div>
+</nav><div class="pro-quote-card"><img src="/theme-banner/central-hacker-pro-side.jpg?v=106" alt="Hacker CentralUnlocker"><blockquote>“A persistência<br>é o caminho do êxito.”</blockquote><small>— Central Unlocker</small></div></aside>` : `<aside class="side" id="adminSide"><div class="brand"><span class="brand-text">CentralUnlocker</span></div><div class="nav-title">Painel</div><a href="/admin">📊 <span>Dashboard</span></a><a href="/admin/pedidos">📋 <span>Pedidos</span></a><a href="/admin/dados-internos-imei">🔎 <span>Base Dados IMEI</span></a><a href="/admin/revendas">👥 <span>Clientes</span></a><a href="/admin/servicos">🛠 <span>Serviços</span></a><a href="/admin/ofertas">📷 <span>Fotos e ofertas</span></a><a href="/admin/menu-whatsapp">☰ <span>Menu WhatsApp</span></a><a href="/admin/esim">📱 <span>eSIM</span></a><a href="/admin/esim-compartilhado">🔗 <span>Estoque compartilhado</span></a><a href="/admin/mensagens">📢 <span>Mensagens</span></a><a href="/admin/comunidade">📣 Canais e vendas</a><a href="/admin/anuncios">📣 <span>Anúncios automáticos</span></a><a href="/admin/financeiro">💰 <span>Financeiro</span></a><a href="/admin/pagamentos-config">💳 <span>Formas de pagamento</span></a><a href="/admin/relatorios">📈 <span>Relatórios</span></a><a href="/admin/backup">💾 <span>Backup</span></a><div class="nav-title">Sistema</div><a href="/admin/whatsapp">📲 <span>Conectar WhatsApp</span></a><a href="/admin/destinatarios-avisos">🔔 <span>Destinatários de avisos</span></a><a href="/admin/temas">🎨 <span>Temas do Painel</span></a><a href="/admin/apis">🔌 <span>APIs</span></a><a href="/admin/consultas-assinatura">🔎 <span>Consultas por assinatura</span></a><a href="/admin/consultavip">🕵️ <span>CONSULTAVIP</span></a><a href="/admin/config">⚙️ <span>Configurações</span></a><a href="/admin/logout">🚪 <span>Sair</span></a><div class="side-profile"><b>Admin Master</b></div></aside>`;
+  const waState = isProTheme ? proWhatsAppState() : null;
+  const headerHtml = isProTheme ? `<div class="admin-head pro-head"><button type="button" class="menu-toggle" id="menuToggle" aria-label="Abrir ou recolher menu">☰</button><button class="pro-search" type="button" id="openNavSearch">⌕ Buscar no menu</button><div class="pro-head-items"><span id="proWa" role="status" title="Sessões conectadas na última consulta"><b>WhatsApp</b><small>${waState}</small></span><span>◷ <b class="head-clock" id="headClock"></b></span><span>🔔</span><span class="pro-admin">🧑‍💻 <b>Admin</b><small>MASTER</small></span></div></div>` : `<div class="admin-head"><button type="button" class="menu-toggle" id="menuToggle" aria-label="Abrir ou recolher menu">☰</button><div class="head-brand"><b>CentralUnlocker</b><span>Central de administração</span></div><div class="head-status"><span class="system-dot" id="systemDot"></span><span id="systemText">Sistema online</span><span class="head-clock" id="headClock"></span></div></div>`;
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeHtml(title)}</title>
   <style>
   :root{--bg:#07111f;--bg2:#0c1426;--card:#101b31;--card2:#0d172a;--soft:#16223a;--line:#24324b;--text:#eaf0f8;--muted:#97a6ba;--blue:#2f80ed;--cyan:#28d7ff;--green:#28c76f;--red:#ff4d4f;--orange:#ff9f43;--purple:#9b5cff;--shadow:0 18px 45px rgba(0,0,0,.32)}
@@ -3163,7 +3221,7 @@ body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme
 body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) .main{max-width:none;padding:20px 22px 26px}
 body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) .pro-side{background:linear-gradient(180deg,#010603,#030805);border-right:1px solid color-mix(in srgb,var(--accent) 26%,#07120a);padding:18px 14px;box-shadow:none;display:flex;flex-direction:column}
 .pro-logo{display:flex;align-items:center;gap:10px;padding:4px 8px 18px}.pro-logo .pro-lock{font-size:40px;filter:drop-shadow(0 0 8px rgba(57,255,20,.35))}.pro-logo strong{font-size:20px;line-height:.9;display:block;color:#fff}.pro-logo em{font-style:normal;color:var(--accent)}.pro-logo small{display:block;color:#7e8d82;font-size:8px;letter-spacing:1.3px;margin-top:6px}
-.pro-nav{display:flex;flex-direction:column;gap:4px}.pro-nav a{border-radius:6px!important;padding:13px 14px!important;margin:0!important;border:1px solid transparent!important;color:#e4eee6!important;font-weight:650!important}.pro-nav a:first-child{background:linear-gradient(90deg,rgba(57,255,20,.17),rgba(57,255,20,.03));border-color:color-mix(in srgb,var(--accent) 45%,#07120a)!important;color:#55ff38!important;box-shadow:inset 3px 0 var(--accent)}.pro-nav a:hover{background:rgba(57,255,20,.09)!important;transform:none!important}
+.pro-nav{display:flex;flex-direction:column;gap:4px}.pro-nav a{border-radius:6px!important;padding:13px 14px!important;margin:0!important;border:1px solid transparent!important;color:#e4eee6!important;font-weight:650!important}.pro-nav a[aria-current="page"]{background:linear-gradient(90deg,rgba(57,255,20,.17),rgba(57,255,20,.03));border-color:color-mix(in srgb,var(--accent) 45%,#07120a)!important;color:#55ff38!important;box-shadow:inset 3px 0 var(--accent)}.pro-nav a:hover{background:rgba(57,255,20,.09)!important;transform:none!important}
 .pro-quote-card{margin-top:auto;position:relative;border:1px solid color-mix(in srgb,var(--accent) 25%,#07120a);border-radius:10px;overflow:hidden;background:#020704;min-height:205px;text-align:center;padding-bottom:12px}.pro-quote-card img{width:100%;height:120px;object-fit:cover;object-position:center top;display:block;opacity:.85}.pro-quote-card blockquote{margin:8px 8px 4px;font-size:12px;line-height:1.35;color:#f6fff7}.pro-quote-card small{color:#89968d}
 body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) .pro-head{height:72px;margin:-20px -22px 18px;padding:12px 24px;background:#010503;border-bottom:1px solid color-mix(in srgb,var(--accent) 20%,#07120a);border-radius:0;display:flex;align-items:center;gap:20px;box-shadow:none;backdrop-filter:none}.pro-search{width:min(320px,35vw);height:40px;border:1px solid color-mix(in srgb,var(--accent) 35%,#07120a);border-radius:8px;display:flex;align-items:center;gap:10px;padding:0 14px;color:#647068;background:#030a05}.pro-head-items{margin-left:auto;display:flex;align-items:center;gap:22px}.pro-head-items>span{display:flex;align-items:center;gap:7px;color:#d9e3db}.pro-head-items small{display:block;color:var(--accent);font-size:10px}.pro-admin{border-left:1px solid color-mix(in srgb,var(--accent) 20%,#07120a);padding-left:18px}
 body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) .card{border-radius:7px;border-color:color-mix(in srgb,var(--accent) 22%,#07120a);background:linear-gradient(180deg,#040c07,#030906);box-shadow:0 8px 22px rgba(0,0,0,.48)}body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) table{border-radius:7px;background:#020704;border-color:color-mix(in srgb,var(--accent) 22%,#07120a)}body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) th{background:#061009;color:#d7e2d9}body:is(.theme-central-hacker-pro,.theme-command-blue,.theme-cyber-purple,.theme-security-red,.theme-gold-premium) tr:hover td{background:rgba(57,255,20,.04)}
@@ -3197,6 +3255,25 @@ body.theme-command-blue{--card:#030914;--card2:#061326;--soft:#08182e;--line:#12
 body.theme-command-blue .pro-hero:after,body.theme-cyber-purple .pro-hero:after,body.theme-security-red .pro-hero:after,body.theme-gold-premium .pro-hero:after{background:linear-gradient(90deg,rgba(1,4,8,.88) 0%,rgba(1,4,8,.30) 38%,rgba(1,4,8,.05) 72%,rgba(1,4,8,.38) 100%)}
 @media(max-width:1100px){.pro-quick-card .quick-actions{grid-template-columns:repeat(3,1fr)}}@media(max-width:650px){.pro-quick-card .quick-actions{grid-template-columns:repeat(2,1fr)}}
 
+#adminSide.pro-side{overflow-y:auto}
+#adminSide .nav-block strong{display:block;margin:16px 12px 5px;color:#b3c5bb;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+#adminSide .nav-block [hidden],#adminSide [hidden]{display:none!important}
+#adminSide #navFilter{box-sizing:border-box;width:100%;min-width:0;margin:4px 0;padding:10px;border:1px solid var(--accent);border-radius:8px;background:#08130f;color:white}
+#navFilter::placeholder{color:#bacbc3}
+#adminSide .pro-nav :focus-visible,#openNavSearch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#openNavSearch{color:#d9e3db;cursor:pointer;text-transform:none;font-size:14px}
+#proWa{display:flex!important;flex-direction:column;gap:2px;font-size:12px}
+#proWa small{color:inherit}
+@media(min-width:901px){
+ .side-collapsed #adminSide :is(.nav-block strong,.nav-block a span,.pro-logo>div:last-child,.pro-quote-card,#navFilter){display:none!important}
+ .side-collapsed #adminSide .nav-block{border-bottom:1px solid #314338}
+}
+@media(max-width:900px){
+ #adminLayout .pro-head{gap:8px;padding-inline:12px;margin-inline:0;width:100%;box-sizing:border-box}
+ #adminLayout .pro-head-items>span:not(#proWa){display:none}
+ #adminLayout #openNavSearch{display:flex;width:auto;padding:6px;font-size:12px}
+ #adminLayout #adminSide .nav-block a{min-height:44px}
+}
 </style><script src="/socket.io/socket.io.js"></script></head><body class="theme-${themeId} bg-${bgMode} ${efeitos?'effects-on':'effects-off'}"><div class="toast-wrap" id="toastWrap"></div><div class="layout" id="adminLayout">${sidebarHtml}<main class="main">${headerHtml}${body}</main></div><div class="modal-backdrop" id="confirmModal" hidden><div class="confirm-box"><div class="confirm-icon">⚠️</div><h3 id="confirmTitle">Confirmar ação</h3><p id="confirmText">Deseja continuar?</p><div class="confirm-actions"><button type="button" class="btn gray" id="confirmCancel">Cancelar</button><button type="button" class="btn green" id="confirmOk">Confirmar</button></div></div></div><script>
 (function(){
  const socket=io(); let total=0;
@@ -3204,7 +3281,41 @@ body.theme-command-blue .pro-hero:after,body.theme-cyber-purple .pro-hero:after,
  const layout=document.getElementById('adminLayout'), toggle=document.getElementById('menuToggle');
  try{ if(localStorage.getItem('cu_sidebar')==='collapsed' && innerWidth>900) layout?.classList.add('side-collapsed'); }catch(_){}
  toggle?.addEventListener('click',()=>{ if(innerWidth<=900){ layout?.classList.toggle('mobile-open'); }else{ layout?.classList.toggle('side-collapsed'); try{localStorage.setItem('cu_sidebar',layout?.classList.contains('side-collapsed')?'collapsed':'open')}catch(_){}} });
- document.addEventListener('click',e=>{ if(innerWidth<=900 && layout?.classList.contains('mobile-open') && !e.target.closest('#adminSide') && !e.target.closest('#menuToggle')) layout.classList.remove('mobile-open'); });
+ document.addEventListener('click',e=>{ if(innerWidth<=900 && layout?.classList.contains('mobile-open') && !e.target.closest('#adminSide') && !e.target.closest('#menuToggle, #openNavSearch')) layout.classList.remove('mobile-open'); });
+ const filter=document.getElementById('navFilter');
+ if(filter){
+   const nav=filter.closest('nav');
+   for(const link of nav.querySelectorAll('a'))if(link.pathname===location.pathname)link.setAttribute('aria-current','page');
+   const fold=value=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+   function applyFilter(){
+     const term=fold(filter.value);
+     let total=0;
+     for(const group of nav.querySelectorAll('.nav-block')){
+       const heading=fold(group.querySelector('strong').textContent);
+       let found=false;
+       for(const link of group.querySelectorAll('a')){
+         link.hidden=!!term && !heading.includes(term) && !fold(link.textContent).includes(term);
+         if(!link.hidden){found=true;total++;}
+       }
+       group.hidden=!found;
+     }
+     document.getElementById('navEmpty').hidden=total>0;
+   }
+   filter.addEventListener('input',applyFilter);
+   filter.addEventListener('keydown',event=>{
+     if(event.key==='Escape'){filter.value='';applyFilter();}
+     if(event.key==='Enter'){
+       const links=nav.querySelectorAll('a:not([hidden])');
+       if(links.length===1 && links[0].pathname!=='/admin/logout')links[0].click();
+     }
+   });
+   document.getElementById('openNavSearch').addEventListener('click',()=>{
+     layout.classList.remove('side-collapsed');
+     if(innerWidth<=900)layout.classList.add('mobile-open');
+     filter.focus();
+     filter.select();
+   });
+ }
  function updateClock(){ const el=document.getElementById('headClock'); if(el) el.textContent=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); } updateClock(); setInterval(updateClock,30000);
  const dot=document.getElementById('systemDot'), systemText=document.getElementById('systemText');
  socket.on('connect',()=>{dot?.classList.remove('off');if(systemText)systemText.textContent='Sistema online'}); socket.on('disconnect',()=>{dot?.classList.add('off');if(systemText)systemText.textContent='Reconectando…'});
@@ -3244,8 +3355,11 @@ body.theme-command-blue .pro-hero:after,body.theme-cyber-purple .pro-hero:after,
  socket.on('notificacao', toast);
  async function refreshDashboard(){
    if(!document.querySelector('[data-live-dashboard]')) return;
-   try{const r=await fetch('/admin/api/dashboard');if(!r.ok)return;const d=await r.json();for(const [k,v] of Object.entries(d)){const el=document.querySelector('[data-metric="'+k+'"]');if(el)el.textContent=v;}}
-   catch(_){}
+   try{const r=await fetch('/admin/api/dashboard');if(!r.ok)throw Error('dashboard');
+     const d=await r.json();
+     const status=document.querySelector('#proWa small');if(status)status.textContent=d.whatsappState||'Desconhecido';
+     for(const [k,v] of Object.entries(d)){const el=document.querySelector('[data-metric="'+k+'"]');if(el)el.textContent=v;}}
+   catch(_){const status=document.querySelector('#proWa small');if(status)status.textContent='Desconhecido';}
  }
  socket.on('dashboard-update', ()=>{ refreshDashboard(); });
  if(document.querySelector('[data-live-dashboard]')) setInterval(refreshDashboard,20000);
@@ -17279,7 +17393,7 @@ app.get('/admin/api/dashboard', async (req, res) => {
       get('SELECT COUNT(*) qtd FROM revendas WHERE status="ATIVA"')
     ]);
     const waConectados = Array.from(whatsappSessoes.values()).filter(x => x.conectado && x.socket).length;
-    res.json({ pendentes:p?.qtd||0, processo:ep?.qtd||0, finalizados:f?.qtd||0, cancelados:c?.qtd||0, hoje:brl(hoje?.total||0), saldo:brl(saldo?.total||0), revendas:rev?.qtd||0, whatsapp:waConectados });
+    res.json({ pendentes:p?.qtd||0, processo:ep?.qtd||0, finalizados:f?.qtd||0, cancelados:c?.qtd||0, hoje:brl(hoje?.total||0), saldo:brl(saldo?.total||0), revendas:rev?.qtd||0, whatsapp:waConectados, whatsappState:proWhatsAppState() });
   } catch (e) { res.status(500).json({erro:'status_indisponivel'}); }
 });
 
