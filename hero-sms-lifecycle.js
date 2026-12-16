@@ -130,7 +130,24 @@ function createHeroLifecycle({run,get,all,api,compat,credit,notify=async()=>{},n
    for(const o of orders){
     await run('UPDATE hero_sms_orders SET last_polled_at=? WHERE id=?',[new Date(now()).toISOString(),o.id]);
     try{
-     const fresh=await preflight(o);
+     let fresh;
+     try{fresh=await preflight(o);}
+     catch(error){
+      if(error.httpStatus!==404||error.code!=='ACTIVATION_NOT_FOUND'||!(Date.parse(o.expires_at)<=now())||
+         o.status!=='number_received'||o.sms_received||o.sms_code)throw error;
+      // The OTP endpoint drops expired activations. Consult the independent status
+      // endpoint and history. A 404 alone never authorizes a credit.
+      const moved=await run("UPDATE hero_sms_orders SET status='cancel_pending',last_error='ACTIVATION_NOT_FOUND: prazo encerrado, consultando histórico',updated_at=CURRENT_TIMESTAMP WHERE id=? AND activation_id=? AND status='number_received' AND sms_received=0 AND sms_code IS NULL AND refund_status='none'",[o.id,o.activation_id]);
+      if(moved.changes){
+       await notify(o.id);
+       try{
+        const state=String(await compat('getStatus',{id:o.activation_id})).replace(/^"|"$/g,'').trim();
+        if(state==='STATUS_CANCEL')await markCanceled(o.id,o.activation_id);
+        else if(state.startsWith('STATUS_OK:'))await sms(o,{code:state.slice(10),type:'sms'});
+       }finally{await sync();}
+      }
+      continue;
+     }
      if(!fresh.providerCanceled&&fresh.expires_at&&Date.parse(fresh.expires_at)<=now()&&['number_received','sms_received'].includes(fresh.status)){
       if(fresh.refund_status==='credited')continue;
       if(fresh.sms_received||fresh.sms_code)await finish(fresh.customer_jid,fresh.id);

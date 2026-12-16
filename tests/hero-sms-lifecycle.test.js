@@ -187,3 +187,35 @@ test('a persisted SMS blocks credit even before the order flag is saved',async t
  assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,25);
  assert.equal((await f.all('SELECT * FROM hero_sms_refund_ledger')).length,0);
 });
+test('expired 404 consults history without granting money on missing activation',async t=>{
+ const f=await fixture(t);
+ await f.run("UPDATE hero_sms_orders SET expires_at='2025-10-01T00:00:00Z'");
+ const card=renderOrderCard(await f.order());
+ assert.doesNotMatch(card.text,/Aguardando SMS|códigos aparecerão/);
+ const api=async(m,url)=>{
+  if(url.includes('/otp?'))throw Object.assign(Error('gone'),{httpStatus:404,code:'ACTIVATION_NOT_FOUND'});
+  return f.options.api(m,url);
+ };
+ const life=createHeroLifecycle({...f.options,api});
+ await life.poll();
+ assert.equal((await f.order()).status,'cancel_pending');
+ assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,25);
+ assert.ok(f.calls.some(c=>c.url?.includes('/history?')));
+ f.history([{id:123,status:10}]);await life.sync();
+ assert.equal((await f.order()).refund_status,'credited');
+});
+test('approved adjustment checks payment and SMS and commits once even on concurrent restart',async t=>{
+ const f=await fixture(t),{adjust}=require('../hero-adjustment-75');
+ await f.run("UPDATE hero_sms_orders SET id=75,activation_id='1293660397',price_brl=43,payment_method='pix',payment_id='test',expires_at='2026-12-16T23:03:38.000Z'");
+ await f.run('CREATE TABLE pix_pedidos(payment_id TEXT,revenda_id INTEGER,cliente_jid TEXT,gateway TEXT,valor REAL,status TEXT)');
+ assert.equal(await adjust(f.filename),'review_payment');
+ await f.run("INSERT INTO pix_pedidos VALUES('test',1,'wa:5511','mercadopago',43,'delivered')");
+ await f.run("INSERT INTO hero_sms_pix_receipts(payment_id,order_id,gateway,amount_brl,provider_status) VALUES('test',75,'mercadopago',43,'completed')");
+ await f.run('UPDATE hero_sms_orders SET sms_received=1');
+ assert.equal(await adjust(f.filename),'review_activation');
+ await f.run('UPDATE hero_sms_orders SET sms_received=0');
+ assert.deepEqual((await Promise.all([adjust(f.filename),adjust(f.filename)])).sort(),['already_credited','credited_43']);
+ assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,68);
+ assert.equal((await f.get('SELECT COUNT(*) n FROM hero_sms_refund_receipts')).n,0);
+ assert.equal((await f.get('SELECT delivered FROM hero_sms_external_events WHERE order_id=75')).delivered,0);
+});

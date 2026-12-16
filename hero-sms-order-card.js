@@ -12,6 +12,7 @@ function renderOrderCard(order, waitSeconds=0, telegram=false) {
   const expiration=isoTime(order.expires_at),remaining=expiration?Math.max(0,Math.ceil((Date.parse(expiration)-Date.now())/60000)):null;
   const ongoing=['number_received','sms_received','replace_pending','replace_uncertain','cancel_pending','finish_pending'].includes(order.status);
   if(ongoing)lines.push(remaining==null?'⌛ Prazo em sincronização com a Hero.':remaining>0?`⌛ Tempo restante: ${remaining}min`:'⌛ Prazo encerrado. Conferindo ativação na Hero.');
+  if(remaining===0&&order.status==='number_received')statuses.number_received='Conferindo o encerramento e a devolução na carteira.';
   lines.push('',order.status==='canceled'&&order.last_error==='HERO_NO_NUMBERS'?'❌ COMPRA NÃO CONCLUÍDA — SEM NÚMEROS':statuses[order.status]||'⏳ Pedido em acompanhamento.');
   if(['uncertain','payment_reconciliation'].includes(order.status))lines.push('Confira este pedido com o administrador antes de tentar comprar ou pagar novamente.');
   if(order.status==='test_closed')lines.push('O encerramento do teste não altera o pagamento nem o saldo.');
@@ -24,7 +25,7 @@ function renderOrderCard(order, waitSeconds=0, telegram=false) {
       lines.push('',m.code?`Código ${page*8+i+1}: ${String(m.code).slice(0,100)}`:`SMS ${page*8+i+1}: ${String(m.text||'SMS recebido').slice(0,240)}`);
       const time=isoTime(m.received_at);if(time)lines.push('🕒 '+new Date(time).toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'}));
     });
-  }else if(order.status==='number_received')lines.push('📩 Os códigos aparecerão nesta mensagem automaticamente.');
+  }else if(order.status==='number_received'&&remaining!==0)lines.push('📩 Os códigos aparecerão nesta mensagem automaticamente.');
   if(order.status==='canceled'){
     if(order.refund_status==='not_charged'||(order.payment_method==='postpaid'&&order.refund_status==='none')){lines.push('Nenhum valor foi cobrado da sua conta.');}
     else if(order.refund_status==='credited'){

@@ -4231,6 +4231,13 @@ async function heroPollSms(){await heroPedidosInit();await heroLifecycle().poll(
 setInterval(()=>heroPollSms().catch(e=>console.log('Hero SMS polling',e.message)),20000).unref?.();
 setInterval(()=>heroStatusUpdates().catch(e=>console.log('Hero SMS status updates',e.message)),30000).unref?.();
 setInterval(()=>heroSyncExternal().catch(e=>console.log('Hero SMS external sync',e.message)),45000).unref?.();
+if(Date.now()<Date.parse('2026-12-17T00:30:00Z'))setTimeout(async()=>{
+  try{
+    await heroPedidosInit();
+    const result=await require('./hero-adjustment-75').adjust(DB_PATH);
+    console.log('HERO_ADJUSTMENT_75',result);
+  }catch(e){console.warn('HERO_ADJUSTMENT_75',e.code||'review_required');}
+},15000);
 setTimeout(()=>heroRecoverPix().catch(e=>console.log('HERO_PIX_RECOVERY',e.message)),20000);
 setInterval(()=>heroRecoverPix().catch(e=>console.log('HERO_PIX_RECOVERY',e.message)),60000).unref?.();
 setInterval(()=>heroRecoverPaidWallet().catch(e=>console.log('HERO_WALLET_RECOVERY',e.message)),30000).unref?.();
