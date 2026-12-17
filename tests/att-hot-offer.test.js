@@ -96,15 +96,24 @@ test('Hot Offer shows terms before purchase and confirmation before charging',as
   const f=fixture();
   await att.install(f);
   const item=f.get('SELECT * FROM servicos_catalogo WHERE id=1');
+  item.prazo='Automático via Dhru';
   const sent=[],sessions=[];
   const brl=n=>'R$ '+Number(n).toFixed(2).replace('.',',');
   const ctx={attHot:att,brl,carregarSessaoPedido:async()=>null,precoDaRevenda:async()=>100,
     salvarSessaoPedido:async(_,s)=>sessions.push(s),nomeServicoWhatsApp:()=>name,
-    caminhoFotoDhruServico:()=>null,enviarTexto:async(_,s)=>sent.push(s),
+    caminhoFotoDhruServico:()=>null,enviarImagem:async(_,path,caption,opts)=>{
+      assert.equal(path,att.photo);
+      assert.equal(require('node:fs').readFileSync(path).subarray(1,4).toString(),'PNG');
+      assert.equal(opts.keepCaption,true);
+      sent.push(caption);return true;
+    },enviarTexto:async(_,s)=>sent.push(s),
     iconeEntradaServico:()=>'',labelEntradaServico:()=>'IMEI'};
   const vm=require('node:vm');
   await vm.runInNewContext('('+extract('iniciarServicoWhatsApp')+')',ctx)('wa',{},item);
-  assert.match(sent[0],/ATENÇÃO[\s\S]*100,00[\s\S]*1,00[\s\S]*99,00[\s\S]*COMPRAR AGORA/);
+  assert.equal(sent.length,1);
+  assert.doesNotMatch(sent[0],/Dhru|API|Pré-pago|Pós-pago|Prazo/i);
+  assert.ok(sent[0].length<1024);
+  assert.match(sent[0],/quitado[\s\S]*IMEI vinculado[\s\S]*fraude[\s\S]*100,00[\s\S]*1,00[\s\S]*99,00[\s\S]*COMPRAR AGORA/);
   await vm.runInNewContext('('+extract('prepararConfirmacaoServicoWhatsApp')+')',ctx)('wa',{},item,sessions[0],['IMEI']);
   assert.match(sent[1],/100,00[\s\S]*1,00[\s\S]*CONFIRMAR PEDIDO/);
   assert.equal(sessions[1].attCotacao,100);

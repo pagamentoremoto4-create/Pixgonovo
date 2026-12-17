@@ -4318,14 +4318,17 @@ async function iniciarServicoWhatsApp(from,cliente,servico){
   const prazo=String(servico.prazo||'').trim();
   const valor=await precoDaRevenda(cliente.id,servico.id);
   await salvarSessaoPedido(from,{etapa:'servico_oferta',servicoId:servico.id,origemOferta:origem,origemCategoriaId:Number(sessAnterior?.categoriaId||0),origemCategoria:sessAnterior?.categoria||null,origemMenu:sessAnterior?.origemMenu||''});
-  const linhasOferta=attHot.matches(servico)?['🔓 *AT&T USA – Desbloqueio iPhone*','📱 Todos os modelos compatíveis',attHot.notice(servico,valor,brl)]:[`🛠️ *${nomeServicoWhatsApp(servico)}*`];
-  if(!attHot.matches(servico)&&descricao)linhasOferta.push(`📋 *Descrição:*\n${descricao}`);
-  if(prazo)linhasOferta.push(`⏳ *Prazo:* ${prazo}`);
-  if(!attHot.matches(servico))linhasOferta.push(`💰 *Valor:* ${brl(valor)}`);
+  const hot=attHot.matches(servico);
+  const linhasOferta=hot?[attHot.caption(servico,valor,brl)]:[`🛠️ *${nomeServicoWhatsApp(servico)}*`];
+  if(!hot){
+    if(descricao)linhasOferta.push(`📋 *Descrição:*\n${descricao}`);
+    if(prazo)linhasOferta.push(`⏳ *Prazo:* ${prazo}`);
+    linhasOferta.push(`💰 *Valor:* ${brl(valor)}`);
+  }
   linhasOferta.push('1️⃣ 🛒 COMPRAR AGORA\n0️⃣ ⬅️ VOLTAR');
   const textoOferta=linhasOferta.join('\n\n');
-  const foto=caminhoFotoDhruServico(servico.foto_whatsapp);
-  if(!foto || !await enviarImagem(from,foto,textoOferta))await enviarTexto(from,textoOferta);
+  const foto=hot?attHot.photo:caminhoFotoDhruServico(servico.foto_whatsapp);
+  if(!foto || !await enviarImagem(from,foto,textoOferta,{keepCaption:hot}))await enviarTexto(from,textoOferta);
   return true;
 }
 async function iniciarColetaServicoWhatsApp(from,cliente,servico){
@@ -4585,7 +4588,7 @@ async function enviarImagemWhatsApp(numero, filePath, caption='', options={}) {
         ? entrada
         : await resolverJidWhatsAppEnvio(number, sock);
       if (!destino) throw new Error('Não foi possível localizar o JID do destinatário da imagem');
-      try{if(!options.esimQr){const visual=await whatsappMenu.text(number,String(caption||''),{imagePath:filePath});if(visual.handled)return true;}}catch(e){console.log('MENU_PHOTO_FALLBACK',e.code||'UNAVAILABLE');}
+      try{if(!options.esimQr&&!options.keepCaption){const visual=await whatsappMenu.text(number,String(caption||''),{imagePath:filePath});if(visual.handled)return true;}}catch(e){console.log('MENU_PHOTO_FALLBACK',e.code||'UNAVAILABLE');}
       const envio = await sock.sendMessage(destino, {
         image: fs.readFileSync(filePath),
         caption: String(caption || '')
@@ -14435,8 +14438,12 @@ async function communityServiceCard(chatId,from,cliente,serviceId,message){
   const desc=String(servico.descricao_exibicao||servico.descricao||servico.descricao_cliente||'').trim();
   const prazoOferta=String(servico.prazo||'').trim();
   const voltar=servico.api_provider==='GGSOMA'?'menu_assinatura_premium':(servico.categoria_id?`svc_cat_${servico.categoria_id}`:'menu_servicos');
-  const oferta=attHot.matches(servico)?'🔓 AT&T USA – Desbloqueio iPhone\n\n'+attHot.notice(servico,preco,brl):[`🛍️ ${nome}`,desc,prazoOferta?`⏳ Prazo: ${prazoOferta}`:'',`💰 Valor: ${brl(preco)}`].filter(Boolean).join('\n\n').slice(0,3500);
+  const oferta=attHot.matches(servico)?attHot.caption(servico,preco,brl):[`🛍️ ${nome}`,desc,prazoOferta?`⏳ Prazo: ${prazoOferta}`:'',`💰 Valor: ${brl(preco)}`].filter(Boolean).join('\n\n').slice(0,3500);
   const botoes=[[tgBtn('COMPRAR',`comprar_servico_${servico.id}`,'success','TG_ICON_COMPRAR','🛒')],[tgBtn('Voltar',voltar,'danger','TG_ICON_VOLTAR','⬅️')]];
+  if(attHot.matches(servico)&&fs.existsSync(attHot.photo)){
+    try{return await tgBot.sendPhoto(chatId,fs.createReadStream(attHot.photo),{caption:oferta,reply_markup:{inline_keyboard:botoes}});}
+    catch(err){console.log('AT&T foto indisponível',err.code);}
+  }
   try {
     if(message?.message_id && (message.photo||message.animation||message.video||message.document) && oferta.length<=1000){
       await tgBot.editMessageCaption(oferta,{chat_id:chatId,message_id:message.message_id,reply_markup:{inline_keyboard:botoes}});return;

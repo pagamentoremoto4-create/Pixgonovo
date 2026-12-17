@@ -35,18 +35,25 @@ async function install({run,all,get,addColumnIfMissing}){
   await run('INSERT OR IGNORE INTO att_hot_offer(id,uuid) VALUES(1,?)',[candidates[0].api_service_id]);
   uuid=(await get('SELECT uuid FROM att_hot_offer')).uuid;
 }
+const photo=require('node:path').join(__dirname,'assets','att-usa-iphone.png');
 function notice(s,price,brl){
-  if(!matches(s)||price<1)return '';
+  if(!matches(s))return '';
+  const refund=price>1?' Se o valor integral já tiver sido cobrado, devolvemos '+brl(price-1)+' automaticamente em caso de negativa.':'';
   return [
-    '⚠️ ATENÇÃO — LEIA ANTES DE SOLICITAR',
-    'Preço por aparelho',
-    '✅ Desbloqueio realizado: '+brl(price),
-    '❌ Desbloqueio negado: R$ 1,00',
+    '📋 Requisitos',
+    '• Aparelho quitado e sem débitos.',
+    '• IMEI vinculado à AT&T USA.',
+    '• Sem registro de perda, roubo ou fraude.',
     '',
-    'Pré-pago: debitamos '+brl(price)+' na confirmação. Se houver negativa, devolvemos '+brl(price-1)+' automaticamente.',
-    'Pós-pago: cobramos somente o valor correspondente ao resultado.',
-    'Falhas técnicas e pedidos de reenvio não têm custo.'
+    '💰 Valores por aparelho',
+    '✅ Desbloqueado: '+brl(price),
+    '❌ Negado: R$ 1,00',
+    '',
+    '⚠️ Aprovação sujeita à análise da operadora.'+refund
   ].join('\n');
+}
+function caption(s,price,brl){
+  return ['🔓 AT&T USA – Desbloqueio iPhone','📱 Todos os modelos compatíveis',notice(s,price,brl)].join('\n\n');
 }
 function receipt(order,data,result,fee,brl){
   const success=fee===null;
@@ -93,4 +100,4 @@ async function settle(run,id,fee,reason){
     AND COALESCE(estornado,0)=0 AND status NOT IN ('FINALIZADO','CANCELADO','CONCLUIDO')`,
     [fee,fee,fee?1:0,fee,reason,id]);
 }
-module.exports={install,matches,notice,receipt,outcome,settle};
+module.exports={install,matches,notice,caption,photo,receipt,outcome,settle};
