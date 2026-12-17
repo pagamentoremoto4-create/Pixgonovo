@@ -36,3 +36,23 @@ async function archiveEmpty(filename){
  });
 }
 module.exports=archiveEmpty;
+
+// Reverte apenas o arquivamento do chip identificado pelo banner e pelo link de venda.
+module.exports.restoreChip=async function restoreChip(filename){
+ return tx(filename,async({get,run})=>{
+  const marker='restore_activation_45482_v1';
+  const id=45482;
+  if(await get('SELECT id FROM esim_menu_migrations WHERE id=?',[marker]))return {already:true};
+  if(!await get('SELECT id FROM esim_menu_migrations WHERE id=?',[key]))return {blocked:'archive_missing'};
+  const plan=await get('SELECT * FROM esim_planos WHERE id=?',[id]);
+  if(!plan || (plan.categoria!=='CHIP DE ATIVAÇÃO' && !String(bannerPath(plan)).endsWith('/ativacao.png')))
+   return {blocked:'identity'};
+  await run('UPDATE esim_planos SET ativo=1 WHERE id=? AND ativo=0',[id]);
+  const result=await get(`SELECT id,ativo,categoria,revisar_categoria,
+    (SELECT count(*) FROM esim_estoque WHERE plano_id=? AND status='DISPONIVEL') available
+    FROM esim_planos WHERE id=?`,[id,id]);
+  if(result.ativo!==1)throw Error('Falha ao reativar chip');
+  await run('INSERT INTO esim_menu_migrations(id) VALUES(?)',[marker]);
+  return result;
+ });
+};

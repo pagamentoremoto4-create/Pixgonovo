@@ -9098,6 +9098,8 @@ async function iniciarTelegram() {
   if(process.env.RENDER_SERVICE_ID==='srv-d89nsp0jo6nc73e1e3c0'){
     try{console.log('ESIM_ARCHIVE_EMPTY',JSON.stringify(await require('./esim-archive-empty')(DB_PATH)));}
     catch(err){console.error('ESIM_ARCHIVE_EMPTY rollback',err.message);}
+    try{console.log('ESIM_RESTORE_CHIP',JSON.stringify(await require('./esim-archive-empty').restoreChip(DB_PATH)));}
+    catch(err){console.error('ESIM_RESTORE_CHIP rollback',err.message);}
   }
   if(!waStockCleanup39)waStockCleanup39=setInterval(()=>waStock39.prune().then(()=>waStockMedia39.prune()).catch(()=>console.log('WA_STOCK39_CLEANUP_PENDING')),600000).unref();
   if(!esim38WorkerTimer)esim38WorkerTimer=setInterval(()=>esim38Flow.tick().catch(e=>console.error('ESIM38_WORKER',e.code||e.message)),5000).unref();

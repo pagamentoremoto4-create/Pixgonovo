@@ -35,3 +35,22 @@ test('limpeza única preserva Claro com banner, estoque, reservas e entregas',as
  assert.equal(db.prepare('SELECT SUM(ativo) n FROM esim_planos').get().n,7);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM esim_estoque').get().n,3);
 });
+
+test('restaura somente o chip arquivado uma vez e respeita desativação posterior',async t=>{
+ const dir=fs.mkdtempSync('/tmp/restore-esim-'),file=dir+'/db';
+ const db=new DatabaseSync(file);
+ t.after(()=>{db.close();fs.rmSync(dir,{recursive:true});});
+ db.exec(`CREATE TABLE esim_menu_migrations(id TEXT PRIMARY KEY);
+ CREATE TABLE esim_planos(id INTEGER PRIMARY KEY,nome_plano,categoria,ativo,revisar_categoria);
+ CREATE TABLE esim_estoque(plano_id,status);
+ INSERT INTO esim_planos VALUES(45482,'Outro','TIM',0,0),(24345,'Outro','TIM',0,0);`);
+ assert.equal((await archive.restoreChip(file)).blocked,'archive_missing');
+ db.exec("INSERT INTO esim_menu_migrations VALUES('archive_empty_keep_claro20_20261217')");
+ assert.equal((await archive.restoreChip(file)).blocked,'identity');
+ db.exec("UPDATE esim_planos SET categoria='CHIP DE ATIVAÇÃO' WHERE id=45482");
+ assert.equal((await archive.restoreChip(file)).ativo,1);
+ assert.equal(db.prepare('SELECT SUM(ativo) n FROM esim_planos').get().n,1);
+ db.exec('UPDATE esim_planos SET ativo=0 WHERE id=45482');
+ assert.ok((await archive.restoreChip(file)).already);
+ assert.equal(db.prepare('SELECT SUM(ativo) n FROM esim_planos').get().n,0);
+});
