@@ -10180,7 +10180,7 @@ async function mostrarOfertasCategoriaEsim(from,cliente,categoryId,message=null,
   buttons.push([tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]);
   return atualizarCardTelegram(from.slice(3),message,plans.length?title:title+'\n\n'+empty,buttons);
  }
- const lines=plans.map((p,i)=>`${i+1}️⃣ *${esimVariantLabel(p)}*\n🌐 ${internetLabel(p)}\n💰 ${brl(p.preco_revenda)}\n${stock(p)}`);
+ const lines=plans.map((p,i)=>`${i+1}️⃣ *${waEsimModels.shortName(p)}*\n🌐 ${internetLabel(p)}\n💰 ${brl(p.preco_revenda)}\n${stock(p)}`);
  if(page)lines.push('Digite anterior para voltar uma página.');
  if(page<last)lines.push('Digite próximo para mais planos.');
  return enviarTexto(from,[title,...(lines.length?lines:[empty]),back].join('\n\n'));
