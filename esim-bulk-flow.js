@@ -5,11 +5,11 @@ const safeQty=n=>validQuantity(n,Number.MAX_SAFE_INTEGER);
 const money=n=>Number(n).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
  async function show(jid,text,buttons,messageId){return d.show(jid,text,buttons,messageId);}
- async function begin(jid,customer,plan,ddd=''){
+ async function begin(jid,customer,plan,ddd='',withBanner=false){
   const fresh=await d.get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[plan.id]);if(!fresh)throw Error('Plano indisponível.');
-  return select(jid,customer,{plano:fresh,ddd:String(ddd||''),quantidade:1,esim38Key:'bulk38:'+crypto.randomUUID()},'back');
+  return select(jid,customer,{plano:fresh,ddd:String(ddd||''),quantidade:1,esim38Key:'bulk38:'+crypto.randomUUID()},'back',undefined,withBanner);
  }
- async function select(jid,c,s,action,messageId){
+ async function select(jid,c,s,action,messageId,withBanner=false){
   const p=await d.get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[s.plano.id]);
   const stock=p?Number(await d.available(p,s.ddd)):0;
   const manual=!!p && !stock && await d.manual(p,s.ddd);
@@ -21,6 +21,7 @@ function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
    await d.save(jid,{etapa:'esim38_empty'});
    return show(jid,'Sem estoque disponível para este plano e DDD.'+(tg?'':'\n0️⃣ Voltar'),[[['Voltar','menu_esim']]],messageId);
   }
+  const banner=withBanner && stock>0 ? {plan:p,options:[{qtd:stock}]} : null;
   if(!tg){
    const state={...s,manual,plano:p,etapa:'esim38_quantity'};
    if(s.etapa==='esim38_confirm')state.esim38Key='bulk38:'+crypto.randomUUID();
@@ -32,7 +33,8 @@ function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
     return confirm(jid,c,state,Number(action));
    const warning=action==='back'?'':action==='invalid'?'Escolha 1, 2, 3, 4 ou 0.\n\n':'Quantidade indisponível. Estoque: '+max+'.\n\n';
    await d.save(jid,state);
-   return show(jid,warning+`📱 ${p.nome_plano}\n📍 DDD: ${s.ddd||'Aleatório'}\n\nQuantos eSIMs deseja comprar?\n\n1️⃣ 1 unidade\n2️⃣ 2 unidades\n3️⃣ 3 unidades\n4️⃣ Outra quantidade\n0️⃣ Voltar`,[]);
+   const price=banner?'💰 Unidade: '+money(await d.price(c.id,p.id))+'\n':'';
+   return d.show(jid,warning+`📱 ${p.nome_plano}\n📍 DDD: ${s.ddd||'Aleatório'}\n${price}\nQuantos eSIMs deseja comprar?\n\n1️⃣ 1 unidade\n2️⃣ 2 unidades\n3️⃣ 3 unidades\n4️⃣ Outra quantidade\n0️⃣ Voltar`,[],messageId,banner);
   }
   let q=Number(s.quantidade)||1, note='';
   if(action==='custom'||s.etapa==='esim38_custom'&&action!=='back'){
@@ -58,12 +60,12 @@ function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
    const title='📱 '+p.nome_plano+' · DDD '+(s.ddd||'Aleatório');
    const details=manual?'Entrega em até '+p.manual_minutes+' min · '+money(unit)+' por unidade':max+(max===1?' disponível':' disponíveis')+' · '+money(unit)+' por unidade';
    const text=title+'\n'+details+'\n\nTotal: '+money(total)+(note?'\n'+note.trim():'');
-   return show(jid,text,[
+   return d.show(jid,text,[
     [['−','esim38_qty_minus'],[q+(q===1?' unidade':' unidades'),'esim38_qty_current'],['+','esim38_qty_plus']],
     [['Outra quantidade','esim38_qty_custom','primary']],
     [['Confirmar · '+money(total),'esim38_qty_ok','success']],
     [['← Voltar','esim_return32_'+p.id,'danger']]
-   ],messageId);
+   ],messageId,banner);
   }
 
  }

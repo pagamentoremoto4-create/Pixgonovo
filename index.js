@@ -4866,16 +4866,22 @@ const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({run,get,all,bul
  prepare:async()=>{await esimAfterSales.init();await esimOffers.init();},
  save:salvarSessaoPedido,load:carregarSessaoPedido,price:precoEsimDaRevenda,
  offers:voltarOfertasEsim,available:contarEsimPorDdd,manual:esimPodeManual,postpaid:async c=>await modalidadeEsimRevenda(c)==='POS_PAGO',
- show:async(jid,text,rows=[],messageId)=>{
+ show:async(jid,text,rows=[],messageId,banner)=>{
+  if(banner && !jid.startsWith('tg:') && await showEsimBanner(jid,banner.plan,banner.options,enviarImagem,text))return true;
   if(!String(jid).startsWith('tg:'))return enviarTexto(jid,text);
   const chat_id=String(jid).slice(3);
   const reply_markup={inline_keyboard:rows.map(row=>row.map(([text,callback_data,style])=>
    style?{text,callback_data,style}:{text,callback_data}))};
+  if(banner && await enviarBannerTelegram(jid,banner.plan,banner.options,text,reply_markup.inline_keyboard))return true;
   if(messageId){
    try{return await tgBot.editMessageText(text,{chat_id,message_id:messageId,reply_markup});}
    catch(error){
     const reason=error.response?.body?.description||error.message||'';
     if(/message is not modified/i.test(reason))return;
+    if(/no text in the message/i.test(reason)){
+     try{return await tgBot.editMessageCaption(text,{chat_id,message_id:messageId,reply_markup});}
+     catch(e){if(/message is not modified/i.test(e.message))return;}
+    }
     if(!/message (?:to edit not found|can't be edited|can not be edited)|message_id_invalid|no text in the message/i.test(reason))throw error;
    }
   }
@@ -10007,15 +10013,22 @@ async function contarEsimPorDdd(plano,ddd) {
   const r=await get(sql,ddd?[Number(plano.id),ddd]:[Number(plano.id)]);return Number(r?.qtd||0);
 }
 const showEsimBanner = require("./esim-banner");
+function enviarBannerTelegram(from,plan,options,text,buttons){
+ return showEsimBanner(from,plan,options,async(to,file,caption)=>{
+  await tgBot.sendPhoto(tgIdFromJid(to),fs.createReadStream(file),{caption,reply_markup:{inline_keyboard:buttons}});
+  return true;
+ },text);
+}
 async function mostrarModalidadesEsimTelegram(chatId,msg,from,plano){
  const opcoes=await opcoesDddEsim(plano);
- await showEsimBanner(from, plano, opcoes, enviarImagem);
- if(opcoes.length===1){const rev=await getRevendaByJidOrNumber(from);if(rev)return esim38Flow.begin(from,rev,plano,opcoes[0].ddd);}
+ if(opcoes.length===1){const rev=await getRevendaByJidOrNumber(from);if(rev)return esim38Flow.begin(from,rev,plano,opcoes[0].ddd,true);}
  if(!opcoes.length)return atualizarCardTelegram(chatId,msg,`🔴 *ESGOTADO*\n\n📱 ${plano.nome_plano}`,[[tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]]);
  await salvarSessaoPedido(from,{etapa:'esim_ddd',plano});
  const botoes=opcoes.map(r=>[tgBtn(r.aleatorio?`🎲 DDD ALEATÓRIO — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`:`📍 DDD ${r.ddd} — ${r.manual?'até '+r.minutes+' min':r.qtd+' disponível(is)'}`,r.aleatorio?`esim_aleatorio_${plano.id}`:`esim_ddd_${plano.id}_${r.ddd}`,'primary')]);
  const category=(await esimMenu.groups(await planosEsimDisponiveis((await getRevendaByJidOrNumber(from))?.id))).find(g=>g.plans.some(p=>Number(p.id)===Number(plano.id)));
  botoes.push([tgBtn('Voltar',category?'esim_return32_'+plano.id:'menu_esim','danger','TG_ICON_VOLTAR','⬅️')]);
+ const caption=`📱 ${plano.nome_plano}\n💰 Valor: ${brl(plano.preco_revenda)}\n📍 Escolha o DDD`;
+ if(await enviarBannerTelegram(from,plano,opcoes,caption,botoes))return true;
  return atualizarCardTelegram(chatId,msg,`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}`,botoes);
 }
 async function dddsEsimDisponiveis(plano) {
@@ -10028,12 +10041,12 @@ async function dddsEsimDisponiveis(plano) {
 
 async function enviarEscolhaDddEsim(from, plano, saldo) {
   const opcoes=await opcoesDddEsim(plano);
-  await showEsimBanner(from, plano, opcoes, enviarImagem);
-  if(opcoes.length===1){const rev=await getRevendaByJidOrNumber(from);if(rev){await salvarSessaoPedido(from,{etapa:'esim_confirmar',plano,ddd:opcoes[0].ddd,quantidade:1,esimCheckoutToken:crypto.randomUUID()});await confirmarEsimTexto(from,plano,opcoes[0].ddd,rev);return true;}}
+  if(opcoes.length===1){const rev=await getRevendaByJidOrNumber(from);if(rev){await salvarSessaoPedido(from,{etapa:'esim_confirmar',plano,ddd:opcoes[0].ddd,quantidade:1,esimCheckoutToken:crypto.randomUUID()});await esim38Flow.begin(from,rev,plano,opcoes[0].ddd,true);return true;}}
   if(!opcoes.length){await enviarTexto(from,`📱 ${plano.nome_plano}\n\n🔴 ESGOTADO\n\n0️⃣ Voltar`);return false;}
   let txt=`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}\n\n📍 *ESCOLHA O DDD*\n\n`;
   opcoes.forEach((r,i)=>{txt+=`${i+1}️⃣ ${r.aleatorio?'🎲 DDD ALEATÓRIO':`📍 DDD ${r.ddd}`} — ${r.manual?'Entrega em até '+r.minutes+' minutos':r.qtd+' unidade(s)'}\n`;});
   txt+='\n0️⃣ Voltar\n\n💬 Digite a opção desejada.';
+  if(await showEsimBanner(from,plano,opcoes,enviarImagem,txt))return true;
   await enviarTexto(from,txt);return true;
 }
 
