@@ -33,3 +33,24 @@ test('real purchase handler turns definitive rejection into one wallet credit an
 test('real purchase handler keeps timeout uncertain and never manufactures a wallet refund',async t=>{const f=await fixture(t);await f.run("UPDATE hero_sms_orders SET status='paid'");const buyer=await actualBuyer(f,new Error('network timeout'));await buyer.ctx.heroBuyPaid(34);await buyer.ctx.heroBuyPaid(34);assert.equal(buyer.calls(),1);assert.equal((await f.get('SELECT status FROM hero_sms_orders')).status,'uncertain');assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,90);assert.equal((await f.get('SELECT COUNT(*) n FROM hero_sms_refund_ledger')).n,0);assert.match(buyer.messages[0],/sob verificação/);});
 test('invalid currency precision cannot produce a partial or excess wallet credit',async t=>{const f=await fixture(t);await f.record();await f.run('UPDATE hero_sms_orders SET price_brl=5.001');await assert.rejects(f.settle(),/Valor do pedido/);assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,90);});
 test('receipt with an ineligible provider status is not financial proof for a credit',async t=>{const f=await fixture(t);await f.record();await f.run("UPDATE hero_sms_pix_receipts SET provider_status='pending'");await assert.rejects(f.settle(),/confirmação financeira/);assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,90);});
+
+test('422 WRONG_MAX_PRICE: saldo conciliado uma vez e nova confirmação',async t=>{
+ const f=await fixture(t,{method:'saldo'});
+ await f.run("UPDATE hero_sms_orders SET status='paid'");
+ await f.run('INSERT INTO hero_sms_wallet_debits(order_id,customer_id,amount_brl) VALUES(34,1,5)');
+ const buyer=await actualBuyer(f,{httpStatus:422,code:'WRONG_MAX_PRICE',providerBody:{title:'WRONG_MAX_PRICE'}});
+ await buyer.ctx.heroBuyPaid(34);
+ await buyer.ctx.heroBuyPaid(34);
+ await f.settle();
+ assert.equal(buyer.calls(),1);
+ assert.equal((await f.get('SELECT saldo FROM revendas')).saldo,95);
+ assert.equal((await f.get('SELECT status FROM hero_sms_orders')).status,'canceled');
+ assert.equal((await f.get('SELECT count(*) n FROM hero_sms_refund_ledger')).n,1);
+ assert.match(buyer.messages[0],/nova cotação/);
+ assert.match(buyer.messages[0],/Valor devolvido/);
+});
+test('custo alterado ou inválido exige reconfirmação mesmo com preço final igual',()=>{
+ const key={cost:1,price:43};
+ for(const cost of [0,NaN,Infinity,1.01])assert.equal(rejection.compatibleCost(key,{cost,quote:{cost,price:43}}),false);
+ assert.equal(rejection.compatibleCost(key,{cost:1,quote:key}),true);
+});

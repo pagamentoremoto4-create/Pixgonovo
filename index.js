@@ -3712,6 +3712,7 @@ async function heroCheckout(jid,cliente,key,method){
   if(!await heroCommerce.allowed(offer.service,offer.country))throw checkoutError('SERVICE_NOT_ALLOWED','Aplicativo ou país desativado.');
   if(!['saldo','pix'].includes(method))throw checkoutError('INVALID_METHOD','Forma de pagamento inválida.');
   const fresh=await heroCommerce.live(key);
+  if(!heroPurchaseRejection.compatibleCost(key.quote,fresh))throw checkoutError('QUOTE_CHANGED','Custo incompatível. Confira e confirme uma nova cotação antes de pagar.');
   if(!key.quote||!Number.isFinite(Number(key.quote.createdAt))||Number(key.quote.createdAt)>Date.now()+5000||Date.now()-Number(key.quote.createdAt)>120000||Number(key.quote.price)!==Number(fresh.quote.price))throw checkoutError('QUOTE_CHANGED','A oferta foi atualizada. Novo valor: '+brl(fresh.quote.price)+'. Abra o país novamente para confirmar antes de pagar.');
   const amount=Number(key.quote.price);offer.cost=Number(fresh.cost);
   const billingMethod=method==='saldo'&&await customerBilling.heroMode(cliente.id)==='POS_PAGO'?'postpaid':method;
@@ -3787,7 +3788,7 @@ async function heroCheckout(jid,cliente,key,method){
   } finally { heroCheckoutInFlight.delete(jid); }
 }
 async function heroApplyPurchaseRejection(id,error){
-  if(!heroPurchaseRejection.noNumbersProof(error))return false;
+  if(!heroPurchaseRejection.purchaseProof(error))return false;
   if(!await heroPurchaseRejection.recordPurchaseRejection(DB_PATH,id,error))return false;
   const order=await get('SELECT * FROM hero_sms_orders WHERE id=?',[Number(id)]);
   // Stop showing the refused snapshot at this cost. A later catalog sync can restore it.
@@ -3812,7 +3813,7 @@ async function heroBuyPaid(id){
   }catch(e){
     const diagnostic=checkoutDiagnostic(e,'HERO-PURCHASE-'+id);
     console.log('HERO_PURCHASE',JSON.stringify(diagnostic));
-    if(o.payment_method!=='external'&&heroPurchaseRejection.noNumbersProof(e)){
+    if(o.payment_method!=='external'&&heroPurchaseRejection.purchaseProof(e)){
       try{if(await heroApplyPurchaseRejection(id,e))return;}catch(rejectionError){console.log('HERO_REJECTION_RECORD_FAILED',JSON.stringify(checkoutDiagnostic(rejectionError,'HERO-REJECTION-'+id)));}
     }
     await run("UPDATE hero_sms_orders SET status='uncertain',last_error=? WHERE id=? AND status='purchasing'",[diagnostic.message,id]);
