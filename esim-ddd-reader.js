@@ -2,7 +2,7 @@
 const path=require('path'),fs=require('fs');
 const VALID=new Set('11 12 13 14 15 16 17 18 19 21 22 24 27 28 31 32 33 34 35 37 38 41 42 43 44 45 46 47 48 49 51 53 54 55 61 62 63 64 65 66 67 68 69 71 73 74 75 77 79 81 82 83 84 85 86 87 88 89 91 92 93 94 95 96 97 98 99'.split(' '));
 const valid=x=>x===''||VALID.has(String(x));
-function agreed(a,b){const parse=v=>{const m=String(v||'').trim().match(/^(?:DDD[\s:=\-]*)?(\d{2})$/i);return m?.[1]||'';},x=parse(a?.text),y=parse(b?.text);return /^\d{2}$/.test(x)&&VALID.has(x)&&x===y&&Math.min(Number(a.confidence)||0,Number(b.confidence)||0)>=70&&Math.max(Number(a.confidence)||0,Number(b.confidence)||0)>=85?x:'';}
+function agreed(a,b){const parse=v=>{const m=String(v||'').trim().match(/^(?:DDD[\s:=\-]*)?(?:(\d{2})|\((\d{2})\))$/i);return m?.[1]||m?.[2]||'';},x=parse(a?.text),y=parse(b?.text);return /^\d{2}$/.test(x)&&VALID.has(x)&&x===y&&Math.min(Number(a.confidence)||0,Number(b.confidence)||0)>=70&&Math.max(Number(a.confidence)||0,Number(b.confidence)||0)>=85?x:'';}
 function breakdown(items,fallback=''){const counts=new Map();for(const i of items){const d=i.ddd===undefined?String(fallback||''):String(i.ddd||'');counts.set(d,(counts.get(d)||0)+1);}return [...counts].sort((a,b)=>(a[0]||'999').localeCompare(b[0]||'999')).map(([d,n])=>`${d?'📍 DDD '+d:'🎲 DDD aleatório'}: ${n}`).join('\n');}
 function createDddReader(d={}){let generation=0,worker,queue=Promise.resolve(),idle;
  async function stop(){generation++;if(idle)clearTimeout(idle);const w=worker;worker=null;if(w)await w.terminate().catch(()=>{});}
@@ -23,7 +23,7 @@ function createDddReader(d={}){let generation=0,worker,queue=Promise.resolve(),i
    const image=await sharp(binary).extend({top:20,bottom:20,left:20,right:20,background:'white'}).png().toBuffer();if((await sharp(image).stats()).channels[0].mean>254)continue;trace.reason='low_confidence';const variants=[image];
    // Only the annotation is normalized; the activation QR is never modified.
    const trimmed=await sharp(image).trim({threshold:10}).png().toBuffer(),meta=await sharp(trimmed).metadata();
-   if(meta.width>3&&meta.height>10)for(const factor of [1.6,2])variants.push(await sharp(trimmed).resize(Math.min(2400,Math.round(meta.width*factor)),meta.height,{fit:'fill'}).extend({top:40,bottom:40,left:40,right:40,background:'white'}).png().toBuffer());
+   if(meta.width>3&&meta.height>10)for(const factor of [1.6,2,1.2])variants.push(await sharp(trimmed).resize(Math.min(2400,Math.round(meta.width*factor)),meta.height,{fit:'fill'}).extend({top:40,bottom:40,left:40,right:40,background:'white'}).png().toBuffer());
    const w=await engine();for(const variant of variants){const passes=[];for(const mode of ['6','7']){await w.setParameters({tessedit_pageseg_mode:mode});const result=await w.recognize(variant);passes.push(result.data);}const ddd=agreed(...passes);if(ddd)found.add(ddd);}}
   if(found.size)trace.reason=found.size===1?'recognized':'conflicting_readings';return found.size===1?[...found][0]:'';
  }
