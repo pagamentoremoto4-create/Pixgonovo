@@ -57,3 +57,23 @@ test('old text menu can stay off while Pix copy is enabled only for a test phone
 test('numeric menu preference does not disable independent Pix copy',async t=>{const f=await fixture(t);await f.on();await f.ui.preferText(PHONE,true);assert.equal(await f.ui.enabled(PHONE),false);assert.equal(await f.ui.copyPix(PHONE,'000201'),true);});
 test('Pix off keeps button disabled even when the visual menu is active',async t=>{const f=await fixture(t);await f.ui.save({mode:'test',theme:'premium',phone:PHONE,pixMode:'off',pixPhone:''});assert.equal(await f.ui.enabled(PHONE),true);assert.equal(await f.ui.copyPix(PHONE,'000201'),false);});
 test('new Pix card never attempts a native-media edit of the initial text on iPhone',async t=>{const f=await fixture(t);await f.ui.save({mode:'off',theme:'premium',phone:'',pixFormat:'compact',pixMode:'test',pixPhone:PHONE});const sdk=await import('@whiskeysockets/baileys');f.deps.sdk=async()=>({...sdk,prepareWAMessageMedia:async()=>({imageMessage:{url:'https://example.invalid/qr',mimetype:'image/png'}})});await f.run('CREATE TABLE pix_pedidos(payment_id TEXT,gateway TEXT,cliente_jid TEXT,status TEXT,valor REAL,tipo_pagamento TEXT)');await f.run("INSERT INTO pix_pedidos VALUES('p1','depixpay',?,'pending',25,'SERVICO')",['wa:'+PHONE]);const progress={key:{id:'ORIGINAL',remoteJid:'12345@lid',fromMe:true},sessionId:'7',sentAt:100000};assert.equal(await f.ui.pixReady(PHONE,{paymentId:'p1',gateway:'depixpay',amount:25,code:'000201_FULL',progress}),true);assert.equal(f.sent.length,2);const card=f.sent[0].args[1];assert.equal(card.protocolMessage,null);assert.match(card.viewOnceMessage.message.interactiveMessage.body.text,/000201_FULL/);assert.equal(JSON.parse(card.viewOnceMessage.message.interactiveMessage.nativeFlowMessage.buttons[0].buttonParamsJson).copy_code,'000201_FULL');assert.equal(f.sent[1].body.edit.id,'ORIGINAL');assert.equal(f.sent[1].body.text,'✅ Pix gerado. Confira abaixo.');});
+
+test('seletor eSIM independente aceita seis opções e rejeita token ou modelo inválido',async t=>{
+ const f=await fixture(t),routes=new Map(),home='/admin/menu-whatsapp/modelos';
+ f.ui.mount({get:(p,h)=>routes.set('GET '+p,h),post:(p,h)=>routes.set('POST '+p,h)},(_,html)=>html);
+ let html;
+ const res={send:v=>{html=v},status:n=>{res.code=n;return res},redirect:p=>assert.equal(p,home+'#esim')};
+ const read=()=>routes.get('GET '+home)({},res);
+ await read();
+ const token=html.match(/name="_token" value="([^"]+)"/)[1];
+ const save=(model,_token=token)=>routes.get('POST '+home+'/esim')({body:{model,_token}},res);
+ assert.match(html,/name="model" value="caixas" checked/);
+ const before=f.config.get(KEY);
+ for(const model of ['compacto','destaque','divisorias','comercial','caixas','padrao']){
+  await save(model);await read();
+  assert.ok(html.includes('name="model" value="'+model+'" checked'));
+ }
+ await save('fake');assert.equal(res.code,400);
+ await save('caixas','bad');assert.equal(f.config.get('wa_esim_model_v1'),'padrao');
+ assert.equal(f.config.get(KEY),before);
+});

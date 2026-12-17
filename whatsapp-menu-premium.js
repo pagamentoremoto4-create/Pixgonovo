@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('crypto'),fs=require('fs'),path=require('path');
+const esimModels=require('./wa-esim-models');
 const KEY='whatsapp_menu_visual_v1';
 const THEMES={elegante:'Luxo',technologico:'Tecnológico',leve:'Leve e moderno',premium:'Premium'};
 const LABELS={consultas:'Consultas VIP',servicos:'Serviços e desbloqueios',hero_whatsapp:'Números WhatsApp',esim:'Comprar eSIM',premium:'Assinaturas digitais',conta:'Carteira e pedidos',cancelamento:'Solicitar cancelamento',suporte:'Central de atendimento'};
@@ -208,7 +209,14 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
    }
    res.redirect(303,home+'#banner-inicial');
   }));
+  app.post(home+'/esim',wrap(async(req,res)=>{
+   const {model,_token}=req.body||{};
+   if(_token!==csrf||typeof model!=='string'||!Object.hasOwn(esimModels.models,model))throw Error('Reabra a página e escolha um modelo válido.');
+   await d.setConfig(esimModels.key,model);
+   res.redirect(home+'#esim');
+  }));
   app.get('/admin/menu-whatsapp/modelos',wrap(async(req,res)=>{const c=await settings();res.send(page('Modelos de menu',`<h1>🎨 Modelos do menu WhatsApp</h1>
+${esimModels.form(await esimModels.current(d.getConfig),csrf,d.html)}
 <section class="card" id="banner-inicial">
 <h2>Banner do menu inicial</h2>
 <p>${fs.existsSync(bannerFile)?'Imagem personalizada para os quatro estilos':'Usando a foto do menu principal'}</p>

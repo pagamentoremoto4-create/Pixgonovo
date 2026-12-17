@@ -10128,7 +10128,17 @@ async function salvarCategoriaTelegram(id,nome,edits={}){
    internet=?,possui_internet=?,validade=?,inicio_validade=?,descricao=? WHERE id=?`,
    [categoria,chip?null:categoria.toLowerCase(),tipo,chip?'':data.internet,chip?0:edits.internet===undefined?plan.possui_internet:Number(internetLabel(data)!=='Sem internet'),data.validade,data.inicio_validade,data.descricao,id]);
 }
+const waEsimModels=require('./wa-esim-models');
 async function mostrarCategoriasEsim(from,cliente,message=null){
+ if(from.startsWith('wa:')){
+  const model=await waEsimModels.current(getConfig);
+  if(model!=='padrao'){
+   const available=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id));
+   const {text,choices}=waEsimModels.catalog(available,model,brl);
+   await salvarSessaoPedido(from,{etapa:'esim_catalogo_wa',choices});
+   return enviarTexto(from,text);
+  }
+ }
  const groups=await esimMenu.groups();
  await salvarSessaoPedido(from,{etapa:'esim_categorias',category_ids:groups.map(g=>g.id)});
  if(from.startsWith('tg:')){
@@ -10175,13 +10185,31 @@ async function mostrarOfertasCategoriaEsim(from,cliente,categoryId,message=null,
  if(page<last)lines.push('Digite próximo para mais planos.');
  return enviarTexto(from,[title,...(lines.length?lines:[empty]),back].join('\n\n'));
 }
-async function voltarOfertasEsim(from,plano){const cliente=await getRevendaByJidOrNumber(from);const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id));const group=groups.find(g=>g.plans.some(p=>Number(p.id)===Number(plano?.id)));return group?mostrarOfertasCategoriaEsim(from,cliente,group.id,null,Math.floor(group.plans.findIndex(p=>p.id===plano.id)/8)):mostrarCategoriasEsim(from,cliente);}
+async function voltarOfertasEsim(from,plano){
+ const cliente=await getRevendaByJidOrNumber(from);
+ if(from.startsWith('wa:')&&await waEsimModels.current(getConfig)!=='padrao')return mostrarCategoriasEsim(from,cliente);
+ const groups=await esimMenu.groups(await planosEsimDisponiveis(cliente?.id));const group=groups.find(g=>g.plans.some(p=>Number(p.id)===Number(plano?.id)));return group?mostrarOfertasCategoriaEsim(from,cliente,group.id,null,Math.floor(group.plans.findIndex(p=>p.id===plano.id)/8)):mostrarCategoriasEsim(from,cliente);}
 async function tratarNavegacaoEsim32(from,cliente,texto){
- const s=await carregarSessaoPedido(from);if(!['esim_categorias','esim_ofertas'].includes(s?.etapa))return false;
+ const s=await carregarSessaoPedido(from);if(!['esim_categorias','esim_ofertas','esim_catalogo_wa'].includes(s?.etapa))return false;
  const input=String(texto||'').trim().toLowerCase();if(['menu','/menu','sair'].includes(input))return false;
  if(input==='0'||input==='voltar'){
   if(s.etapa==='esim_ofertas')await mostrarCategoriasEsim(from,cliente);
   else{await apagarSessaoPedido(from);if(from.startsWith('tg:'))await enviarMenuTelegram(from.slice(3),cliente);else await enviarMenuWhatsApp(from,cliente,false,true);}return true;
+ }
+ if(s.etapa==='esim_catalogo_wa'&&from.startsWith('wa:')){
+  if(input==='9'){await mostrarMeusEsims(from,cliente);return true;}
+  const choice=/^[1-9]\d*$/.test(input)&&s.choices?.[input];
+  if(!choice){await enviarTexto(from,'Digite o número de um plano da lista, 9 para Meus eSIMs ou 0 para voltar.');return true;}
+  const plans=await planosEsimDisponiveis(cliente.id);
+  const plan=plans.find(p=>p.id===choice.id&&Number(p.qtd)>0);
+  if(!plan||!(await esimMenu.groups([plan])).some(g=>g.id===choice.category&&g.plans.length)){
+   await enviarTexto(from,'Essa oferta não está mais disponível. Confira a lista atualizada.');
+   await mostrarCategoriasEsim(from,cliente);
+   return true;
+  }
+  await salvarSessaoPedido(from,{etapa:'esim_ddd',plano:plan});
+  await enviarEscolhaDddEsim(from,plan,cliente.saldo);
+  return true;
  }
  if(s.etapa==='esim_categorias'&&from.startsWith('wa:')){
   if(input==='9'){await mostrarMeusEsims(from,cliente);return true;}
@@ -15930,7 +15958,7 @@ app.get('/admin/esim', async (req, res) => {
   }
   table += '</table>';
 
-  res.send(page('eSIM', `<h1>📱 eSIM</h1><a class="btn" href="/admin/esim?inativos=${incluirInativos?0:1}">${incluirInativos?"Ocultar inativos":"Mostrar inativos"}</a><a class="btn" href="/admin/esim/lotes">Compras em quantidade</a><a class="btn" href="/admin/esim/reposicao">Avisos de reposição</a>${formPlano}${formQr}${cards}<div class="card"><h2>📋 Planos cadastrados</h2>${planosTable}</div><div class="card"><h2>👨‍💻 Entregas manuais pendentes</h2><p class="muted">Use o botão Enviar QR Code no pedido ou o aviso recebido no Telegram admin.</p>${manualTable}</div><div class="card"><h2>✏️ Editar DDD em lote</h2><form method="post" action="/admin/esim/ddd-lote"><div class="grid"><select name="nome_plano" required><option value="">Selecione o plano</option>${planos.map(p=>`<option value="${safeHtml(p.nome_plano)}">${safeHtml(p.nome_plano)}</option>`).join('')}</select><input name="ddd" placeholder="Novo DDD. Ex: 75" maxlength="2" pattern="[0-9]{2}" required></div><button class="btn">Aplicar DDD aos disponíveis</button></form></div><div class="card"><h2>📦 Estoque QR Codes</h2>${table}</div>`));
+  res.send(page('eSIM', `<h1>📱 eSIM</h1><a class="btn" href="/admin/menu-whatsapp/modelos#esim">🎨 Modelos de eSIM no WhatsApp</a><a class="btn" href="/admin/esim?inativos=${incluirInativos?0:1}">${incluirInativos?"Ocultar inativos":"Mostrar inativos"}</a><a class="btn" href="/admin/esim/lotes">Compras em quantidade</a><a class="btn" href="/admin/esim/reposicao">Avisos de reposição</a>${formPlano}${formQr}${cards}<div class="card"><h2>📋 Planos cadastrados</h2>${planosTable}</div><div class="card"><h2>👨‍💻 Entregas manuais pendentes</h2><p class="muted">Use o botão Enviar QR Code no pedido ou o aviso recebido no Telegram admin.</p>${manualTable}</div><div class="card"><h2>✏️ Editar DDD em lote</h2><form method="post" action="/admin/esim/ddd-lote"><div class="grid"><select name="nome_plano" required><option value="">Selecione o plano</option>${planos.map(p=>`<option value="${safeHtml(p.nome_plano)}">${safeHtml(p.nome_plano)}</option>`).join('')}</select><input name="ddd" placeholder="Novo DDD. Ex: 75" maxlength="2" pattern="[0-9]{2}" required></div><button class="btn">Aplicar DDD aos disponíveis</button></form></div><div class="card"><h2>📦 Estoque QR Codes</h2>${table}</div>`));
 });
 
 app.post('/admin/esim/:id/vincular-plano',async(req,res)=>{

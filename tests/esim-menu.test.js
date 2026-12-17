@@ -7,7 +7,7 @@ async function fixture(t){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'menu32
  await run("INSERT INTO esim_estoque(id,plano_id,nome_plano,status,ddd,lpa_hash) VALUES(1,1,'TIM PRE','DISPONIVEL','11','existing')");const c=createEsimMenu({filename,run,get,all});await c.init();return {c,filename,run,get,all};}
 test('one-time migration groups existing TIM offers, preserves names/prices/QR and honors later manual categories',async t=>{const f=await fixture(t);assert.equal((await f.get('SELECT categoria FROM esim_planos WHERE id=1')).categoria,'TIM');assert.equal((await f.get('SELECT categoria FROM esim_planos WHERE id=2')).categoria,'TIM');assert.equal((await f.get('SELECT categoria FROM esim_planos WHERE id=4')).categoria,'MINHA CATEGORIA');assert.equal((await f.get('SELECT preco_revenda FROM esim_planos WHERE id=2')).preco_revenda,55);assert.equal((await f.get('SELECT lpa_hash FROM esim_estoque')).lpa_hash,'existing');await f.run("UPDATE esim_planos SET categoria='eSIM' WHERE id=1");await createEsimMenu(f).init();assert.equal((await f.get('SELECT categoria FROM esim_planos WHERE id=1')).categoria,'eSIM');});
 test('offer labels and internal names support independent prices in different categories',()=>{assert.equal(variant({nome_plano:'TIM PRE'}),'TIM PRE');assert.equal(variant({nome_plano:'eSIM TIM PRÉ | DDD 11+16Gb'}),'eSIM TIM PRÉ | DDD 11+16Gb');assert.equal(variant({nome_plano:'Sem internet',internet:''}),'Sem internet');assert.equal(offerName('TIM PRÉ','Sem internet'),'TIM PRÉ • Sem internet');assert.equal(offerName('CLARO','Sem internet'),'CLARO • Sem internet');assert.equal(offerName('TIM PRÉ','TIM PRE'),'TIM PRE');});
-function runtime(f){const source=fs.readFileSync(require.resolve('../index.js'),'utf8'),a=source.indexOf('async function planosEsimDisponiveis'),b=source.indexOf('function textoCatalogoEsimOfertas(',a),messages=[];let state={};const c={require:n=>require('../'+n.slice(2)),run:f.run,get:f.get,all:f.all,DB_PATH:f.filename,esimOffers:{init:async()=>{}},esimFulfillment:{init:async()=>{}},precoEsimDaRevenda:async(r,id)=>r===77?23:(await f.get('SELECT preco_revenda FROM esim_planos WHERE id=?',[id])).preco_revenda,salvarSessaoPedido:async(_,s)=>state=s,carregarSessaoPedido:async()=>state,apagarSessaoPedido:async()=>state={},enviarTexto:async(_,s)=>messages.push(s),atualizarCardTelegram:async(_,__,text,keys)=>messages.push({text,keys}),tgBtn:(label,id,style,key,emoji)=>({text:emoji?emoji+" "+label:label,callback_data:id}),esimDeliveryNotice:()=> '⏳ Entrega em até 15 minutos',brl:v=>'R$ '+v,enviarEscolhaDddEsim:async(_,p)=>messages.push({chosen:p.id}),mostrarModalidadesEsimTelegram:async(_,__,___,p)=>messages.push({chosen:p.id}),enviarMenuWhatsApp:async()=>messages.push('MAIN'),enviarMenuTelegram:async()=>messages.push('MAIN')};vm.createContext(c);vm.runInContext(source.slice(a,b),c);return {c,messages,state:()=>state};}
+function runtime(f){const source=fs.readFileSync(require.resolve('../index.js'),'utf8'),a=source.indexOf('async function planosEsimDisponiveis'),b=source.indexOf('function textoCatalogoEsimOfertas(',a),messages=[];let state={};const c={getConfig:async()=>"padrao",require:n=>require('../'+n.slice(2)),run:f.run,get:f.get,all:f.all,DB_PATH:f.filename,esimOffers:{init:async()=>{}},esimFulfillment:{init:async()=>{}},precoEsimDaRevenda:async(r,id)=>r===77?23:(await f.get('SELECT preco_revenda FROM esim_planos WHERE id=?',[id])).preco_revenda,salvarSessaoPedido:async(_,s)=>state=s,carregarSessaoPedido:async()=>state,apagarSessaoPedido:async()=>state={},enviarTexto:async(_,s)=>messages.push(s),atualizarCardTelegram:async(_,__,text,keys)=>messages.push({text,keys}),tgBtn:(label,id,style,key,emoji)=>({text:emoji?emoji+" "+label:label,callback_data:id}),esimDeliveryNotice:()=> '⏳ Entrega em até 15 minutos',brl:v=>'R$ '+v,enviarEscolhaDddEsim:async(_,p)=>messages.push({chosen:p.id}),mostrarModalidadesEsimTelegram:async(_,__,___,p)=>messages.push({chosen:p.id}),enviarMenuWhatsApp:async()=>messages.push('MAIN'),enviarMenuTelegram:async()=>messages.push('MAIN')};vm.createContext(c);vm.runInContext(source.slice(a,b),c);return {c,messages,state:()=>state};}
 test('WhatsApp opens category then offers and stores stable offer IDs; stock shows quantity and empty hybrid only deadline',async t=>{const f=await fixture(t),r=runtime(f),customer={id:1};await r.c.mostrarCategoriasEsim('wa:1',customer);assert.match(r.messages.at(-1),/🔵 TIM/);assert.doesNotMatch(r.messages.at(-1),/16 GB|R\$/);assert.equal(r.state().etapa,'esim_categorias');await r.c.tratarNavegacaoEsim32('wa:1',customer,'1');assert.equal(r.state().etapa,'esim_ofertas');assert.match(r.messages.at(-1),/TIM PRE\*\n🌐 Sem internet\n💰 R\$ 50\n📦 Disponíveis: 1/);assert.match(r.messages.at(-1),/16Gb\*\n🌐 Internet: 16Gb\n💰 R\$ 55\n⏳ Entrega em até 15 minutos/);await r.c.tratarNavegacaoEsim32('wa:1',customer,'2');assert.deepEqual(r.messages.at(-1),{chosen:2});});
 test('Telegram category screen buttons open offers and retain individual product callbacks',async t=>{const f=await fixture(t),r=runtime(f);await r.c.mostrarCategoriasEsim('tg:1',{id:1});const first=r.messages.at(-1);assert(first.keys[0][0].callback_data.startsWith('esim_cat32_'));await r.c.mostrarOfertasCategoriaEsim('tg:1',{id:1},r.state().category_ids[0]);assert.deepEqual(Array.from(r.messages.at(-1).keys.slice(0,2),x=>x[0].callback_data),['esim_1','esim_2']);});
 test('stock upload stays outside sellable stock until confirmation; repeated confirmation inserts only once',async t=>{const f=await fixture(t);await f.c.draft('token',2,'11',[{file:'original.png',hash:'new',lpaCompleto:'LPA:1$s$a',smdp:'s',codigoAtivacao:'a'}]);assert.equal((await f.get('SELECT COUNT(*) n FROM esim_estoque')).n,1);const results=await Promise.all([f.c.confirm('token'),f.c.confirm('token')]);assert.equal(results.filter(x=>!x.already).length,1);assert.equal((await f.get("SELECT plano_id FROM esim_estoque WHERE lpa_hash='new'")).plano_id,2);assert.equal((await f.get('SELECT preco_revenda FROM esim_planos WHERE id=2')).preco_revenda,55);});
@@ -114,4 +114,48 @@ test('all categories render stocked offers with custom icon fallback and DDD ret
    assert.equal(r.messages.at(-1).chosen,id);
   }
  }
+});
+
+test('cinco modelos WA usam estoque real, preço da revenda e retorno direto sem mudar Telegram',async t=>{
+ const f=await fixture(t),r=runtime(f),customer={id:77},from='wa:1';
+ r.c.getRevendaByJidOrNumber=async()=>customer;
+ r.c.mostrarMeusEsims=async()=>r.messages.push('MINE');
+ r.c.carregarVisualTelegram=async()=>{};
+ const send=text=>r.c.tratarNavegacaoEsim32(from,customer,text);
+ for(const model of ['caixas','compacto','destaque','divisorias','comercial']){
+  r.c.getConfig=async()=>model;
+  await r.c.mostrarCategoriasEsim(from,customer);
+  const menu=r.messages.at(-1);
+  assert.match(menu,/TIM PRE/);
+  assert.match(menu,/R\$ 23/);
+  assert.match(menu,/1 disponível/);
+  assert.doesNotMatch(menu,/CLARO|16Gb/);
+  if(model==='caixas')assert.match(menu,/╭━━ 🔵 \*TIM\*[\s\S]*┃ └ ✅ 1 disponível/);
+  await send('1');
+  assert.equal(r.messages.at(-1).chosen,1);
+  await r.c.voltarOfertasEsim(from,r.state().plano);
+  assert.equal(r.messages.at(-1),menu);
+  await send('9');assert.equal(r.messages.at(-1),'MINE');
+  await send('0');assert.equal(r.messages.at(-1),'MAIN');
+  await r.c.mostrarCategoriasEsim('tg:1',customer);
+  assert.equal(r.state().etapa,'esim_categorias');
+ }
+});
+test('WA preserva número e ID, pula 9 e revalida opções esgotadas',async t=>{
+ const f=await fixture(t),r=runtime(f),from='wa:1',user={id:77};
+ r.c.getConfig=async(k,v)=>v;
+ for(let i=5;i<=13;i++){
+  await f.run("INSERT INTO esim_planos(id,nome_plano,categoria,ativo,preco_revenda,delivery_mode) VALUES(?,?,'TIM',1,20,'STOCK')",[i,'Plano '+i]);
+  await f.run("INSERT INTO esim_estoque(plano_id,status,ddd) VALUES(?,'DISPONIVEL','11')",[i]);
+ }
+ await r.c.mostrarCategoriasEsim(from,user);
+ assert.equal(r.state().choices[9],undefined);
+ assert.equal(r.state().choices[10].id,12);
+ await f.run("UPDATE esim_estoque SET status='RESERVADO' WHERE plano_id=1");
+ await r.c.tratarNavegacaoEsim32(from,user,'10');
+ assert.equal(r.messages.at(-1).chosen,12);
+ await r.c.mostrarCategoriasEsim(from,user);
+ await f.run("UPDATE esim_estoque SET status='RESERVADO'");
+ await r.c.tratarNavegacaoEsim32(from,user,'1');
+ assert.match(r.messages.at(-1),/Nenhum plano disponível/);
 });
