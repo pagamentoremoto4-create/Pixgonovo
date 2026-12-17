@@ -18093,6 +18093,17 @@ app.post('/admin/herosms/compartilhado',async(req,res)=>{
   if(req.body?.token!==heroAdminReconcileToken)return res.status(403).send('Atualize a página antes de salvar.');
   await setConfig('hero_sms_shared_enabled',req.body.enabled==='1'?'1':'0');res.redirect('/admin/herosms/compartilhado');
 });
+const manualDelivery=require('./hero-manual-close');
+app.post('/admin/herosms/pedidos/:id/entrega-manual',async(req,res)=>{
+  const id=Number(req.params.id);
+  if(req.body?.token!==heroAdminReconcileToken)return res.status(403).send('Atualize a página antes de confirmar.');
+  if(req.body.confirmar!==String(id))return res.status(400).send('Confirme a entrega manual deste pedido.');
+  try{
+    const closed=await manualDelivery.close(run,id,Number(req.body.valor));
+    if(!closed)return res.status(409).send('Pedido ou lançamento incompatível. Atualize a página e confira o estado.');
+    res.redirect('/admin/herosms/pedidos/'+id);
+  }catch(e){res.status(500).send('Confira o estado do pedido antes de repetir a operação.');}
+});
 app.get('/admin/herosms/pedidos/:id',async(req,res)=>{
   try{
     const id=Number(req.params.id);
@@ -18107,9 +18118,16 @@ app.get('/admin/herosms/pedidos/:id',async(req,res)=>{
     const syncForm=canReconcile?`<h3>Cancelado manualmente na Hero SMS?</h3><p>Informe o ID da ativação no fornecedor. Esta ação consulta o cancelamento e atualiza o cliente, sem executar outro cancelamento. O crédito é liberado após confirmação do reembolso no histórico.</p><form method="post" action="/admin/herosms/pedidos/${id}/conferir-cancelamento"><input type="hidden" name="token" value="${heroAdminReconcileToken}"><label>ID da ativação Hero SMS</label><input name="activation_id" value="${safeHtml(o.activation_id||'')}" inputmode="numeric" pattern="[0-9]{1,30}" required><label><input type="checkbox" name="confirmar_vinculo" value="sim" required> Confirmo que esta ativação pertence ao pedido #${id}</label><button type="submit">Conferir cancelamento e atualizar cliente</button></form>`:'';
     const canReviewRejected=o.payment_method==='pix'&&o.status==='uncertain'&&!o.activation_id&&!o.phone&&!o.sms_received&&!o.sms_code&&heroPurchaseRejection.legacyNoNumbers(o.last_error);
     const rejectedForm=canReviewRejected?`<h3>Compra recusada: NO_NUMBERS</h3><p>Para pedidos antigos pagos, confira primeiro o histórico da Hero e os créditos manuais. Esta ação revalida o Pix no gateway e registra devolução única na carteira; não devolve ao banco, não compra outro número e não cria outro Pix.</p><form method="post" action="/admin/herosms/pedidos/${id}/conferir-sem-numero"><input type="hidden" name="token" value="${heroAdminReconcileToken}"><label><input type="checkbox" name="confirmar_ausencia" value="sim" required> Conferi que não existe ativação e que este valor não foi creditado manualmente</label><button>Conferir Pix e resolver recusa</button></form>`:'';
+    const manualForm=o.status==='manual_delivered'?`<h3>Encerrado por entrega manual, sem estorno</h3><p>Registro em ${safeHtml(o.updated_at)} UTC.</p>`:
+      o.status==='uncertain' && await manualDelivery.canClose(get,id)?
+      `<h3>Entrega manual</h3><p>Débito de ${brl(o.price_brl)} confirmado na carteira original. Sem estorno registrado. Esta ação encerra a pendência sem alterar o saldo ou enviar mensagens.</p>
+      <form method="post" action="/admin/herosms/pedidos/${id}/entrega-manual">
+      <input type="hidden" name="token" value="${heroAdminReconcileToken}"><input type="hidden" name="valor" value="${o.price_brl}">
+      <label><input type="checkbox" name="confirmar" value="${id}" required> Confirmo a entrega manual do pedido #${id}</label>
+      <button type="submit">Encerrar por entrega manual, sem estorno</button></form>`:'';
     const canCloseTest=o.status==='uncertain'&&!o.activation_id&&!o.phone&&!o.sms_code&&!canReviewRejected;
     const closeForm=canCloseTest?`<h3>Encerrar pedido de teste</h3><p>Use apenas se este pedido foi um teste já encerrado no fornecedor. Remove o bloqueio deste pedido e para sua recuperação automática. Não gera compra, não altera o pagamento Pix e não credita nem debita saldo.</p><form method="post" action="/admin/herosms/pedidos/${id}/encerrar-teste"><input type="hidden" name="token" value="${heroAdminReconcileToken}"><label><input type="checkbox" name="confirmar_teste" value="sim" required> Confirmo que este pedido é um teste já encerrado no fornecedor</label><button type="submit">Encerrar teste e liberar novas compras</button></form>`:'';
-    res.send(page('Pedido Hero SMS #'+id,`<div class="hero"><h1>📦 Pedido Hero SMS #${id}</h1></div><div class="card">${notice}<p><a href="/admin/herosms/pedidos">Voltar aos pedidos</a></p><p><b>Estado:</b> ${safeHtml(o.status)}</p><p><b>Pagamento:</b> ${safeHtml(o.payment_method)} • ${brl(o.price_brl)}</p><p><b>Ativação:</b> ${safeHtml(o.activation_id||'Não registrada')}</p><p><b>Número:</b> ${safeHtml(o.phone||'Não registrado')}</p><p><b>Crédito na carteira:</b> ${safeHtml(o.refund_status)}</p>${payment?`<p><b>Pix:</b> ${safeHtml(payment.gateway)} • ${safeHtml(payment.status)} • ${brl(payment.valor)}</p>`:''}<p><b>Expiração na Hero:</b> ${safeHtml(o.expires_at||'Em sincronização')}</p><p><b>Estado na Hero:</b> ${safeHtml(o.provider_status??'Em sincronização')}</p><p><b>SMS recebido:</b> ${o.sms_received?'Sim':'Não confirmado'}</p><p><b>Última conferência:</b> ${safeHtml(o.last_reconciled_at||'Ainda não realizada')}</p><h3>Motivo registrado</h3><pre style="white-space:pre-wrap">${safeHtml(diagnostic)}</pre><p>Se o pedido estiver em verificação, confira o histórico da Hero SMS antes de repetir a compra ou liberar saldo.</p>${rejectedForm}${syncForm}${closeForm}</div>`));
+    res.send(page('Pedido Hero SMS #'+id,`<div class="hero"><h1>📦 Pedido Hero SMS #${id}</h1></div><div class="card">${notice}<p><a href="/admin/herosms/pedidos">Voltar aos pedidos</a></p><p><b>Estado:</b> ${safeHtml(o.status)}</p><p><b>Pagamento:</b> ${safeHtml(o.payment_method)} • ${brl(o.price_brl)}</p><p><b>Ativação:</b> ${safeHtml(o.activation_id||'Não registrada')}</p><p><b>Número:</b> ${safeHtml(o.phone||'Não registrado')}</p><p><b>Crédito na carteira:</b> ${safeHtml(o.refund_status)}</p>${payment?`<p><b>Pix:</b> ${safeHtml(payment.gateway)} • ${safeHtml(payment.status)} • ${brl(payment.valor)}</p>`:''}<p><b>Expiração na Hero:</b> ${safeHtml(o.expires_at||'Em sincronização')}</p><p><b>Estado na Hero:</b> ${safeHtml(o.provider_status??'Em sincronização')}</p><p><b>SMS recebido:</b> ${o.sms_received?'Sim':'Não confirmado'}</p><p><b>Última conferência:</b> ${safeHtml(o.last_reconciled_at||'Ainda não realizada')}</p><h3>Motivo registrado</h3><pre style="white-space:pre-wrap">${safeHtml(diagnostic)}</pre><p>Se o pedido estiver em verificação, confira o histórico da Hero SMS antes de repetir a compra ou liberar saldo.</p>${manualForm}${rejectedForm}${syncForm}${closeForm}</div>`));
   }catch(e){res.status(500).send('Erro ao abrir diagnóstico do pedido Hero SMS');}
 });
 app.get('/admin/herosms/pedidos',async(req,res)=>{
