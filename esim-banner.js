@@ -22,7 +22,8 @@ module.exports = async function showEsimBanner(to, plan, options, send, caption)
 };
 
 function bannerPath(plan){
-  const entry = banners.get(Number(plan.id));
+  const entry = banners.get(Number(plan.id)) ||
+    (plan.categoria==='CLARO' && plan.tipo_plano==='Pré-pago' && ['CLARO PRÉ 20GB','claro-20',20]);
   if (!entry) return false;
   const [name, file, gb] = entry;
   if (String(plan.nome_plano).trim().toUpperCase() !== name) return false;

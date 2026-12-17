@@ -1,0 +1,25 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {migrate}=require('../esim-catalog');
+const show=require('../esim-banner');
+test('Claro Pré 20GB fica separado do plano sem internet',async()=>{
+ const db=new (require('node:sqlite').DatabaseSync)(':memory:');
+ db.exec(`CREATE TABLE categorias_produtos(nome TEXT);
+ CREATE TABLE esim_planos(id INTEGER PRIMARY KEY,nome_plano TEXT,categoria TEXT,descricao TEXT,preco_revenda REAL,preco_cliente REAL,ativo INTEGER,delivery_mode TEXT);
+ INSERT INTO esim_planos VALUES(151508,'CLARO PRÉ-PAGO • SEM INTERNET','CLARO','',25,25,1,'STOCK');`);
+ const api=Object.fromEntries(['run','get','all'].map(k=>[k,(sql,args=[])=>db.prepare(sql)[k](...args)]));
+ await migrate(api);
+ await migrate(api);
+ const rows=api.all("SELECT * FROM esim_planos WHERE categoria='CLARO' ORDER BY id");
+ assert.equal(rows.length,2);
+ const [old,p]=rows;
+ assert.equal(old.preco_cliente,25);
+ assert.match(show.bannerPath(old),/claro-pre.png$/);
+ assert.equal(p.preco_cliente,70);
+ assert.equal(p.preco_revenda,70);
+ assert.equal(p.delivery_mode,'STOCK');
+ assert.equal(await show('wa:1',p,[],()=>true,'menu'),false);
+ assert.equal(await show('wa:1',p,[{qtd:1}],(_,file)=>require('node:fs').existsSync(file),'menu'),true);
+ assert.equal(show.bannerPath({...p,internet:'10GB'}),false);
+ db.close();
+});

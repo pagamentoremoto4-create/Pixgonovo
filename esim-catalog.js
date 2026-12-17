@@ -28,7 +28,23 @@ function internetLabel(p){
   const match=String(p.nome_plano).match(/\d+(?:[.,]\d+)?\s*(GB|MB)\b/i);
   return match?'Internet: '+match[0]:/com internet/i.test(p.nome_plano)?'Com internet':'Sem internet';
 }
-async function migrate({run,get,all}){
+async function migrate(db){
+  await migrateCategories(db);
+  const {get,run}=db;
+  if(await get("SELECT id FROM esim_menu_migrations WHERE id='claro_pre_20gb'")) return;
+  const base=await get("SELECT ordem_exibicao FROM esim_planos WHERE id=151508 AND categoria='CLARO'");
+  if(!base) return;
+  const name='CLARO PRÉ 20GB';
+  if(!await get('SELECT id FROM esim_planos WHERE upper(trim(nome_plano))=?',[name])){
+    await run(`INSERT INTO esim_planos
+      (nome_plano,categoria,operadora_slug,tipo_plano,internet,possui_internet,descricao,
+       preco_revenda,preco_cliente,ativo,delivery_mode,revisar_categoria,ordem_exibicao)
+      VALUES (?,'CLARO','claro','Pré-pago','20GB',1,'17GB livres + 3GB para YouTube',
+              70,70,1,'STOCK',0,?)`,[name,base.ordem_exibicao||0]);
+  }
+  await run("INSERT INTO esim_menu_migrations VALUES('claro_pre_20gb')");
+}
+async function migrateCategories({run,get,all}){
   await run('CREATE TABLE IF NOT EXISTS esim_menu_migrations(id TEXT PRIMARY KEY)');
   const cols=await all('PRAGMA table_info(esim_planos)');
   for(const [key,type] of Object.entries({operadora_slug:'TEXT',internet:'TEXT',tipo_plano:'TEXT',possui_internet:'INTEGER',ordem_exibicao:'INTEGER DEFAULT 0',revisar_categoria:'INTEGER DEFAULT 0'})){
