@@ -1814,9 +1814,16 @@ async function processarFeedbackDhruInterno(body){
   if(!pedido) throw new Error('pedido não encontrado');
   if(['FINALIZADO','CANCELADO','CONCLUIDO'].includes(String(pedido.status||'').toUpperCase()))return {pedidoId,ignorado:true};
   const status=dhruExtrairStatus(body);
-  const fase=dhruStatusNormalizado(status);
+  let fase=dhruStatusNormalizado(status);
   const orderId=String(body?.order_id||body?.order_uuid||'');
   const replay=dhruExtrairRetorno(body);
+  const attResult=pedido.att_preco_original!=null ? attHot.outcome(status,replay,fase) : null;
+  if(attResult==='review'){
+    const changed=await run("UPDATE dhru_orders SET order_uuid=COALESCE(NULLIF(?,''),order_uuid),status='REVISAO_ATT',feedback_json=?,resultado=?,atualizado_em=CURRENT_TIMESTAMP WHERE pedido_id=? AND (status<>'REVISAO_ATT' OR COALESCE(resultado,'')<>?)",[orderId,JSON.stringify(body),replay,pedidoId,replay]);
+    if(changed.changes)notificarPainel('pedido','Conferir resultado AT&T',`Pedido #${pedidoId}: resposta divergente`);
+    return {pedidoId,status,aguardandoResultado:true};
+  }
+  if(attResult==='fee'||attResult==='refund')fase='CANCELADO';
   if(fase==='FINALIZADO'&&!replay){
     await run(`UPDATE dhru_orders SET order_uuid=COALESCE(NULLIF(?,''),order_uuid),status='AGUARDANDO_FEEDBACK',feedback_json=?,atualizado_em=CURRENT_TIMESTAMP WHERE pedido_id=?`,[orderId,JSON.stringify(body),pedidoId]);
     return {pedidoId,status,aguardandoResultado:true};
@@ -1831,8 +1838,19 @@ async function processarFeedbackDhruInterno(body){
       const resultadoLimpo=centralUnlockerFormatarResult(replay);
       const servicoAtual=await get('SELECT * FROM servicos_catalogo WHERE id=?',[pedido.servico_id]);
       const dadosPt=servicoAtual?await dhruEntradaPedidoPt(servicoAtual,pedido):`${dhruCampoIconePt(pedido.entrada_label||'Entrada')} ${dhruCampoLabelPt(pedido.entrada_label||'Entrada')}: ${pedido.entrada_valor||pedido.imei||'-'}`;
-      const texto=centralUnlockerMensagem(pedido,servicoAtual?nomeServicoWhatsApp(servicoAtual):dhruNomeServicoPt(pedido.servico_nome),dadosPt,'FINALIZADO',resultadoLimpo);
+      const texto=attResult==='success'?attHot.receipt(pedido,dadosPt,replay,null,brl):centralUnlockerMensagem(pedido,servicoAtual?nomeServicoWhatsApp(servicoAtual):dhruNomeServicoPt(pedido.servico_nome),dadosPt,'FINALIZADO',resultadoLimpo);
       await enviarParaCanaisCliente(clienteAtual||cliente,texto+`\n💳 Saldo: ${brl(clienteAtual?.saldo||0)}`,pedido.revenda_jid||'',{deliveryOrderId:pedido.id});
+    }
+  } else if(attResult){
+    const fee=attResult==='fee'?1:0;
+    const detail=fee?'Taxa de negativa R$ 1,00':'Sem cobrança';
+    const settled=await attHot.settle(run,pedidoId,fee,`Dhru: ${detail} - ${status} ${replay}`);
+    if(!settled.changes)return {pedidoId,ignorado:true};
+    if(cliente){
+      const servico=await get('SELECT * FROM servicos_catalogo WHERE id=?',[pedido.servico_id]);
+      const dados=servico?await dhruEntradaPedidoPt(servico,pedido):'';
+      const texto=attHot.receipt(pedido,dados,replay||status,fee,brl);
+      await enviarParaCanaisCliente(cliente,texto,pedido.revenda_jid||'',{deliveryOrderId:pedido.id});
     }
   } else if(fase==='CANCELADO'){
     const atual=await get('SELECT * FROM pedidos WHERE id=?',[pedidoId]);
@@ -1944,6 +1962,7 @@ async function addColumnIfMissing(table, col, definition) {
   if (!(await columnExists(table, col))) await run(`ALTER TABLE ${table} ADD COLUMN ${col} ${definition}`);
 }
 
+const attHot=require('./att-hot-offer');
 async function initDB() {
   await run(`CREATE TABLE IF NOT EXISTS telegram_esim_operadoras (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2283,6 +2302,7 @@ async function initDB() {
   await addColumnIfMissing('pedidos', 'tipo_entrada', "TEXT DEFAULT 'IMEI'");
   await addColumnIfMissing('pedidos', 'entrada_label', "TEXT DEFAULT 'IMEI'");
   await addColumnIfMissing('pedidos', 'lote_id', 'TEXT');
+  await attHot.install({run,get,all,addColumnIfMissing});
   // V118: data/hora fixa em que o cliente enviou o serviço.
   // Para pedidos antigos, preserva a data original de criação.
   await addColumnIfMissing('pedidos', 'enviado_em', 'TEXT');
@@ -4298,10 +4318,10 @@ async function iniciarServicoWhatsApp(from,cliente,servico){
   const prazo=String(servico.prazo||'').trim();
   const valor=await precoDaRevenda(cliente.id,servico.id);
   await salvarSessaoPedido(from,{etapa:'servico_oferta',servicoId:servico.id,origemOferta:origem,origemCategoriaId:Number(sessAnterior?.categoriaId||0),origemCategoria:sessAnterior?.categoria||null,origemMenu:sessAnterior?.origemMenu||''});
-  const linhasOferta=[`🛠️ *${nomeServicoWhatsApp(servico)}*`];
-  if(descricao)linhasOferta.push(`📋 *Descrição:*\n${descricao}`);
+  const linhasOferta=attHot.matches(servico)?['🔓 *AT&T USA – Desbloqueio iPhone*','📱 Todos os modelos compatíveis',attHot.notice(servico,valor,brl)]:[`🛠️ *${nomeServicoWhatsApp(servico)}*`];
+  if(!attHot.matches(servico)&&descricao)linhasOferta.push(`📋 *Descrição:*\n${descricao}`);
   if(prazo)linhasOferta.push(`⏳ *Prazo:* ${prazo}`);
-  linhasOferta.push(`💰 *Valor:* ${brl(valor)}`);
+  if(!attHot.matches(servico))linhasOferta.push(`💰 *Valor:* ${brl(valor)}`);
   linhasOferta.push('1️⃣ 🛒 COMPRAR AGORA\n0️⃣ ⬅️ VOLTAR');
   const textoOferta=linhasOferta.join('\n\n');
   const foto=caminhoFotoDhruServico(servico.foto_whatsapp);
@@ -4329,6 +4349,7 @@ async function iniciarColetaServicoWhatsApp(from,cliente,servico){
   }
   await salvarSessaoPedido(from,{...contextoVoltar,etapa:'entrada',servicoId:servico.id});
   const tipo=normalizarTipoEntrada(servico.tipo_entrada);
+  if(attHot.matches(servico))return enviarTexto(from,'📱 Informe o IMEI do aparelho com 15 dígitos.\n\n0️⃣ ⬅️ VOLTAR');
   if(tipo==='IMEI')await enviarTexto(from,`📱 Informe o IMEI:\n\nPode enviar de 1 até 5 IMEIs. O sistema corrige automaticamente espaços, pontos, traços e símbolos.`);
   else await enviarTexto(from,`${iconeEntradaServico(servico)} Informe o ${labelEntradaServico(servico)}:`);
   return true;
@@ -6311,6 +6332,9 @@ Envie este código para o WhatsApp da CentralUnlocker:
     }
     if(opcao!=='1')return enviarTexto(from,'Escolha 1 para confirmar, 2 para corrigir ou 0 para voltar.');
     if(Date.now()-Number(sess.confirmacaoEmMs||0)>30*60*1000){await apagarSessaoPedido(from);return enviarTexto(from,'Confirmação expirada. Reabra o serviço.');}
+    if(attHot.matches(service)&&sess.attCotacao!==await precoDaRevenda(cliente.id,service.id)){
+      return prepararConfirmacaoServicoWhatsApp(from,cliente,service,sess,sess.confirmacaoEntradas,sess.confirmacaoModo);
+    }
     return processarEntradaDhruColetadaWhatsApp(from,cliente,service,sess.confirmacaoEntradas?.[0]||'',true);
   }
   const catalogSession37=await carregarSessaoPedido(from);if(['premium_search37','premium_catalog37'].includes(catalogSession37?.etapa)){if(await premium.waMessage(from,cliente,catalogSession37,textoOriginal))return;}
@@ -6566,6 +6590,10 @@ Digite *menu* para voltar.`);
     if(erroDhru){await enviarTexto(from,erroDhru);return;}
     if(validacao.invalidos?.length) await enviarTexto(from,avisoImeisInvalidos(validacao.invalidos));
 
+    if(attHot.matches(servico)){
+      if(validacao.entradas.length!==1)return enviarTexto(from,'📱 Envie apenas um IMEI por pedido.');
+      return processarEntradaDhruColetadaWhatsApp(from,cliente,servico,validacao.entradas[0]);
+    }
     const revAtual = await get('SELECT * FROM revendas WHERE id=?', [cliente.id]);
     const valor = await precoDaRevenda(cliente.id, servico.id);
     const totalPedido = valor * validacao.entradas.length;
@@ -7334,8 +7362,12 @@ async function prepararConfirmacaoServicoWhatsApp(from,cliente,servico,sess,entr
     : valores.map(v=>`${iconeEntradaServico(servico)} ${labelEntradaServico(servico)}: ${v}`).join('\n');
   await salvarSessaoPedido(from,{
     ...sess,etapa:'confirmacao_servico',confirmacaoModo:modo,
-    confirmacaoEntradas:valores,confirmacaoEmMs:Date.now()
+    confirmacaoEntradas:valores,attCotacao:attHot.matches(servico)?valor:null,confirmacaoEmMs:Date.now()
   });
+  if(attHot.matches(servico)){
+    await enviarTexto(from,`⚠️ *CONFIRME SEU PEDIDO*\n\n🔓 AT&T USA – Desbloqueio\n${dados}\n\n✅ Sucesso por aparelho: ${brl(valor)}\n❌ Negativa por aparelho: R$ 1,00\n💰 Total máximo: ${brl(valor*valores.length)}\n\nAo confirmar, você concorda com as condições de cobrança.\n\n1️⃣ ✅ CONFIRMAR PEDIDO\n2️⃣ ✏️ CORRIGIR IMEI\n0️⃣ ❌ CANCELAR`);
+    return true;
+  }
   await enviarTexto(from,`⚠️ *CONFIRME OS DADOS DO PEDIDO*\n\n🛠 Serviço: ${nomeServicoWhatsApp(servico)}\n${dados}\n📦 Quantidade: ${valores.length}\n💰 Valor total: ${brl(valor*valores.length)}\n\nConfira os dados com atenção. Nenhum pedido será criado ou cobrado antes da sua confirmação.\n\n1️⃣ ✅ CONFIRMAR E CONTINUAR\n2️⃣ ✏️ CORRIGIR DADOS\n0️⃣ ⬅️ VOLTAR`);
   return true;
 }
@@ -8528,6 +8560,9 @@ Você pode colar vários IMEIs juntos, mesmo com outros textos. O bot localizar�
       await enviarTexto(from,'⌛ Confirmação expirada. Selecione o serviço novamente.');
       return;
     }
+    if(attHot.matches(servico)&&sess.attCotacao!==await precoDaRevenda(cliente.id,servico.id)){
+      return prepararConfirmacaoServicoWhatsApp(from,cliente,servico,sess,sess.confirmacaoEntradas,sess.confirmacaoModo);
+    }
     if(sess.confirmacaoModo==='dhru'){
       const entrada=String(sess.confirmacaoEntradas?.[0]||'');
       if(!entrada){await enviarTexto(from,'❌ Dados ausentes. Corrija a informação.');return;}
@@ -8575,6 +8610,7 @@ Você pode colar vários IMEIs juntos, mesmo com outros textos. O bot localizar�
     const erroDhru=await dhruErroImeiAntesPedido(servico,validacao.entradas);
     if(erroDhru){await enviarTexto(from,erroDhru);return;}
     if(validacao.invalidos?.length) await enviarTexto(from,avisoImeisInvalidos(validacao.invalidos));
+    if(attHot.matches(servico)&&validacao.entradas.length!==1)return enviarTexto(from,'📱 Envie apenas um IMEI por pedido.');
     if(sess.confirmacaoAprovada!==true){
       await prepararConfirmacaoServicoWhatsApp(from,cliente,servico,{...sess,confirmacaoTextoOriginal:textoOriginal},validacao.entradas,'entrada');
       return;
@@ -9491,6 +9527,7 @@ Exemplo: 50`);
           const servico=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[Number(comprarServMatch[1])]);if(!servico)return tgBot.sendMessage(chatId,'❌ Serviço indisponível.');
           if(['GGSOMA','RENQIS'].includes(servico.api_provider))return premium.show(from,cliente,servico.id,true);
           if(servico.api_provider==='GGSOMA')return iniciarServicoWhatsApp(from,cliente,servico);
+          if(attHot.matches(servico))return iniciarColetaServicoWhatsApp(from,cliente,servico);
           await salvarSessaoPedido(from, { etapa: 'entrada', servicoId: servico.id });
           if (servico.api_provider === 'DHRU') {
             const promptDhru = await textoEntradaDhru(servico);
@@ -11385,7 +11422,7 @@ async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagam
 
 async function finalizarPedido(pedido, opcoes = {}) {
   if(pedido.entrada_label==='eSIM Manual'){const manual=await get('SELECT state FROM esim_manual_fulfillment WHERE order_id=?',[pedido.id]);if(manual&&manual.state!=='sent')throw Error('Envie o QR Code do eSIM para concluir este pedido.');}
-  await run('UPDATE pedidos SET status="FINALIZADO", finalizado_em=CURRENT_TIMESTAMP, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [pedido.id]);
+  await run("UPDATE pedidos SET status='FINALIZADO', finalizado_em=CURRENT_TIMESTAMP, atualizado_em=CURRENT_TIMESTAMP WHERE id=?", [pedido.id]);
   if (pedido.tipo === 'REVENDA' && pedido.revenda_id) {
     // Reserva a cobrança de forma condicional. Assim, mesmo que o botão de
     // finalizar seja acionado duas vezes, o saldo será debitado apenas uma vez.
@@ -14398,7 +14435,7 @@ async function communityServiceCard(chatId,from,cliente,serviceId,message){
   const desc=String(servico.descricao_exibicao||servico.descricao||servico.descricao_cliente||'').trim();
   const prazoOferta=String(servico.prazo||'').trim();
   const voltar=servico.api_provider==='GGSOMA'?'menu_assinatura_premium':(servico.categoria_id?`svc_cat_${servico.categoria_id}`:'menu_servicos');
-  const oferta=[`🛍️ ${nome}`,desc,prazoOferta?`⏳ Prazo: ${prazoOferta}`:'',`💰 Valor: ${brl(preco)}`].filter(Boolean).join('\n\n').slice(0,3500);
+  const oferta=attHot.matches(servico)?'🔓 AT&T USA – Desbloqueio iPhone\n\n'+attHot.notice(servico,preco,brl):[`🛍️ ${nome}`,desc,prazoOferta?`⏳ Prazo: ${prazoOferta}`:'',`💰 Valor: ${brl(preco)}`].filter(Boolean).join('\n\n').slice(0,3500);
   const botoes=[[tgBtn('COMPRAR',`comprar_servico_${servico.id}`,'success','TG_ICON_COMPRAR','🛒')],[tgBtn('Voltar',voltar,'danger','TG_ICON_VOLTAR','⬅️')]];
   try {
     if(message?.message_id && (message.photo||message.animation||message.video||message.document) && oferta.length<=1000){
@@ -14931,7 +14968,7 @@ app.get('/cliente/servicos', clienteAuth, async (req,res)=>{
 });
 app.get('/cliente/servico/:id', clienteAuth, async (req,res)=>{
   const s=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[req.params.id]);if(!s)return clienteRedirect(res,'/cliente/servicos','erro','Serviço indisponível.');let preco=await precoDaRevenda(req.cliente.id,s.id);if(s.api_provider==='RENQIS'){try{s.renqisQuoteToken=crypto.randomUUID();preco=await renqis.quote(req.cliente,s,clienteDestinoPrincipal(req.cliente),s.renqisQuoteToken);}catch(_){return clienteRedirect(res,'/cliente/servicos','erro','Produto temporariamente indisponível.');}}
-  res.send(clientePage(s.nome,`<a href="/cliente/servicos">← Voltar</a><div class="cu-card"><small class="cu-muted">${safeHtml(s.categoria||'SERVIÇO')}</small><h1>${safeHtml(s.nome_exibicao||s.nome)}</h1>${clienteAviso(req)}<p>${safeHtml(s.descricao||'')}</p><h2 style="color:var(--green)">${brl(preco)} <small class="cu-muted">por item</small></h2><form method="post" action="/cliente/servico/${s.id}"><input type="hidden" name="_csrf" value="${req.clienteCsrf}">${clienteEntradaHtml(s)}<button class="cu-btn primary" style="margin-top:16px">Confirmar solicitação</button></form></div>`,req.cliente));
+  res.send(clientePage(s.nome,`<a href="/cliente/servicos">← Voltar</a><div class="cu-card"><small class="cu-muted">${safeHtml(s.categoria||'SERVIÇO')}</small><h1>${safeHtml(s.nome_exibicao||s.nome)}</h1>${clienteAviso(req)}<p>${safeHtml(s.descricao||'')}</p><h2 style="color:var(--green)">${brl(preco)} <small class="cu-muted">por item</small></h2>${attHot.matches(s)?`<p>${safeHtml(attHot.notice(s,preco,brl))}</p>`:""}<form method="post" action="/cliente/servico/${s.id}">${attHot.matches(s)?`<input type="hidden" name="attCotacao" value="${Number(preco)}">`:""}<input type="hidden" name="_csrf" value="${req.clienteCsrf}">${clienteEntradaHtml(s)}<button class="cu-btn primary" style="margin-top:16px">Confirmar solicitação</button></form></div>`,req.cliente));
 });
 app.post('/cliente/servico/:id', clienteAuth, clienteCsrf, async (req,res)=>{
   const s=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[req.params.id]);if(!s)return clienteRedirect(res,'/cliente/servicos','erro','Serviço indisponível.');
@@ -14947,6 +14984,7 @@ app.post('/cliente/servico/:id', clienteAuth, clienteCsrf, async (req,res)=>{
   const val=validarEntradaServico(s,req.body.entrada);if(!val.ok)return clienteRedirect(res,`/cliente/servico/${s.id}`,'erro',val.erro);
   const erroDhru=await dhruErroImeiAntesPedido(s,val.entradas);if(erroDhru)return clienteRedirect(res,`/cliente/servico/${s.id}`,'erro',erroDhru);
   const preco=await precoDaRevenda(req.cliente.id,s.id), modalidade=await modalidadeServicoRevenda(req.cliente.id,s.id), total=preco*val.entradas.length, atual=await get('SELECT * FROM revendas WHERE id=?',[req.cliente.id]);
+  if(attHot.matches(s)&&Number(req.body.attCotacao)!==preco)return clienteRedirect(res,`/cliente/servico/${s.id}`,'erro','Preço atualizado. Confira o valor e confirme novamente.');
   if(modalidade==='PRE_PAGO'&&Number(atual.saldo||0)<total)return clienteRedirect(res,`/cliente/servico/${s.id}`,'erro',`Saldo insuficiente. Necessário: ${brl(total)}.`);
   const destino=clienteDestinoPrincipal(atual), tipo=normalizarTipoEntrada(s.tipo_entrada), lote=val.entradas.length>1?`SITE-${Date.now()}`:null, criados=[], duplicados=[];
   for(const entrada of val.entradas){if(tipo==='IMEI'&&await get('SELECT id FROM pedidos WHERE imei=? AND servico_id=? AND status IN ("PENDENTE","EM PROCESSO")',[entrada,s.id])){duplicados.push(entrada);continue;}const ins=await run(`INSERT INTO pedidos (tipo,revenda_id,revenda_nome,revenda_jid,revenda_numero,servico_id,servico_nome,imei,entrada_valor,tipo_entrada,entrada_label,lote_id,valor,status,cobrado) VALUES ('REVENDA',?,?,?,?,?,?,?,?,?,?,?,?, 'PENDENTE',?)`,[atual.id,atual.nome,destino,normalizarNumeroWhatsApp(atual.whatsapp),s.id,s.nome,tipo==='IMEI'?entrada:null,entrada,tipo,labelEntradaServico(s),lote,preco,modalidade==='PRE_PAGO'?1:0]);criados.push({id:ins.lastID,entrada});}
