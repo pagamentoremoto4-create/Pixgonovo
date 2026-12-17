@@ -1,5 +1,34 @@
 'use strict';
 const crypto=require('node:crypto');
+// Baileys rc13 lacks CB:status. Confirm transport only, never send a read receipt.
+function attachStatusAck(sock){
+  const ws=sock.ws;
+  if(!ws?.listenerCount || ws.listenerCount('CB:status'))return;
+  if(typeof sock.sendMessageAck!=='function'){
+    console.warn('WA_STATUS_ACK_UNAVAILABLE');
+    return;
+  }
+  let confirmed=false;
+  const receive=async node=>{
+    if(node?.tag!=='status'||!node.attrs?.id||!node.attrs.from||ws.isOpen===false)return;
+    try{
+      await sock.sendMessageAck(node);
+      if(!confirmed){
+        confirmed=true;
+        console.log('WA_STATUS_ACK_FIRST_OK');
+      }
+    }catch{
+      console.warn('WA_STATUS_ACK_FAILED');
+    }
+  };
+  const cleanup=({connection})=>{
+    if(connection!=='close')return;
+    ws.off('CB:status',receive);
+    sock.ev.off('connection.update',cleanup);
+  };
+  ws.on('CB:status',receive);
+  sock.ev.on('connection.update',cleanup);
+}
 const ttl=600000;
 const menus=new WeakMap();
 const sensitive=/SessionEntry|Closing (?:stale open )?session|Removing old closed session|privKey|rootKey|chainKey|ephemeralKeyPair|privateKey|noiseKey|signedIdentityKey/i;
@@ -53,6 +82,7 @@ function recovery({state,baileys,run,get,now=Date.now}){
     }catch{console.warn('WA_RETRY_READ_FAILED');}
   }
   function attach(sock){
+    attachStatusAck(sock);
     const send=sock.sendMessage.bind(sock);
     sock.sendMessage=async(...args)=>{
       const result=await send(...args);
@@ -96,4 +126,4 @@ function watchMenus(sock,delay=20000){
   return ()=>{menus.delete(sock);for(const jid of pending.keys())cancel(jid);};
 }
 function menuFallback(sock,jid,id,text){menus.get(sock)?.(jid,id,text);}
-module.exports={protectLogs,sensitive,recovery,watchMenus,menuFallback};
+module.exports={attachStatusAck,protectLogs,sensitive,recovery,watchMenus,menuFallback};
