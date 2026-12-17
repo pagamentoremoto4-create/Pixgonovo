@@ -1,0 +1,22 @@
+const { internetLabel } = require("./esim-catalog");
+const path = require('node:path');
+const banners = new Map([
+  [23648, ['TIM PRE', 'tim-pre', 0]],
+  [101012, ['VIVO 70GB', 'vivo-70', 70]],
+  [151508, ['CLARO PRÉ-PAGO • SEM INTERNET', 'claro-pre', 0]],
+  [143700, ['TIM PRÉ • ESIM TIM PRÉ +6GB', 'tim-6', 6]],
+  [45482, ['CHIP OCUPAR ESPACO', 'ativacao', 0]]
+]);
+
+module.exports = async function showEsimBanner(to, plan, options, send) {
+  const entry = banners.get(Number(plan.id));
+  if (!entry || !options.some(row => Number(row.qtd) > 0 && !row.manual)) return false;
+  const [name, file, gb] = entry;
+  if (String(plan.nome_plano).trim().toUpperCase() !== name) return false;
+  try {
+    return await send(to, path.join(__dirname,'assets','esim',file+'.png'), '', {keepCaption:true});
+  } catch {
+    console.warn('Banner de eSIM indisponível', plan.id);
+    return false;
+  }
+};

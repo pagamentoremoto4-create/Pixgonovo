@@ -10006,8 +10006,10 @@ async function contarEsimPorDdd(plano,ddd) {
   const sql=`SELECT COUNT(*) qtd FROM esim_estoque WHERE status='DISPONIVEL' AND plano_id=? AND ${filtroDddEsim(ddd)}`;
   const r=await get(sql,ddd?[Number(plano.id),ddd]:[Number(plano.id)]);return Number(r?.qtd||0);
 }
+const showEsimBanner = require("./esim-banner");
 async function mostrarModalidadesEsimTelegram(chatId,msg,from,plano){
  const opcoes=await opcoesDddEsim(plano);
+ await showEsimBanner(from, plano, opcoes, enviarImagem);
  if(opcoes.length===1){const rev=await getRevendaByJidOrNumber(from);if(rev)return esim38Flow.begin(from,rev,plano,opcoes[0].ddd);}
  if(!opcoes.length)return atualizarCardTelegram(chatId,msg,`🔴 *ESGOTADO*\n\n📱 ${plano.nome_plano}`,[[tgBtn('Voltar','menu_esim','danger','TG_ICON_VOLTAR','⬅️')]]);
  await salvarSessaoPedido(from,{etapa:'esim_ddd',plano});
@@ -10026,6 +10028,7 @@ async function dddsEsimDisponiveis(plano) {
 
 async function enviarEscolhaDddEsim(from, plano, saldo) {
   const opcoes=await opcoesDddEsim(plano);
+  await showEsimBanner(from, plano, opcoes, enviarImagem);
   if(opcoes.length===1){const rev=await getRevendaByJidOrNumber(from);if(rev){await salvarSessaoPedido(from,{etapa:'esim_confirmar',plano,ddd:opcoes[0].ddd,quantidade:1,esimCheckoutToken:crypto.randomUUID()});await confirmarEsimTexto(from,plano,opcoes[0].ddd,rev);return true;}}
   if(!opcoes.length){await enviarTexto(from,`📱 ${plano.nome_plano}\n\n🔴 ESGOTADO\n\n0️⃣ Voltar`);return false;}
   let txt=`📱 *${plano.nome_plano}*\n💰 Valor: ${brl(plano.preco_revenda)}\n\n📍 *ESCOLHA O DDD*\n\n`;
