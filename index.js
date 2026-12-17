@@ -1839,7 +1839,7 @@ async function processarFeedbackDhruInterno(body){
       const servicoAtual=await get('SELECT * FROM servicos_catalogo WHERE id=?',[pedido.servico_id]);
       const dadosPt=servicoAtual?await dhruEntradaPedidoPt(servicoAtual,pedido):`${dhruCampoIconePt(pedido.entrada_label||'Entrada')} ${dhruCampoLabelPt(pedido.entrada_label||'Entrada')}: ${pedido.entrada_valor||pedido.imei||'-'}`;
       const texto=attResult==='success'?attHot.receipt(pedido,dadosPt,replay,null,brl):centralUnlockerMensagem(pedido,servicoAtual?nomeServicoWhatsApp(servicoAtual):dhruNomeServicoPt(pedido.servico_nome),dadosPt,'FINALIZADO',resultadoLimpo);
-      await enviarParaCanaisCliente(clienteAtual||cliente,texto+`\n💳 Saldo: ${brl(clienteAtual?.saldo||0)}`,pedido.revenda_jid||'',{deliveryOrderId:pedido.id});
+      await enviarParaCanaisCliente(clienteAtual||cliente,texto+`\n💳 Saldo: ${brl(clienteAtual?.saldo||0)}`,pedido.revenda_jid||'',{deliveryOrderId:pedido.id,dhruTelegramResult:replay||status});
     }
   } else if(attResult){
     const fee=attResult==='fee'?1:0;
@@ -1850,7 +1850,7 @@ async function processarFeedbackDhruInterno(body){
       const servico=await get('SELECT * FROM servicos_catalogo WHERE id=?',[pedido.servico_id]);
       const dados=servico?await dhruEntradaPedidoPt(servico,pedido):'';
       const texto=attHot.receipt(pedido,dados,replay||status,fee,brl);
-      await enviarParaCanaisCliente(cliente,texto,pedido.revenda_jid||'',{deliveryOrderId:pedido.id});
+      await enviarParaCanaisCliente(cliente,texto,pedido.revenda_jid||'',{deliveryOrderId:pedido.id,dhruTelegramResult:replay||status});
     }
   } else if(fase==='CANCELADO'){
     const atual=await get('SELECT * FROM pedidos WHERE id=?',[pedidoId]);
@@ -1864,7 +1864,7 @@ async function processarFeedbackDhruInterno(body){
     if(cliente){
       const dados=servicoRejeitado?await dhruEntradaPedidoPt(servicoRejeitado,pedido):`🔎 ${dhruCampoLabelPt(pedido.entrada_label||'Entrada')}: ${pedido.entrada_valor||pedido.imei||'-'}`;
       const texto=centralUnlockerMensagem(pedido,servicoRejeitado?nomeServicoWhatsApp(servicoRejeitado):dhruNomeServicoPt(pedido.servico_nome),dados,'CANCELADO',centralUnlockerMotivoPt(replay));
-      await enviarParaCanaisCliente(cliente,texto+`\n${estornoRealizado?'💰 Valor estornado ao saldo.':'💰 Nenhum valor a estornar.'}`,pedido.revenda_jid||'',{deliveryOrderId:pedido.id});
+      await enviarParaCanaisCliente(cliente,texto+`\n${estornoRealizado?'💰 Valor estornado ao saldo.':'💰 Nenhum valor a estornar.'}`,pedido.revenda_jid||'',{deliveryOrderId:pedido.id,dhruTelegramResult:replay||status});
     }
   } else if(fase==='EM PROCESSO'){
     await setConfig(`dhru_v238_iniciado_${pedidoId}`,'1');
@@ -4554,6 +4554,7 @@ async function enviarWhatsAppTexto(numero, text, opcoes = {}) {
   }
   return false;
 }
+const dhruTelegram=require('./dhru-telegram');
 async function enviarTexto(to, text, opcoes = {}) {
   try {
     if (!to) return false;
@@ -4561,6 +4562,10 @@ async function enviarTexto(to, text, opcoes = {}) {
       if (!tgBot) return false;
       const chatId = isTgJid(to) ? tgIdFromJid(to) : String(to);
       if (!/^\d+$/.test(chatId)) return false;
+      if(opcoes.dhruTelegramResult){
+        const body=consultaFormatarDhruPrivado(opcoes.dhruTelegramResult)||'O serviço não retornou resultado.';
+        return !!await dhruTelegram.send(tgBot,chatId,body);
+      }
       const message=await tgBot.sendMessage(chatId, String(text || ''),opcoes.telegramMarkup?{reply_markup:opcoes.telegramMarkup}:{});
       return opcoes.messageReference?{transport:'telegram',chatId:String(chatId),messageId:message.message_id,sentAt:Date.now()}:true;
     }
@@ -6945,10 +6950,15 @@ setInterval(()=>consultaDhruPollPersistente().catch(e=>console.log('⚠️ V240 
 const consultaDhruStatusPrivado=new Map();
 // V227: entrega fiel de TODOS os campos retornados pela DHRU, sem resumo.
 function consultaFormatarDhruPrivado(bruto){
-  const original=limparResultadoDhru(bruto);
+  const original=dhruTelegram.resultOnly(limparResultadoDhru(bruto));
   if(!original) return '';
   const labels={
-    'model description':'Descrição do modelo','model':'Modelo','model gen':'Geração do modelo',
+    'applecare agreement number':'Número do contrato AppleCare','applecare agreement code':'Código do contrato AppleCare',
+    'chimaera status':'Situação no Chimaera','blacklisted country':'País do bloqueio',
+    'blacklist records':'Registros de bloqueio','general list status':'Situação geral da lista',
+    'blacklisted by':'Bloqueado por','blacklisted on':'Data do bloqueio','blacklist reason':'Motivo do bloqueio',
+    'blacklist status':'Situação na lista de bloqueio','find my iphone':'Buscar iPhone (FMI)',
+    'serial':'Número de série','model description':'Descrição do modelo','model':'Modelo','model gen':'Geração do modelo',
     'imei number':'IMEI 1','imei2 number':'IMEI 2','serial number':'Número de série',
     'eid number':'Número EID','apple config code':'Código de configuração Apple',
     'activation status':'Status de ativação','registration status':'Status de registro',
@@ -6983,11 +6993,14 @@ function consultaFormatarDhruPrivado(bruto){
   };
   return original.split('\n').map(line=>{
     const match=line.match(/^(\s*)([^:\n]{1,120})\s*:\s*(.*)$/);
-    if(!match)return line; // Preserva linhas desconhecidas integralmente.
+    if(!match)return dhruTelegram.translate(line);
     const key=match[2].trim(),val=match[3].trim();
-    const label=labels[key.toLowerCase()]||dhruChaveResultadoPt(key);
+    const label=Object.hasOwn(labels,key.toLowerCase())?labels[key.toLowerCase()]:dhruChaveResultadoPt(key);
+    if(/imei|serial|\beid\b|code|number|password|user|email|pin|token|model|carrier|policy|url|^id$/i.test(key)||/^(https?|ftp)$/i.test(key)){
+      return /^(https?|ftp)$/i.test(key)?line:match[1]+label+': '+val;
+    }
     // Não modificar números, datas, IMEI, EID, SN, códigos ou políticas de operadora.
-    const translated=values[val.toLowerCase()]||val.replace(/\b(\d+)\s+Days\b/gi,'$1 dias');
+    const translated=Object.hasOwn(values,val.toLowerCase())?values[val.toLowerCase()]:dhruTelegram.translate(val).replace(/\b(\d+)\s+Days\b/gi,'$1 dias');
     return `${match[1]}${label}: ${translated}`;
   }).join('\n');
 }

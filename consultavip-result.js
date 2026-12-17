@@ -1,11 +1,13 @@
 'use strict';
 const fs=require('fs'),path=require('path');
+const {blocks}=require('./dhru-telegram');
 const {chunks}=require('./consultavip-tech');
 const {actions,text:statusText,none}=require('./consultavip-cards');
 function buttons(kind,id,phase,body,format='text'){const markup=actions(kind,id,phase);const value=typeof body==='string'?body:'';const direct=format!=='pdf'&&value.length>0&&value.length<=256;const copy=direct?{text:format==='pdf'?'📋 Copiar texto inteiro':'📋 Copiar texto',copy_text:{text:value}}:{text:format==='pdf'?'📄 Baixar em texto':'📋 Ver texto completo',callback_data:`cv48_text_${kind}_${id}`};return {inline_keyboard:[...(body?[[copy]]:[]),...markup.inline_keyboard]};}
 function header(card,phase){return statusText(card,phase).replace(/Seu resultado está abaixo\. 👇/,'').trim();}
 function limit(value,max){let s=String(value||'').slice(0,max);if(/[\uD800-\uDBFF]$/.test(s))s=s.slice(0,-1);return s;}
 function layout(card,body,phase,max=3900,pdf=false){
+ if(card.kind==='d'&&!pdf&&body)return blocks(body,4096)[0];
  const base=limit(header(card,phase),Math.floor(max/2)),value=String(body||'');
  if(!value)return {text:base,entities:[]};
  const prefix=base+'\n\n'+(pdf?'📥 Toque no arquivo acima para baixar ou abrir o PDF.\n\n📋 Prévia do resultado\n':''),reserve=pdf?110:115,budget=Math.max(0,max-prefix.length-reserve),lines=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),preview=pdf?lines.slice(0,5).join('\n'):value,short=pdf?lines.length<=5&&preview.length<=budget:value.length<=budget,excerpt=limit(preview,budget)+(short?'':'\n[…]');
@@ -22,8 +24,18 @@ function create(d){let ready;const pending=new Map();const bot=()=>d.bot(),now=d
  function compose(c,body,phase,max=3900,pdf=false){return layout(c,body,phase,max,pdf);}
 
  async function presentText(kind,id,uid,body,phase='done',options={}){return serial(kind+':'+id,async()=>{await save(kind,id,uid,options.cache===false?'':body);const r=await stored(kind,id),c=await card(kind,id,uid);await d.run("UPDATE consultavip48_results SET display_body=?,phase=?,state='sending' WHERE kind=? AND request_id=?",[body,phase,kind,id]);const markup=buttons(kind,id,phase,r.body,r.format);const result=compose(c,body,phase),value=result.text;
- try{let sent;if(r.format==='pdf'&&c.message_id){const preview=compose(c,r.body,phase,950,true),caption=preview.text;try{await bot().editMessageCaption(caption,{chat_id:uid,message_id:c.message_id,reply_markup:markup,caption_entities:preview.entities});await mark(kind,id,phase);return;}catch(e){if(!/there is no caption|no caption|message has no caption|message to edit not found/i.test(String(e.message)))throw e;}}if(c.message_id){try{sent=await bot().editMessageText(value,{chat_id:uid,message_id:c.message_id,reply_markup:markup,entities:result.entities,disable_web_page_preview:true});}catch(e){if(/message is not modified/i.test(String(e.message))){await mark(kind,id,phase);return;}if(!/message to edit not found/i.test(String(e.message)))throw e;}}
- if(!sent)sent=await bot().sendMessage(uid,value,{reply_markup:markup,entities:result.entities,disable_web_page_preview:true});await mark(kind,id,phase,sent);
+ try{let sent;if(r.format==='pdf'&&c.message_id){const preview=compose(c,r.body,phase,950,true),caption=preview.text;try{await bot().editMessageCaption(caption,{chat_id:uid,message_id:c.message_id,reply_markup:markup,caption_entities:preview.entities});await mark(kind,id,phase);return;}catch(e){if(!/there is no caption|no caption|message has no caption|message to edit not found/i.test(String(e.message)))throw e;}}if(c.message_id){try{sent=await bot().editMessageText(value,{chat_id:uid,message_id:c.message_id,reply_markup:markup,entities:result.entities,disable_web_page_preview:true});}catch(e){if(/message is not modified/i.test(String(e.message))){
+   if(kind!=='d'||body.length<=value.length){await mark(kind,id,phase);return;}
+   // A previous attempt may have delivered only the first part.
+   sent={message_id:c.message_id};
+ }else if(!/message to edit not found/i.test(String(e.message)))throw e;}}
+ if(!sent)sent=await bot().sendMessage(uid,value,{reply_markup:markup,entities:result.entities,disable_web_page_preview:true});
+ if(kind==='d'&&body.length>value.length){
+   for(const part of blocks(body.slice(value.length))){
+     await bot().sendMessage(uid,part.text,{entities:part.entities,disable_web_page_preview:true,reply_markup:none});
+   }
+ }
+ await mark(kind,id,phase,sent);
  }catch(e){await d.run("UPDATE consultavip48_results SET state='uncertain' WHERE kind=? AND request_id=?",[kind,id]);throw e;}});}
  async function presentPdf(kind,id,uid,file,phase='done'){return serial(kind+':'+id,async()=>{await save(kind,id,uid,'');const r=await stored(kind,id),c=await card(kind,id,uid),markup=buttons(kind,id,phase,r.body,'pdf'),preview=compose(c,r.body,phase,950,true),caption=preview.text;await d.run("UPDATE consultavip48_results SET format='pdf',state='sending',phase=? WHERE kind=? AND request_id=?",[phase,kind,id]);
  try{let sent;if(c.message_id){try{if(r.file_id){try{await bot().editMessageCaption(caption,{chat_id:uid,message_id:c.message_id,reply_markup:markup,caption_entities:preview.entities});await mark(kind,id,phase);return;}catch(e){if(!/there is no caption|no caption|message has no caption/i.test(String(e.message)))throw e;sent=await bot().editMessageMedia({type:'document',media:r.file_id,caption,caption_entities:preview.entities},{chat_id:uid,message_id:c.message_id,reply_markup:markup});}}else sent=await bot().editMessageMedia({type:'document',media:'attach://'+file,caption,caption_entities:preview.entities,fileOptions:{filename:'consulta-'+id+'.pdf',contentType:'application/pdf'}},{chat_id:uid,message_id:c.message_id,reply_markup:markup});}catch(e){if(/message is not modified/i.test(String(e.message))){await mark(kind,id,phase);return;}if(!/message to edit not found/i.test(String(e.message)))throw e;}}
