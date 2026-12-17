@@ -4853,13 +4853,22 @@ const esimAfterSales=createEsimAfterSales({run,get,all,filename:DB_PATH,decode:l
 // V38: quantity checkout, owned stock reservations and Telegram restock queue.
 let esim38WorkerTimer=null,esim38PrimaryUsername=null;
 const esim38Bulk=require('./esim-bulk').createEsimBulk({run,get,all,filename:DB_PATH,prepare:async()=>{await esimFulfillment.init();await esimOffers.init();await esimAfterSales.init();}});
+const waSaleLinks=require('./wa-sale-links').create({
+ get,run,title:nomeServicoWhatsApp,number:numeroBotServicosAnuncio,
+ premiumTitle:async id=>{const p=await premium.product(id);return p&&premium.customerTitle(p);}
+});
+const publicidadeEsim=require('./esim-publicidade');
+async function planoCampanhaEsim(c){
+ if(!['ESIM','LEGACY_ESIM'].includes(tipoCompraCampanha(c)))return null;
+ return get('SELECT * FROM esim_planos WHERE id=? AND ativo=1 AND revisar_categoria=0',[Number(c.compra_ref||c.produto_id)]);
+}
 const esim38Restock=require('./esim-restock').createEsimRestock({
  publicCards:async()=>JSON.parse((await get('SELECT body FROM community_settings WHERE id=1'))?.body||'{}').cards,
  officialChannel:require('./official-channel').id,resolveChat:async id=>String((await tgBot.getChat(id)).id),run,get,all,filename:DB_PATH,getConfig,setConfig,
  defaultGroup:async()=>{try{return JSON.parse((await get('SELECT body FROM community_settings WHERE id=1'))?.body||'{}').tg_sales||'';}catch{return ''; }},
  customers:async()=>(await all("SELECT DISTINCT telegram_id FROM revendas WHERE status='ATIVA' AND telegram_id IS NOT NULL")).map(r=>r.telegram_id),
  purchaseUrl:async id=>integratedTelegram.context.run({mirror:false},async()=>{if(!esim38PrimaryUsername)esim38PrimaryUsername=(await tgBot.getMe()).username;if(!esim38PrimaryUsername)throw Error('Bot principal sem usuário.');return 'https://t.me/'+esim38PrimaryUsername+'?start=esim_'+Number(id);}),
- connected:()=>!!tgBot,send:(id,text,options)=>cuFX.run('estoque',()=>tgBot.sendMessage(id,text,options)),
+ stockRows:opcoesDddEsim,connected:()=>!!tgBot,send:(id,text,options,plan)=>cuFX.run('estoque',async()=>publicidadeEsim.reposicao(tgBot,id,text,options,plan,options.parse_mode?[]:await opcoesDddEsim(plan))),
  validateGroup:async id=>{if(!tgBot)throw Error('Telegram desconectado.');const chat=await tgBot.getChat(id);if(!['group','supergroup','channel'].includes(chat.type))throw Error('Selecione um grupo ou canal de avisos.');}
 });
 const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({run,get,all,bulk:esim38Bulk,restock:esim38Restock,
@@ -5181,8 +5190,10 @@ function mensagemCampanhaVariada(campanha) {
 async function enviarCampanhaAnuncio(...args){return cuFX.run('anuncio',()=>cuOriginal_enviarCampanhaAnuncio(...args))}
 async function cuOriginal_enviarCampanhaAnuncio(campanha) {
   const clientes = await all(`SELECT id,nome,whatsapp,jid,telegram_id FROM revendas WHERE status='ATIVA' ORDER BY id ASC`);
-  const imagemPath = imagemCampanhaCentral(campanha);
-  const texto = mensagemCampanhaVariada(campanha);
+  const imagemPath = await imagemCampanhaCentralEnvio(campanha);
+  const base = mensagemCampanhaVariada(campanha);
+  const ad = ['ESIM','LEGACY_ESIM'].includes(tipoCompraCampanha(campanha))?{...campanha,mensagem:base}:null;
+  const texto = ad?await textoCampanhaPorCanal(ad,'telegram'):base;
   await communityHub.ads({...campanha, community_round:campanha.ultimo_envio||'manual'},texto,imagemPath);
   let total = 0, enviadas = 0, falhas = 0;
   const pausa = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -5194,9 +5205,10 @@ async function cuOriginal_enviarCampanhaAnuncio(campanha) {
         const numero = normalizarNumeroWhatsApp(cliente.whatsapp || jidToNumber(cliente.jid || ''));
         if (numero) {
           total++;
+          const caption=ad?await textoCampanhaPorCanal(ad,'whatsapp'):texto;
           const ok = imagemPath && fs.existsSync(imagemPath)
-            ? await enviarImagemWhatsApp(numero, imagemPath, texto)
-            : await enviarWhatsAppTexto(numero, texto);
+            ? await enviarImagemWhatsApp(numero, imagemPath, caption)
+            : await enviarWhatsAppTexto(numero, caption);
           if (ok) enviadas++; else falhas++;
           await pausa(500);
         }
@@ -5325,6 +5337,9 @@ function parseDestinoCompraAnuncio(valor) {
   return {produtoId:null,servicoId:null,compraTipo:'',compraRef:null};
 }
 async function imagemCampanhaCentralEnvio(campanha){
+  const plan=await planoCampanhaEsim(campanha);
+  const banner=plan&&showEsimBanner.bannerPath(plan);
+  if(banner&&fs.existsSync(banner))return banner;
   const propria=imagemCampanhaCentral(campanha);if(propria)return propria;
   if(tipoCompraCampanha(campanha)==='PREMIUM'&&Number(campanha?.compra_ref||0)){
     const p=await premium.product(Number(campanha.compra_ref));
@@ -5337,6 +5352,11 @@ async function textoCampanhaPorCanal(campanha,canal){
   if(campanha.cv44text){const links=await communityPurchaseLinks('consulta');return campanha.cv44text+(canal==='whatsapp'&&links.whatsapp?'\n\n📲 WhatsApp: '+links.whatsapp:'')+(links.telegram?'\n\n🤖 Telegram: '+links.telegram:'');}
   let texto=String(campanha?.mensagem||'').trim();
   const tipo=tipoCompraCampanha(campanha),ref=Number(campanha?.compra_ref||0);
+  if(tipo==='ESIM'||tipo==='LEGACY_ESIM'){
+    const plan=await planoCampanhaEsim(campanha);
+    if(!plan)return 'Este eSIM não está disponível no momento.';
+    return publicidadeEsim.anuncio(plan,await opcoesDddEsim(plan),texto,canal==='whatsapp'?numeroBotServicosAnuncio:null);
+  }
   // Só as campanhas V221 recebem conteúdo comercial dinâmico. As antigas ficam byte-a-byte como antes.
   if(String(campanha?.compra_tipo||'').trim()){
     if(tipo==='PREMIUM'&&ref){
@@ -5411,7 +5431,9 @@ async function enviarGruposCentral(campanha,texto,imagemPath){
   // V112: o administrador digita um intervalo FIXO em minutos entre os grupos.
   const intervaloMinutos=Math.max(1,Math.min(1440,Number(campanha.intervalo_grupos_minutos||5)));
   for(let i=0;i<grupos.length;i++){
-    try{ await announcementMedia.whatsapp(sessao.socket,grupos[i],imagemBuffer?{image:imagemBuffer,caption:texto}:{text:texto}); enviadas++; }
+    try{
+      if(i && ['ESIM','LEGACY_ESIM'].includes(tipoCompraCampanha(campanha)))texto=await textoCampanhaPorCanal(campanha,'whatsapp');
+      await announcementMedia.whatsapp(sessao.socket,grupos[i],imagemBuffer?{image:imagemBuffer,caption:texto}:{text:texto}); enviadas++; }
     catch(e){falhas++;console.log('❌ V112 GRUPO:',grupos[i],e.message);}
     if(i<grupos.length-1) await dormir(intervaloMinutos*60*1000);
   }
@@ -7497,8 +7519,19 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null })
     await iniciarFluxoPagamento(from,{valor_pix:valor,tipo_pix:'SALDO'},cliente,async(m)=>enviarTexto(from,m),true);return;
   }
 
+  const saleAlias=await waSaleLinks.resolve(textoOriginal);
+  if(saleAlias?.type==='sms'){
+    await apagarSessaoPedido(from);
+    await heroSmsWaOferta(from,{country:saleAlias.country,service:saleAlias.service},cliente);
+    return;
+  }
+  if(saleAlias?.type==='consulta'){
+    await apagarSessaoPedido(from);
+    await consultaAssinaturaAbrirPlanosPrivado(from,cliente,'🔎 *CONSULTAVIP — ASSINATURA*','Escolha um plano para ativar ou renovar seu acesso:');
+    return;
+  }
   // Stable product IDs; opening a link never purchases or charges.
-  const compraCurta=parsePurchasePhrase(textoOriginal);
+  const compraCurta=parsePurchasePhrase(textoOriginal) || saleAlias;
   if(compraCurta){
     if(compraCurta.type==='hero'){await apagarSessaoPedido(from);await heroSmsWaMenu(from);return;}
     if(compraCurta.type==='esim'){
@@ -14420,7 +14453,7 @@ const communityHub=createHub({
  smsPublicOffer:async r=>(await heroCommerce.list(r.service)).find(x=>String(x.country)===String(r.country)),
  officialChannel:require('./official-channel').id,run,get,all,adminId:ADMIN_TELEGRAM_ID,bot:()=>cuFX.hub(tgBot),
  socket:async()=> (await sessaoParaAnuncios())?.socket||null,groups:listarGruposAnuncios,
- excludeCustomer:async(id,row)=>{if(row?.cliente_jid&&mirrorRealId(tgIdFromJid(row.cliente_jid)))return true;const r=id?await get('SELECT telegram_id FROM revendas WHERE id=?',[id]):null;return !!mirrorRealId(r?.telegram_id);},links:communityPurchaseLinks,orderPayload:communityOrderPayload,adLinks:async c=>communityPurchaseLinks(communityCampaignPayload(c))});
+ excludeCustomer:async(id,row)=>{if(row?.cliente_jid&&mirrorRealId(tgIdFromJid(row.cliente_jid)))return true;const r=id?await get('SELECT telegram_id FROM revendas WHERE id=?',[id]):null;return !!mirrorRealId(r?.telegram_id);},waSale:waSaleLinks.notice,links:communityPurchaseLinks,orderPayload:communityOrderPayload,adLinks:async c=>communityPurchaseLinks(communityCampaignPayload(c))});
 const consultaVipCampaign=require('./consultavip-campaign').create({run,get,all,getConfig,setConfig,DATA_DIR,assets:require('./consultavip-art.json'),community:communityHub,artFiles:()=>consultaVipAdverts.files(),adTexts:require('./consultavip-adverts').texts});
 const consultaVipAdverts=require('./consultavip-adverts').create({run,get,all,getConfig,setConfig,DATA_DIR,assets:require('./consultavip-adverts-art.json'),bot:()=>tgBot,inFlight:c=>anunciosCentraisEmEnvio.has(Number(c.id)),
  busy:c=>anunciosCentraisEmEnvio.has(Number(c.id))||Number(c.grupo_indice_atual)>0||Number(c.rodada_extras_enviados)>0,

@@ -274,3 +274,53 @@ test('Telegram links open each intended screen after the membership check',async
  ctx.communityHub.access=async()=>false;
  await ctx.communityResume({from:{id:9}},'esim_8');assert.equal(calls.length,8);
 });
+
+async function saleFixture(t){
+ const f=await fixture(t);
+ await f.run('CREATE TABLE servicos_catalogo(id INTEGER PRIMARY KEY,nome,ativo,api_provider)');
+ await f.run('CREATE TABLE esim_planos(id INTEGER PRIMARY KEY,nome_plano,ativo,possui_internet,internet)');
+ const d={...f.deps,title:r=>r.nome,number:async()=>'557500000000',premiumTitle:async()=> 'Gemini Pro 18 meses'};
+ const links=require('../wa-sale-links').create(d);
+ f.deps.waSale=links.notice;
+ return {...f,...links,reopen:()=>require('../wa-sale-links').create(d)};
+}
+test('WhatsApp envia modelo 1 sem foto ou dados do pedido e mantém exclusão',async t=>{
+ const f=await saleFixture(t);
+ await f.run("INSERT INTO servicos_catalogo VALUES(700,'Desbloqueio AT&T USA',1,'DHRU')");
+ await f.hub.save({...f.settings,wa_sales:'123@g.us'});
+ const event={finished:true,amount:25,payload:'servico_700',name:'Ana',service:'IMEI 111122223333444'};
+ await f.hub.record('pedido:700',event);
+ await f.hub.flush();
+ const msg=f.calls.find(c=>c[0]==='wa')[2];
+ assert.deepEqual(msg,{text:'🔓 *CENTRALUNLOCKER*\n✅ *Nova venda realizada!*\n\n📦 Serviço: Desbloqueio AT&T USA\n\n🛒 *Solicite o seu também:*\nhttps://wa.me/557500000000?text=ATT-USA'});
+ assert.deepEqual(await f.reopen().resolve('att-usa'),{type:'servico',id:700});
+ await f.hub.record('pedido:700',{...event,canceled:true});await f.hub.flush();
+ assert.equal(f.calls.filter(c=>c[0]==='wa')[1][2].delete.id,'WA1');
+});
+test('Nomes iguais não redirecionam links antigos mesmo após desativação',async t=>{
+ const f=await saleFixture(t);
+ await f.run("INSERT INTO servicos_catalogo VALUES(1,'Desbloqueio TIM',1,''),(2,'Desbloqueio TIM',1,'')");
+ const [a,b]=await Promise.all([1,2].map(async id=>(await f.notice('servico_'+id)).text.split('text=')[1]));
+ assert.notEqual(a,b);
+ await f.run('UPDATE servicos_catalogo SET ativo=0 WHERE id=1');
+ assert.equal((await f.resolve(a)).id,1);
+ assert.equal((await f.resolve(b)).id,2);
+ assert.doesNotMatch((await f.notice('servico_1')).text,/wa.me/);
+ assert.equal(await f.resolve('Comprar S1'),null);
+ assert.equal(await f.resolve('nao-existe'),null);
+});
+test('Links de SMS, ConsultaVIP, Premium e eSIM abrem a oferta certa',async t=>{
+ const f=await saleFixture(t);
+ await f.run("INSERT INTO servicos_catalogo VALUES(50,'interno',1,'RENQIS')");
+ await f.run("INSERT INTO esim_planos VALUES(101012,'VIVO 70GB',1,1,'70GB')");
+ for(const [payload,alias,expected] of [
+  ['hero','WhatsApp-BR',{type:'sms',service:'wa',country:'73'}],
+  ['consulta','ConsultaVIP',{type:'consulta'}],
+  ['premium_50','Gemini-Pro-18M',{type:'premium',id:50}],
+  ['esim_101012','Vivo-70GB',{type:'esim',id:101012}]
+ ]){
+  const body=await f.notice(payload,{service:'wa',country:73});
+  assert.equal(body.text.split('text=')[1],alias);
+  assert.deepEqual(await f.resolve(alias),expected);
+ }
+});

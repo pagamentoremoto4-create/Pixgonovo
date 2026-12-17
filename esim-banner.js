@@ -10,16 +10,24 @@ const banners = new Map([
 
 module.exports = async function showEsimBanner(to, plan, options, send, caption) {
   if (!caption?.trim()) return false;
-  const entry = banners.get(Number(plan.id));
-  if (!entry || !options.some(row => Number(row.qtd) > 0 && !row.manual)) return false;
-  const [name, file, gb] = entry;
-  if (String(plan.nome_plano).trim().toUpperCase() !== name) return false;
-  const label = internetLabel(plan).replace(/\s/g,'').toUpperCase();
-  if (label !== (gb ? 'INTERNET:'+gb+'GB' : 'SEMINTERNET')) return false;
+  if (!options.some(row => Number(row.qtd) > 0 && !row.manual)) return false;
+  const image=bannerPath(plan);
+  if(!image)return false;
   try {
-    return await send(to, path.join(__dirname,'assets','esim',file+'.png'), caption, {keepCaption:true});
+    return await send(to, image, caption, {keepCaption:true});
   } catch {
     console.warn('Banner de eSIM indisponível', plan.id);
     return false;
   }
 };
+
+function bannerPath(plan){
+  const entry = banners.get(Number(plan.id));
+  if (!entry) return false;
+  const [name, file, gb] = entry;
+  if (String(plan.nome_plano).trim().toUpperCase() !== name) return false;
+  const label = internetLabel(plan).replace(/\s/g,'').toUpperCase();
+  if (label !== (gb ? 'INTERNET:'+gb+'GB' : 'SEMINTERNET')) return false;
+  return path.join(__dirname,'assets','esim',file+'.png');
+}
+module.exports.bannerPath=bannerPath;

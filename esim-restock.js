@@ -47,9 +47,10 @@ function createEsimRestock(d){let ready,busy=false;
    const active=c.models.map((m,i)=>m.enabled?i:null).filter(x=>x!==null);if(!active.length)continue;
    const users=await d.customers();const dest=[...new Map([...[...await publicGroups(c)].map(id=>({id,kind:'group'})),...users.map(id=>({id:String(id),kind:'customer'})).filter(x=>/^\d+$/.test(x.id)&&Number.isSafeInteger(Number(x.id))&&Number(x.id)>0&&Number(x.id)<2**52)].map(x=>[x.id,x])).values()];
    const settings=await d.publicCards?.();
+   const rows=await d.stockRows?.(p)||[];
    await tx(d.filename,async({get,run})=>{const event=await get("SELECT id FROM esim38_restock WHERE id=? AND state='pending'",[e.id]);if(!event)return;
     const last=await get('SELECT model_index FROM esim38_restock WHERE model_index IS NOT NULL ORDER BY id DESC LIMIT 1');const pos=active.indexOf(last?.model_index),index=active[(pos+1)%active.length];
-    await run('INSERT OR IGNORE INTO esim38_public_text VALUES(?,?)',[e.id,cards.stockCard(settings,{...e,model_index:index},p,stock).text]);
+    await run('INSERT OR IGNORE INTO esim38_public_text VALUES(?,?)',[e.id,require("./esim-publicidade").legenda(cards.stockCard(settings,{...e,model_index:index},p,stock).text,rows)]);
     for(const target of dest)await run("INSERT OR IGNORE INTO esim38_restock_outbox(event_id,destination,kind) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM esim38_restock_blocked WHERE destination=? AND ?='customer')",[e.id,target.id,target.kind,target.id,target.kind]);
     await run("UPDATE esim38_restock SET state='queued',model_index=? WHERE id=? AND state='pending'",[index,e.id]);
    });
@@ -66,8 +67,8 @@ function createEsimRestock(d){let ready,busy=false;
     const group=row.kind==='group';
     const card=group&&cards.stockCard(await d.publicCards?.(),row,p,stock);
     const result=group
-      ?await d.send(row.destination,row.public_text?.startsWith('<b>')?row.public_text:card.text,cards.keyboard(card,button.url,button.url.split('?')[0]+'?start=estoque'))
-      :await d.send(row.destination,render(c,row,p,stock),{reply_markup:{inline_keyboard:[[button]]}});
+      ?await d.send(row.destination,row.public_text?.startsWith('<b>')?row.public_text:card.text,cards.keyboard(card,button.url,button.url.split('?')[0]+'?start=estoque'),p)
+      :await d.send(row.destination,render(c,row,p,stock),{reply_markup:{inline_keyboard:[[button]]}},p);
     if(!result?.message_id)throw Error('Envio não confirmado.');await d.run("UPDATE esim38_restock_outbox SET state='sent',message_id=?,error=NULL WHERE id=?",[String(result.message_id),row.id]);}
    catch(error){const body=error.response?.body||{},status=Number(body.error_code||error.response?.statusCode),wait=Number(body.parameters?.retry_after||0);if(status===429){await d.run("UPDATE esim38_restock_outbox SET state='pending',retry_at=?,error='Limite do Telegram' WHERE state='pending' OR id=?",[Date.now()+Math.max(1000,wait*1000),row.id]);break;}
     const state=status===403?'blocked':status>=400&&status<500?'failed':'uncertain';await d.run('UPDATE esim38_restock_outbox SET state=?,error=? WHERE id=?',[state,status?'Telegram HTTP '+status:'Envio sem confirmação; conferir antes de repetir.',row.id]);if(state==='blocked'&&row.kind==='customer')await d.run('INSERT OR IGNORE INTO esim38_restock_blocked(destination) VALUES(?)',[row.destination]);
