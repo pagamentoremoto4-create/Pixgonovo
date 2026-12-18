@@ -16,7 +16,7 @@ function enabled(id) {
 }
 const button = (text,key)=>({text,callback_data:'yvip:'+key});
 function rows(id) {
-  return enabled(id) ? [[button('⚡ Consultas via API','menu')]] : [];
+  return enabled(id) ? [[button('⚡ Consultas Premium','menu')]] : [];
 }
 function cancel(id) { pending.delete(String(id)); }
 async function callback(bot,q,active) {
@@ -33,7 +33,7 @@ async function callback(bot,q,active) {
   if(key==='menu'){
     const list=Object.entries(routes).map(([k,[name]])=>[button(name,k)]);
     list.push([{text:'⬅️ Voltar',callback_data:'cv_menu'}]);
-    await bot.sendMessage(id,'⚡ Escolha uma consulta autorizada. Mesmo sem resultado, a busca pode consumir saldo.',{reply_markup:{inline_keyboard:list}});
+    await bot.sendMessage(id,'⚡ Consultas Premium\n\nEscolha uma consulta autorizada. Mesmo sem resultado, a busca pode consumir saldo.',{reply_markup:{inline_keyboard:list}});
   } else if(Object.hasOwn(routes,key)){
     const prompt=await bot.sendMessage(id,'Responda a esta mensagem com o '+routes[key][1]+'. Use apenas dados que você tem autorização para consultar. /cancelar',{reply_markup:{force_reply:true}});
     pending.set(id,{key,prompt:prompt.message_id,until:Date.now()+120000});
