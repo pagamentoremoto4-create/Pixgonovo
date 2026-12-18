@@ -92,28 +92,25 @@ function experiment(group=false){
  };
  return {...f,cards};
 }
-for(const group of [true,false])test('Somente /icloud usa um cartão e duas edições, inclusive após reinício '+group,async()=>{
+for(const group of [true,false])test('/icloud edita só o aviso e entrega um cartão final, inclusive após reinício '+group,async()=>{
  const {cards,sent,step,deps,load,socket}=experiment(group);
- await step('pending');
- await step('processing');await step('processing');
+ await step('pending');await step('processing');await step('processing');
+ assert.equal(cards.length,0);
+ assert.match(sent[0].text,/PENDENTE/);assert.match(sent[1].text,/EM PROCESSO/);
+ assert.equal(sent[1].edit.id,'1');
  await create(deps).update(1,{status:'done',result:'Modelo: DEMO\nFMI: ON'});
- assert.equal(cards.length,3);assert.equal(sent.length,0);
- const sdk=await deps.sdk();
- for(const [i,c] of cards.entries()){
-   const decoded=sdk.proto.Message.decode(sdk.proto.Message.encode(c.msg).finish());
-   const edit=decoded.protocolMessage;
-   if(i){
-     assert.equal(c.opts.additionalAttributes.edit,'1');
-     assert.equal(edit.key.id,cards[0].opts.messageId);
-     assert.equal(edit.type,sdk.proto.Message.ProtocolMessage.Type.MESSAGE_EDIT);
-   }
-   const card=(edit?.editedMessage||decoded).viewOnceMessage.message.interactiveMessage;
-   assert.ok(card.header.imageMessage);
-   assert.ok(card.body.text.includes(['PENDENTE','EM PROCESSO','FINALIZADO'][i]));
-   const button=JSON.parse(card.nativeFlowMessage.buttons[0].buttonParamsJson);
-   assert.equal(button.copy_code,i===2?'Modelo: DEMO | FMI: ON':'Pedido #1');
-   if(i===2)assert.match(card.body.text,/Modelo: DEMO\nFMI: ON/);
- }
+ await step('done','repetido');
+ assert.equal(cards.length,1);assert.equal(sent.length,3);
+ const sdk=await deps.sdk(),c=cards[0];
+ const decoded=sdk.proto.Message.decode(sdk.proto.Message.encode(c.msg).finish());
+ assert.ok(!decoded.protocolMessage&&!c.opts.additionalAttributes?.edit);
+ const card=decoded.viewOnceMessage.message.interactiveMessage;
+ assert.ok(card.header.imageMessage);
+ assert.match(card.body.text,/PEDIDO #1[\s\S]*FINALIZADO[\s\S]*Modelo: DEMO\nFMI: ON/);
+ const button=JSON.parse(card.nativeFlowMessage.buttons[0].buttonParamsJson);
+ assert.equal(button.copy_code,'Modelo: DEMO | FMI: ON');
+ assert.equal(sent[2].edit.id,'1');assert.equal(sent[2].text,'✅ Pedido #1 concluído. 👇');
+ assert.ok(sent.every(m=>!m.delete));
  assert.equal(load().resultado_entregue,1);assert.equal(socket.ev.listenerCount('messages.update'),0);
 });
 test('/icloud sem confirmação final envia texto e não apaga o aviso',async()=>{
@@ -121,14 +118,28 @@ test('/icloud sem confirmação final envia texto e não apaga o aviso',async()=
  await step('pending');
  socket.relayMessage=async(jid,msg,opts)=>socket.ev.emit('messages.update',[{key:{id:opts.messageId},update:{status:2}}]);
  await step('done','FMI: ON');
- assert.equal(sent.length,1);assert.match(sent[0].text,/FINALIZADO[\s\S]*FMI: ON/);
- assert.ok(!sent[0].edit&&!sent[0].delete);assert.equal(load().resultado_entregue,1);
+ assert.equal(sent.length,2);assert.match(sent[1].text,/FINALIZADO[\s\S]*FMI: ON/);
+ assert.equal(sent[1].edit.id,'1');assert.ok(sent.every(m=>!m.delete));assert.equal(load().resultado_entregue,1);
  assert.equal(socket.ev.listenerCount('messages.update'),0);
 });
-test('/icloud com recusa inicial continua em texto',async()=>{
+test('/icloud rejeitado continua em texto',async()=>{
  const {socket,sent,step}=experiment();
  socket.relayMessage=async()=>{throw Error('offline')};
  await step('pending');await step('processing');await step('failed','Inválido');
  assert.equal(sent.length,3);assert.equal(sent[2].edit.id,'1');assert.match(sent[2].text,/REJEITADO/);
  assert.ok(sent.every(m=>!m.delete));
+});
+test('/icloud sem confirmação não reduz o aviso antes da entrega',async()=>{
+ const {socket,sent,step,load}=experiment();
+ await step('pending');
+ const send=socket.sendMessage;
+ socket.relayMessage=async()=>{assert.equal(sent.length,1);throw Error('falha')};
+ socket.sendMessage=async(jid,m)=>{if(m.edit)throw Error('edição recusada');return send(jid,m)};
+ await step('done','FMI: ON');
+ assert.equal(sent.length,2);assert.match(sent[1].text,/FINALIZADO[\s\S]*FMI: ON/);
+ assert.ok(!sent[1].edit);assert.equal(load().resultado_entregue,1);
+});
+test('/icloud imediato entrega somente o cartão',async()=>{
+ const {cards,sent,step}=experiment();await step('done','OK');
+ assert.equal(cards.length,1);assert.equal(sent.length,0);
 });

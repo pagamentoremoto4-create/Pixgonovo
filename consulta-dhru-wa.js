@@ -66,15 +66,14 @@ async function nativeCopy(socket,jid,body,result,sdk,mentions,id){
   }catch(e){stop();throw e;}
   return envelope.key;
 }
-// Experimento exclusivo do comando /icloud. O recibo comprova transporte,
-// mas não garante que o aplicativo renderizou a edição do cartão.
-async function singleCard({socket,jid,body,copy,phase,id,mentions,key,sdk,timeout}){
+// O WhatsApp pode confirmar uma edição de cartão sem exibi-la.
+// Para /icloud, enviar o resultado em um cartão novo e editar só o aviso de texto.
+async function finalCard({socket,jid,body,copy,id,mentions,sdk,timeout}){
   const media=await sdk.prepareWAMessageMedia({image:await copyHeader()},{upload:socket.waUploadToServer});
   if(!media.imageMessage)throw Error('media');
-  const final=phase==='done';
   const button={name:'cta_copy',buttonParamsJson:JSON.stringify({
-    display_text:final?'📋 Copiar resultado':'📋 Copiar pedido',
-    copy_code:final?copy:'Pedido #'+id
+    display_text:'📋 Copiar resultado',
+    copy_code:copy
   })};
   const interactiveMessage={
     header:{hasMediaAttachment:true,imageMessage:media.imageMessage},
@@ -85,12 +84,7 @@ async function singleCard({socket,jid,body,copy,phase,id,mentions,key,sdk,timeou
   const message={viewOnceMessage:{message:{
     messageContextInfo:{deviceListMetadata:{},deviceListMetadataVersion:2},interactiveMessage
   }}};
-  const content=key?{protocolMessage:{
-    key:{remoteJid:jid,id:key.id,fromMe:true},
-    type:sdk.proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
-    timestampMs:Date.now(),editedMessage:message
-  }}:message;
-  const envelope=sdk.generateWAMessageFromContent(jid,sdk.proto.Message.fromObject(content),{userJid:socket.user?.id});
+  const envelope=sdk.generateWAMessageFromContent(jid,sdk.proto.Message.fromObject(message),{userJid:socket.user?.id});
   const messageId=envelope.key.id;
   const ev=socket.ev;
   if(!ev?.on||!ev.off||!messageId)throw Error('receipts');
@@ -108,12 +102,12 @@ async function singleCard({socket,jid,body,copy,phase,id,mentions,key,sdk,timeou
   });
   try{
     await socket.relayMessage(jid,envelope.message,{
-      messageId,...(key?{additionalAttributes:{edit:'1'}}:{}),
+      messageId,
       additionalNodes:[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},
         content:[{tag:'native_flow',attrs:{name:'mixed',v:'9'}}]}]}]
     });
     const status=await receipt;
-    console.info('ICLOUD_CARTAO',id,phase,key?'editar':'criar',status);
+    console.info('ICLOUD_CARTAO',id,'final',status);
     if(status<3)throw Error('unconfirmed');
     return {...envelope.key,icloudCard:true};
   }finally{
@@ -159,14 +153,11 @@ function create(d){
     const text=body+'\n\n_'+footer+'_';
     const copy=result.replace(/\r?\n+/g,' | ').replace(/[\r\t]/g,' ').trim();
     let sent,edited=false;
-    const single=String(row.comando||'').trim().toLowerCase()==='/icloud';
-    const interactive=single&&key?.icloudCard;
-    const editable=interactive&&key.fromMe&&Date.now()-row.mensagem_enviada_em<840000;
-    if(single&&(!key||editable)&&copy.length<=2048&&body.length<=3500){
+    const icloud=String(row.comando||'').trim().toLowerCase()==='/icloud';
+    const interactive=key?.icloudCard; // Pedidos iniciados na versão anterior.
+    if(icloud&&phase==='done'&&copy.length<=2048&&body.length<=3500){
       try{
-        const ack=await singleCard({socket,jid,body,copy,phase,id,mentions,key,sdk:await d.sdk(),timeout:d.receiptTimeout??5000});
-        if(key)edited=true;
-        else sent=ack;
+        sent=await finalCard({socket,jid,body,copy,id,mentions,sdk:await d.sdk(),timeout:d.receiptTimeout??5000});
       }catch{
         console.warn('ICLOUD_CARTAO_TEXTO',id,phase);
       }
@@ -192,10 +183,12 @@ function create(d){
     if(end){
       console.info('DHRU_WA_RESULTADO',id,phase,sent?.icloudCard?'cartao':edited?'edicao':text.length>3500?'arquivo':'texto');
       if(sent&&key&&!interactive&&sent.id!==key.id){
-        try{await socket.sendMessage(jid,{text:'Pedido #'+id+' • '+phases[phase]+'\nConfira a resposta abaixo.',edit:key});}catch{}
+        const notice=icloud&&phase==='done'?'✅ Pedido #'+id+' concluído. 👇':'Pedido #'+id+' • '+phases[phase]+'\nConfira a resposta abaixo.';
+        try{await socket.sendMessage(jid,{text:notice,edit:key});}
+        catch{console.warn('DHRU_WA_AVISO_NAO_EDITADO',id);}
       }
     }
-    if(!single&&phase==='done'&&copy.length<=2048){
+    if(!icloud&&phase==='done'&&copy.length<=2048){
       // Botão opcional. Uma falha nunca deve repetir ou retirar o resultado.
       try{
         const button=await nativeCopy(socket,jid,'📋 Pedido #'+id+' • Toque para copiar o resultado.',copy,await d.sdk(),mentions,id);
