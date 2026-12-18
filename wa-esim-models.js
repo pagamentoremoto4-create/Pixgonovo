@@ -27,11 +27,11 @@ function shortName(plan){
  const normalized=name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
  return aliases.get(normalized)||name;
 }
-function catalog(groups,model,brl){
+function catalog(groups,model,brl,manual=false){
  const parts=['📱 *COMPRAR eSIM*'],choices={};
  let number=0;
  for(const group of groups){
-  const plans=group.plans.filter(p=>Number(p.qtd)>0);
+  const plans=group.plans.filter(p=>Number(p.qtd)>0||(manual&&p.delivery_mode==='HYBRID'));
   if(!plans.length)continue;
   const title=icon(group.nome)+' *'+(group.nome==='CHIP DE ATIVAÇÃO'?'ATIVAÇÃO':group.nome)+'*';
   const lines=[model==='caixas'?'╭━━ '+title+' ━━━':model==='divisorias'?'━━━ '+title+' ━━━':title];
@@ -44,6 +44,7 @@ function catalog(groups,model,brl){
    const qty=Number(p.qtd);
    const count=qty+(qty===1?' disponível':' disponíveis');
    const label=digit+' *'+name+' — '+price+'*';
+   if(!qty&&manual){lines.push(label+' • 🕓 Entrega manual'+(Number(p.manual_minutes)>0?' em até '+Number(p.manual_minutes)+' min':''));continue;}
    switch(model){
     case 'caixas':lines.push('┃ '+label,'┃ └ ✅ '+count);break;
     case 'compacto':lines.push(label+' • ✅ '+count);break;

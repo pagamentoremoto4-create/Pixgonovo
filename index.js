@@ -1985,6 +1985,7 @@ async function initDB() {
     UNIQUE(operadora_id, nome_plano)
   )`);
 
+  await require('./wa-ai-desk').schema(run);
   await run('CREATE TABLE IF NOT EXISTS wa_ai_stats (at INTEGER, area TEXT, tokens INTEGER)');
   await run('DELETE FROM wa_ai_stats WHERE at<?',[Date.now()-86400000*7]);
   await run(`CREATE TABLE IF NOT EXISTS configs (
@@ -4873,7 +4874,7 @@ const esim38Restock=require('./esim-restock').createEsimRestock({
  stockRows:opcoesDddEsim,connected:()=>!!tgBot,send:(id,text,options,plan)=>cuFX.run('estoque',async()=>publicidadeEsim.reposicao(tgBot,id,text,options,plan,options.parse_mode?[]:await opcoesDddEsim(plan))),
  validateGroup:async id=>{if(!tgBot)throw Error('Telegram desconectado.');const chat=await tgBot.getChat(id);if(!['group','supergroup','channel'].includes(chat.type))throw Error('Selecione um grupo ou canal de avisos.');}
 });
-const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({run,get,all,bulk:esim38Bulk,restock:esim38Restock,
+const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({cancel:apagarSessaoPedido,run,get,all,bulk:esim38Bulk,restock:esim38Restock,
  prepare:async()=>{await esimAfterSales.init();await esimOffers.init();},
  save:salvarSessaoPedido,load:carregarSessaoPedido,price:precoEsimDaRevenda,
  offers:voltarOfertasEsim,available:contarEsimPorDdd,manual:esimPodeManual,postpaid:async c=>await modalidadeEsimRevenda(c)==='POS_PAGO',
@@ -7489,6 +7490,7 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null, a
     return;
   }
 
+  if(aiText && !premiumSelection && /^(?:menu|inicio|sair|cancelar|voltar|meus esims?)$/i.test(textoOriginal))await waAI.reset(numeroNorm,cliente.id);
   if(await tratarEsimAposVenda(from,cliente,textoOriginal))return;
 
   if(premiumSelection){
@@ -7907,7 +7909,7 @@ function comandoSaidaIAWhatsApp(_texto) { return ''; }
   let sess = await carregarSessaoPedido(from);
   if(await heroHandlePixDocument(from,cliente,sess,textoOriginal))return;
   if(aiText && !premiumSelection && (!sess || sess.etapa==='hub_menu' && !/^\d+$/.test(opcao))){
-    if(await waAI.reply(numeroNorm,cliente,textoOriginal,nome).catch(()=>{console.warn('WA_AI falha');return true;}))return;
+    if(await waAI.receive(numeroNorm,cliente,textoOriginal,nome).catch(()=>{console.warn('WA_AI falha');return true;}))return;
   }
 
   if(sess?.etapa==='ui_esim_quantity'){
@@ -12193,7 +12195,7 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
           }
 
           if (msg?.key?.fromMe) {
-            await waAI.manual(msg,numeroConversaMensagemWhatsApp(msg).numero).catch(()=>console.warn('WA_AI pausa indisponível'));
+            await waAI.manual(msg,numeroConversaMensagemWhatsApp(msg).numero,textoMensagemBaileys(msg?.message||{})).catch(()=>console.warn('WA_AI pausa indisponível'));
             const textoEnviado = textoMensagemBaileys(msg?.message || {});
             const acaoAvisos = comandoAvisosAdmin(textoEnviado);
             if (acaoAvisos) console.log(`🛡️ V96 COMANDO ADMIN FROMME [${type || 'sem-type'}] ${sessao.nome}:`, textoEnviado, 'conversa=', jidAlternativo || jidPrincipal);
@@ -12825,7 +12827,7 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
 
           // V90: também funciona na sessão legada enquanto a migração não terminar.
           if (msg?.key?.fromMe) {
-            await waAI.manual(msg,numeroConversaMensagemWhatsApp(msg).numero).catch(()=>console.warn('WA_AI pausa indisponível'));
+            await waAI.manual(msg,numeroConversaMensagemWhatsApp(msg).numero,textoMensagemBaileys(msg?.message||{})).catch(()=>console.warn('WA_AI pausa indisponível'));
             const textoEnviado = textoMensagemBaileys(msg?.message || {});
             if (await tratarComandoAvisosEnviadoPeloAdmin({ socketAtual, msg, texto: textoEnviado })) continue;
             continue;
@@ -17098,6 +17100,13 @@ app.post('/admin/servicos/cancelamento/:id/toggle', async (req, res) => {
 
 // V234 — painel de configuração do menu principal do WhatsApp (somente admin web).
 const waAI=require('./wa-ai').createAI({
+  groups:plans=>esimMenu.groups(plans),
+  release:apagarSessaoPedido,
+  navigate:async(from,c,action)=>{
+    if(action==='mine')return mostrarMeusEsims(from,c);
+    await salvarSessaoPedido(from,{etapa:'hub_menu'});
+    return enviarMenuWhatsApp(from,c,false,true);
+  },
   async openProduct(from,client,choice){
     if(choice.area==='premium')return premium.show(from,client,choice.id);
     if(choice.area==='hero_whatsapp')return heroSmsWaOferta(from,{country:choice.country,service:choice.service},client);

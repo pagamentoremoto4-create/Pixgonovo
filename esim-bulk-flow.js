@@ -129,7 +129,14 @@ function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
    return show(jid,`📦 Pedido #${id}\n📱 ${units[0]?.servico_nome||'eSIM'}`,[...units.map((u,i)=>[[`eSIM ${i+1} de ${units.length} • ${status(u)}`,`esim_after_order_${u.unit_order_id}`]]),[['Meus eSIMs','esim_after_list_0']]]);
   }
   return show(jid,`📦 PEDIDO #${id}\n📱 ${units[0]?.servico_nome||'eSIM'}\n\n`+units.map((u,i)=>`${i+1}️⃣ eSIM ${i+1} de ${units.length} • ${u.status==='CANCELADO'?'Cancelado':u.unit_state==='sent'||u.status==='FINALIZADO'?'QR disponível':u.unit_state==='waiting'?'Aguardando entrega':'Envio em acompanhamento'}`).join('\n')+'\n\n0️⃣ Voltar', [...units.map((u,i)=>[[`eSIM ${i+1} de ${units.length}`,`esim_after_order_${u.unit_order_id}`]]),[['Meus eSIMs','esim_after_list_0']]]);}
- async function message(jid,c,text){const s=await d.load(jid),value=String(text||'').trim().toLowerCase();if(!s?.etapa?.startsWith('esim38_')||['menu','/menu','sair'].includes(value))return false;try{
+ async function message(jid,c,text){const s=await d.load(jid);let value=String(text||'').trim().toLowerCase();if(!s?.etapa?.startsWith('esim38_')||['menu','/menu','sair'].includes(value))return false;try{
+  if(jid.startsWith('wa:')&&['esim38_confirm','esim38_custom','esim38_quantity'].includes(s.etapa)){
+   if(value==='cancelar'&&d.cancel){await d.cancel(jid);await show(jid,'Seleção cancelada. Digite menu para continuar.');return true;}
+   const change=value.match(/^quero (?:só )?(um|uma|dois|duas|[1-9]\d{0,2})(?: unidades?)?$/);
+   if(change){await select(jid,c,s,({um:'1',uma:'1',dois:'2',duas:'2'})[change[1]]||change[1]);return true;}
+   if(s.etapa==='esim38_confirm'&&value==='trocar quantidade')value='alterar quantidade';
+  }
+
   if(s.etapa==='esim38_after_delivery'){
    if(value==='0')await d.main(jid,c);else if(value==='1')await helpBundle(jid,c,s.checkout_key);else if(value==='2')await d.history(jid,c);else if(value==='3')await d.catalog(jid,c);else await show(jid,'Escolha 1, 2, 3 ou 0 para voltar.');return true;
   }
