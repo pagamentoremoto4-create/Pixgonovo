@@ -166,6 +166,35 @@ function matchesTest(phone, sender) {
   return /^55[1-9]\d[6-9]\d{7}$/.test(mobile(full)) &&
     mobile(full) === mobile(sender);
 }
+// Personalize locally, after building the model context.
+function customerName(...sources) {
+  for (const source of sources) {
+    const raw = String(source || '').normalize('NFC').trim();
+    if (/@|https?:|www\.|[\r\n]|\b(?:loja|assist[eê]ncia|ltda|celulares|store|telecom|unlocker|imports|tech|gsm|suporte)\b/iu.test(raw)) continue;
+    const first = raw.replace(/^[\p{Extended_Pictographic}\s\uFE0F]+/u,'').split(/\s+/)[0];
+    if (!/^\p{L}{2,24}(?:[-'’]\p{L}{1,15})?$/u.test(first) ||
+        /^(cliente|usuario|whatsapp|revenda|revendedor|admin|contato|sem|nao|nome|desconhecido|teste|novo|central|undefined|null|user|empresa|bot|numero|visitante|atendimento|meu|minha|sr|sra)$/.test(norm(first))) continue;
+    return first.toLocaleLowerCase('pt-BR').replace(/(^|[-'’])\p{L}/gu, part => part.toLocaleUpperCase('pt-BR'));
+  }
+  return '';
+}
+
+function greet(answer, name, area, text, hasOffers) {
+  if (!name || !answer || answer.toLowerCase().split(/[^\p{L}'’-]+/u).includes(name.toLowerCase())) return answer;
+  if (area === 'esim' && hasOffers) return name + ', encontrei ' +
+    (answer.includes('\n\n') || answer.split('\n').length > 2 ? 'estas opções' : 'esta opção') +
+    ' pra você 👇\n\n' + answer;
+  if (area !== 'geral') return answer;
+  const greeting = /^(bom dia|boa tarde|boa noite|ol[aá]|oi|opa)(?=[\s!.,?]|$)/iu;
+  const simple = /^(?:bom dia|boa tarde|boa noite|ol[aá]|oi+|opa)[\s!.,?]*$/iu;
+  if (simple.test(text.trim())) {
+    const hi = text.trim().match(/^(bom dia|boa tarde|boa noite)/i)?.[0].toLowerCase() || 'Olá';
+    return hi[0].toUpperCase() + hi.slice(1) + ', ' + name + '! 😊 Como posso te ajudar?';
+  }
+  if (greeting.test(answer)) return answer.replace(greeting, '$1, ' + name);
+  return 'Oi, ' + name + '! ' + answer;
+}
+
 function createAI(d) {
   const sent = new Set(),
     active = new Map(),
@@ -225,7 +254,7 @@ function createAI(d) {
     if (reason) console.info('WA_AI BLOQUEIO', reason);
     return !reason;
   }
-  async function reply(n, client, text) {
+  async function reply(n, client, text, profileName = '') {
     if (
       !Number(client.bot_ativo) ||
       !text ||
@@ -242,6 +271,8 @@ function createAI(d) {
       if (!(await allowed(n)) || active.get(n) !== token) return false;
       const settings = await config();
       const pilot = settings.mode === 'test' && matchesTest(settings.phone, n);
+      const name = pilot ? customerName(client.nome, profileName) : '';
+      let hasOffers = false, area;
       const model = pilot ? testModel(settings) : 'gpt-5.4-mini';
       let checkout, transfer = false, expectQuantity = false;
       const now = Date.now(),
@@ -279,6 +310,7 @@ function createAI(d) {
                 key(), model, pilot,
               );
         if (!(await valid())) return true;
+        area = a.area;
         const menu = (await d.menu()).filter((x) => x.ativo);
         const item = menu.find(
           (x) => x.id === (a.area === 'pedido' ? 'conta' : a.area),
@@ -326,6 +358,7 @@ function createAI(d) {
             const list = await offers(d, id, a, choices);
             answer = [list || speech, guide].filter(Boolean).join('\n\n');
             if (pilot && a.area === 'esim' && d.checkout) {
+              hasOffers = Boolean(list);
               answer = list || 'Não encontrei essa opção. Quer tentar outro plano ou DDD?';
               if (list && a.comprar === true) {
                 const [choice] = choices;
@@ -349,7 +382,7 @@ function createAI(d) {
         }
         if (active.get(n) === token && !sensitive.test(clean)) {
           history.set(n, {
-            id, expectQuantity, until: now + 86400000,
+            id, expectQuantity, lastAt: now, until: now + 86400000,
             area: a.area,
             context: [...context, {
               cliente: clean, assunto: a.area,
@@ -375,9 +408,12 @@ function createAI(d) {
           const current = await config();
           if (current.mode !== 'test' || !matchesTest(current.phone,n) || !(await valid())) return true;
           history.delete(n);
+          if (name && (!context.length || context.length >= 3)) checkout.push(name);
           await d.checkout(from, client, ...checkout);
           return true;
         }
+        if (name && (!context.length || now - previous.lastAt >= 1800000))
+          answer = greet(answer, name, area, text, hasOffers);
         await d.send(from, answer);
         if (transfer)
           await d.setConfig(paused(n), String(Date.now() + 1800000));

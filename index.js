@@ -7907,7 +7907,7 @@ function comandoSaidaIAWhatsApp(_texto) { return ''; }
   let sess = await carregarSessaoPedido(from);
   if(await heroHandlePixDocument(from,cliente,sess,textoOriginal))return;
   if(aiText && !premiumSelection && (!sess || sess.etapa==='hub_menu' && !/^\d+$/.test(opcao))){
-    if(await waAI.reply(numeroNorm,cliente,textoOriginal).catch(()=>{console.warn('WA_AI falha');return true;}))return;
+    if(await waAI.reply(numeroNorm,cliente,textoOriginal,nome).catch(()=>{console.warn('WA_AI falha');return true;}))return;
   }
 
   if(sess?.etapa==='ui_esim_quantity'){
@@ -17018,7 +17018,7 @@ app.post('/admin/servicos/cancelamento/:id/toggle', async (req, res) => {
 
 // V234 — painel de configuração do menu principal do WhatsApp (somente admin web).
 const waAI=require('./wa-ai').createAI({
-  checkout:(from,client,plan,ddd,q)=>esim38Flow.begin(from,client,plan,ddd,false,q),
+  checkout:(from,client,plan,ddd,q,name)=>esim38Flow.begin(from,client,plan,ddd,false,q,name),
   getConfig,setConfig,get,run,all,page,escape:safeHtml,brl,premium,
   plans:planosEsimDisponiveis,ddds:opcoesDddEsim,price:precoDaRevenda,
   appCode:heroServiceCode,sms:heroSmsVitrine,vipEnabled:consultaAssinaturaControleAtivo,

@@ -58,7 +58,8 @@ test('pedido da IA abre confirmação com preço atualizado sem cobrar',async()=
     price:()=>26, available:()=>3, postpaid:()=>false,
     save:(jid,s)=>{state=s;}, show:(jid,text)=>{card=text;},
   });
-  await flow.begin('wa:123',{id:7},plan,'71',false,2);
+  await flow.begin('wa:123',{id:7},plan,'71',false,2,'Adriano');
+  assert.match(card,/^Adriano, confira seu pedido/);
   assert.equal(state.etapa,'esim38_confirm');
   assert.equal(state.totalPedido,52);
   assert.match(card,/CONFIRMAR COMPRA/);

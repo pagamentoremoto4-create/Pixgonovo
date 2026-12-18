@@ -208,3 +208,32 @@ test('aceita número isolado só depois de pedir quantidade no piloto',async()=>
   await f.reply('2');
   assert.equal(f.orders.length,1);
 });
+
+test('nome do cadastro prevalece, fica local e não se repete',async()=>{
+  const f=fake('test'), c={...client,nome:'  JOÃO DA SILVA '};
+  await f.ai.reply(n,c,'boa noite','José');
+  assert.match(f.sent[0][1], /^Boa noite, João!/);
+  await f.ai.reply(n,c,'e aí?', 'José');
+  assert.doesNotMatch(f.sent[1][1],/João|José/);
+  assert.doesNotMatch(JSON.stringify(f.calls),/João|JOÃO|José|SILVA/);
+});
+test('usa perfil como alternativa e ignora nomes impróprios',async()=>{
+  for (const profile of ['🌻 ÉRICA Souza','Cliente WhatsApp','Loja Brasil','5511999999999','contato@teste.com','Sem Nome','']){
+    const f=fake('test');
+    await f.ai.reply(n,{...client,nome:'Cliente WhatsApp'},'oi',profile);
+    if(profile.startsWith('🌻')) assert.match(f.sent[0][1],/Olá, Érica!/);
+    else assert.equal(f.sent[0][1],'Olá!');
+  }
+});
+test('nome nas ofertas e confirmação do piloto, modo geral preservado',async()=>{
+  const f=shop(), c={...client,nome:'Adriano Silva'};
+  f.intent.comprar=false;
+  await f.ai.reply(n,c,'tem eSIM?');
+  assert.match(f.sent[0][1],/^Adriano, encontrei esta opção/);
+  const g=shop();
+  await g.ai.reply(n,c,'quero dois');
+  assert.equal(g.orders[0].at(-1),'Adriano');
+  const h=fake();
+  await h.ai.reply(n,c,'boa noite');
+  assert.equal(h.sent[0][1],'Olá!');
+});
