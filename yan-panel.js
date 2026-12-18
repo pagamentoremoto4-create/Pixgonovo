@@ -9,6 +9,7 @@ const allActive=()=>cfg?.ids==='';
 const allowed=k=>!cfg || cfg.modules.includes(k);
 function mount(app,deps,types){
  db=deps;routes=types;
+ require('./premium-view').mount(app);
  app.get(path,async(req,res)=>{
   res.set('Cache-Control','no-store');
   try{
