@@ -77,3 +77,40 @@ test('seletor eSIM independente aceita seis opções e rejeita token ou modelo i
  await save('caixas','bad');assert.equal(f.config.get('wa_esim_model_v1'),'padrao');
  assert.equal(f.config.get(KEY),before);
 });
+
+for(const [mode,saldo,command] of [['wallet',100,'3'],['pix',0,'2'],['postpaid',0,'3']]){
+ test('eSIM WhatsApp altera quantidade sem pagamento no texto e na lista: '+mode,async t=>{
+  const f=await fixture(t);
+  await f.on();
+  const jid='wa:'+PHONE,customer={id:1,saldo},plan={id:7,nome_plano:'Teste'};
+  let text,payments=0;
+  const flow=require('../esim-bulk-flow').createEsimBulkFlow({
+   get:q=>q.includes('revendas')?customer:plan,price:()=>35,available:()=>5,
+   postpaid:()=>mode==='postpaid',load:f.current,save:(_,s)=>f.setContext(s),
+   show:(_,body)=>{text=body;},pix:()=>payments++,bulk:{reserve:()=>payments++}
+  });
+  const reply=value=>flow.message(jid,customer,value);
+  await flow.begin(jid,customer,plan,'71');
+  await reply('1');
+  assert.ok(text.includes(command+'️⃣ 🔄 Alterar quantidade'));
+  assert.equal((await f.ui.text(PHONE,text)).handled,true);
+  const rows=f.rows().filter(r=>r.title.includes('Alterar quantidade'));
+  assert.equal(rows.length,1);
+  const choice=await f.ui.consume({phone:PHONE,text:rows[0].id,sessionId:7});
+  assert.equal(choice.command,command);
+  customer.saldo=saldo?0:100;
+  await reply(choice.command);
+  assert.equal(f.current().etapa,'esim38_quantity');
+  assert.equal(f.current().ddd,'71');
+  assert.equal(f.current().plano.id,7);
+  await reply('4');await reply('3');
+  assert.equal(f.current().totalPedido,105);
+  await reply(mode==='postpaid'?'3':'2');
+  assert.equal(f.current().etapa,'esim38_quantity');
+  await reply('1');await reply('Alterar quantidade');
+  assert.equal(f.current().etapa,'esim38_quantity');
+  await reply('1');await reply('0');
+  assert.equal(f.current().etapa,'esim38_quantity');
+  assert.equal(payments,0);
+ });
+}
