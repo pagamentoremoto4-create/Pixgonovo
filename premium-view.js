@@ -36,15 +36,24 @@ async function deliver(bot,id,key,label,result,active){
  const html=page(label,content(JSON.parse(result)));
  if(html.length>3000000)throw Error('size');
  while(cache.size>=100)cache.delete(cache.keys().next().value);
- cache.set(code,{id,key,html,until:Date.now()+ttl,active});
+ cache.set(code,{id,key,label,html,until:Date.now()+ttl,active});
  setTimeout(()=>cache.delete(code),ttl).unref();
- const url=new URL(base,origin);
- url.hash=code;
- await bot.sendMessage(id,'✅ '+label+' • Consulta concluída\n\nLink válido por 15 minutos. Não compartilhe o link.',{protect_content:true,reply_markup:{inline_keyboard:[
- [{text:'🌐 Visualizar resultado',url:url.href}],
- [{text:'📄 Baixar PDF',callback_data:'ypdf:'+code}],
- [{text:'↩️ Consultas Premium',callback_data:'yvip:menu'}]
+ await bot.sendMessage(id,'✅ Consulta concluída • '+label+'\n\nLink válido por 15 minutos. Não compartilhe o link.',{protect_content:true,reply_markup:{inline_keyboard:[
+ [{text:'🌐 Visualizar resultado',url:link(code),style:'success'}],
+ [{text:'📄 Baixar PDF',callback_data:'ypdf:'+code,style:'primary'}],
+ [{text:'🔄 Nova consulta',callback_data:'yvip:menu'},{text:'🏠 Menu principal',callback_data:'cv_menu'}]
  ]}});
+}
+function link(code){const url=new URL(base,origin);url.hash=code;return url.href;}
+function recent(id,allowed){
+ const list=[];
+ for(const [code,item] of [...cache].reverse()){
+  if(item.id!==String(id)||!allowed(item.key)||!get(code))continue;
+  const time=new Date(item.until-ttl).toLocaleTimeString('pt-BR',{timeZone:'America/Bahia',hour:'2-digit',minute:'2-digit'});
+  list.push([{text:time+' • '+item.label,url:link(code)},{text:'📄 PDF',callback_data:'ypdf:'+code}]);
+  if(list.length===10)break;
+ }
+ return list;
 }
 function mount(app){
  if(process.env.RENDER_SERVICE_ID)setTimeout(async()=>{
@@ -112,4 +121,4 @@ async function pdf(bot,q,make=render){
  }catch{await bot.sendMessage(id,'Não foi possível gerar o PDF. Abra a página e use Imprimir → Salvar como PDF.');}
  finally{printing=false;}
 }
-module.exports={mount,deliver,pdf,content,page};
+module.exports={recent,mount,deliver,pdf,content,page};
