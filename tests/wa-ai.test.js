@@ -133,3 +133,16 @@ test('painel exige token e permite desligar sem chave', async () => {
   assert.equal(JSON.parse(cfg.wa_ai_v1).mode, 'off');
   process.env.OPENAI_API_KEY = 'mock';
 });
+test('teste aceita celular brasileiro com e sem nono dígito e preserva destino', async () => {
+  const short='551198765432', long='5511998765432';
+  for(const [phone,sender] of [[short,long],[long,short],[long.slice(2),short],[short.slice(2),long]]){
+    const f=fake('test');
+    f.cfg.wa_ai_v1=JSON.stringify({mode:'test',phone});
+    await f.reply('oi',sender);
+    assert.equal(f.sent[0][0],'wa:'+sender);
+    for(const other of ['552198765432','551198765433','5511898765432','351198765432']){
+      await f.reply('oi',other);
+    }
+    assert.equal(f.sent.length,1);
+  }
+});

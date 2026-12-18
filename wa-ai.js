@@ -151,6 +151,15 @@ async function offers(d, id, a) {
   }
   return lines.join('\n');
 }
+// Somente para comparar o telefone de teste. Nunca altera a identidade usada em pedidos.
+function matchesTest(phone, sender) {
+  const digits = String(phone || '').replace(/\D/g, '').replace(/^0+/, '');
+  const full = /^\d{10,11}$/.test(digits) ? '55' + digits : digits;
+  if (full === sender) return true;
+  const mobile = value => value.replace(/^(55[1-9]\d)9([6-9]\d{7})$/, '$1$2');
+  return /^55[1-9]\d[6-9]\d{7}$/.test(mobile(full)) &&
+    mobile(full) === mobile(sender);
+}
 function createAI(d) {
   const sent = new Set(),
     active = new Map(),
@@ -202,11 +211,13 @@ function createAI(d) {
   }
   async function allowed(n) {
     const c = await config();
-    return (
-      !!key() &&
-      (c.mode === 'on' || (c.mode === 'test' && c.phone === n)) &&
-      Number(await d.getConfig(paused(n), '0')) < Date.now()
-    );
+    let reason;
+    if (!['on', 'test'].includes(c.mode)) reason = 'DESATIVADA';
+    else if (!key()) reason = 'SEM_CHAVE';
+    else if (c.mode === 'test' && !matchesTest(c.phone, n)) reason = 'OUTRO_NUMERO';
+    else if (Number(await d.getConfig(paused(n), '0')) >= Date.now()) reason = 'PAUSA_HUMANA';
+    if (reason) console.info('WA_AI BLOQUEIO', reason);
+    return !reason;
   }
   async function reply(n, client, text) {
     if (
@@ -320,7 +331,10 @@ function createAI(d) {
           /^API \d+$/.test(e.message) ? e.message : 'falha de atendimento',
         );
       }
-      if (await valid()) await d.send(from, answer);
+      if (await valid()) {
+        await d.send(from, answer);
+        console.info('WA_AI RESPOSTA_ENCAMINHADA');
+      }
       return true;
     } finally {
       if (active.get(n) === token) cancel(n);
@@ -357,7 +371,7 @@ function createAI(d) {
           `<option value="${v}" ${c.mode === v ? 'selected' : ''}>${t}</option>`,
       )
       .join('')}</select>
-    <input name="phone" placeholder="Número de teste com DDI e DDD" value="${d.escape(c.phone || '')}">
+    <input name="phone" placeholder="Número de teste com DDD (Brasil) ou DDI e DDD" value="${d.escape(c.phone || '')}">
     <p>Mensagens de texto elegíveis e contexto recente são enviados à OpenAI. Há cobrança por uso.</p>
     <button>Salvar configuração</button></form></div><div class="card"><h2>Últimas 24 horas</h2>${rows.map((r) => d.escape(r.area) + ' • ' + r.qtd + ' interações • ' + r.tokens + ' tokens').join('<br>') || 'Sem atividade'}</div>`,
           ),

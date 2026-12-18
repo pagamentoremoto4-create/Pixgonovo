@@ -8062,7 +8062,7 @@ ${dhruPromptCampo(fs[0],0,fs.length)}
   sess = sess || await carregarSessaoPedido(from);
   if (!sess) {
     // V121: fora do menu, nenhuma mensagem automática é enviada.
-    console.log('🔇 V121 FORA DO MENU — SILÊNCIO:', numeroNorm, textoOriginal);
+    console.log('🔇 V121 FORA DO MENU — SILÊNCIO', aiText ? 'TEXTO' : 'SEM_TEXTO_ELEGIVEL');
     return;
   }
 
