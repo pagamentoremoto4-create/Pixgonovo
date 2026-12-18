@@ -27,4 +27,19 @@ test('painel, proteção do token, controle de acesso e saldo',async()=>{
  await show();assert.ok(!html.includes(secret));assert.match(html,/<b>17<\/b>/);
  assert.equal(panel.token(),secret);
  await post({body:{csrf,test:'1'}},res);assert.match(url,/msg=ok/);
+
+ await post({body:{...body,ids:'',secret:'',balance:''}},res);
+ await show();assert.match(html,/Todos os assinantes ativos/);
+ assert.equal(yan.rows(92).length,1);
+ const chat={id:92,type:'private'},from={id:92},q={data:'yvip:cpf_pro',from,message:{chat}};
+ const messages=[],bot={answerCallbackQuery:async()=>{},sendMessage:async(id,t)=>{messages.push(t);return {message_id:12}}};
+ await yan.callback(bot,q,async()=>false);
+ assert.match(messages.pop(),/indisponível/);
+ await yan.callback(bot,q,async()=>true);
+ assert.match(messages.pop(),/CPF/);
+ let calls=0;
+ await yan.message(bot,{from,chat,text:'00000000000',reply_to_message:{message_id:12}},async()=>false,async()=>{calls++});
+ assert.equal(calls,0);assert.match(messages.pop(),/expirou/);
+ await post({body:{...body,ids:'91',secret:'',balance:''}},res);
+ assert.equal(yan.rows(92).length,0);
 });
