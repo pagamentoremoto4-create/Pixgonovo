@@ -17043,6 +17043,15 @@ app.post('/admin/servicos/cancelamento/:id/toggle', async (req, res) => {
 
 // V234 — painel de configuração do menu principal do WhatsApp (somente admin web).
 const waAI=require('./wa-ai').createAI({
+  async openProduct(from,client,choice){
+    if(choice.area==='premium')return premium.show(from,client,choice.id);
+    if(choice.area==='hero_whatsapp')return heroSmsWaOferta(from,{country:choice.country,service:choice.service},client);
+    if(choice.area==='servicos'){
+      const service=await get("SELECT s.* FROM servicos_catalogo s JOIN servicos_categorias c ON c.id=s.categoria_id WHERE s.id=? AND s.ativo=1 AND c.ativo=1 AND COALESCE(s.api_provider,'') NOT IN ('PREMIUM','GGSOMA','RENQIS')",[choice.id]);
+      if(service)return iniciarServicoWhatsApp(from,client,service);
+    }
+    return enviarTexto(from,'Esta oferta não está mais disponível.');
+  },
   checkout:(from,client,plan,ddd,q,name)=>esim38Flow.begin(from,client,plan,ddd,false,q,name),
   getConfig,setConfig,get,run,all,page,escape:safeHtml,brl,premium,
   plans:planosEsimDisponiveis,ddds:opcoesDddEsim,price:precoDaRevenda,
