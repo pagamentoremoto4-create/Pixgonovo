@@ -24,11 +24,12 @@ for(const group of [false,true])test('Cartão, edição e cópia '+(group?'grupo
  const result='Modelo: DEMO\nFMI: ON';
  await Promise.all([step('success',result),step('completed',result),step('processing')]);
  assert.equal(sent.length,4);
- const card=sent[2].msg.viewOnceMessage.message.interactiveMessage;
- assert.match(card.body.text,/FINALIZADO/);
+ assert.equal(sent[2].edit.id,'1');assert.ok(sent[2].text.includes(result));assert.match(sent[2].text,/FINALIZADO/);
+ const card=sent[3].msg.viewOnceMessage.message.interactiveMessage;
+ assert.match(card.body.text,/Pedido #1/);
  const btn=card.nativeFlowMessage.buttons[0];
  assert.equal(btn.name,'cta_copy');assert.equal(JSON.parse(btn.buttonParamsJson).copy_code,result);
- assert.equal(sent[3].delete.id,'1');assert.equal(load().resultado_entregue,1);
+ assert.ok(sent.every(m=>!m.delete));assert.equal(load().resultado_entregue,1);
 });
 test('Rejeição edita o aviso',async()=>{
  const {step,sent}=fixture();await step('pending');await step('failed','Inválido');
@@ -45,4 +46,19 @@ test('Conclusão imediata extensa sem cortes',async()=>{
  const {step,sent}=fixture();const text='x'.repeat(6000);
  await step('done',text);await step('pending');assert.equal(sent.length,1);
  assert.equal(sent[0].document.toString(),text);
+});
+test('WhatsApp aceita o botão mas não o exibe: texto permanece na mensagem original',async()=>{
+ const {sent,socket,step,load}=fixture();
+ socket.relayMessage=async()=>{};
+ await step('pending');await step('processing');await step('done','Modelo: DEMO');
+ assert.equal(sent.length,3);assert.equal(sent[2].edit.id,'1');
+ assert.match(sent[2].text,/FINALIZADO[\s\S]+Modelo: DEMO/);
+ assert.ok(sent.every(m=>!m.delete));assert.equal(load().resultado_entregue,1);
+});
+test('Edição e botão recusados: texto avulso completo sem exclusão',async()=>{
+ const {sent,socket,step}=fixture();const send=socket.sendMessage;
+ socket.sendMessage=async(j,m)=>{if(m.edit)throw Error();return send(j,m)};
+ socket.relayMessage=async()=>{throw Error()};
+ await step('pending');await step('completed','FMI: ON');
+ assert.match(sent[1].text,/FINALIZADO[\s\S]+FMI: ON/);assert.ok(sent.every(m=>!m.delete));
 });

@@ -69,10 +69,7 @@ function create(d){
     const body=card(row,phase,result);
     const text=body+'\n\n_'+footer+'_';
     let sent,edited=false;
-    // A alteração de tipo de mensagem pode ser aceita sem renderizar o botão no iPhone.
-    if(phase==='done'&&result.length<=2048&&body.length<=5000){
-      try{sent=await nativeCopy(socket,jid,body,result,await d.sdk(),mentions);}catch{}
-    }
+    // O resultado deve continuar legível mesmo se o cliente descartar o cartão.
     if(!sent&&key&&Date.now()-row.mensagem_enviada_em<840000&&text.length<=3500){
       try{edited=!!(await socket.sendMessage(jid,{text,edit:key,mentions}))?.key;}catch{}
     }
@@ -90,10 +87,18 @@ function create(d){
       await d.run('UPDATE consulta_dhru_execucoes SET mensagem_jid=?,mensagem_key=?,mensagem_enviada_em=?,aviso_processo=? WHERE id=?',
         [jid,JSON.stringify(edited?key:sent),edited?row.mensagem_enviada_em:Date.now(),phase==='processing'?1:0,id]);
     }
-    if(sent&&key&&sent.id!==key.id){
-      try{await socket.sendMessage(jid,{delete:key});}catch{
-        try{await socket.sendMessage(jid,{text:'Pedido #'+id+' • '+phases[phase],edit:key});}catch{}
+    if(end){
+      console.info('DHRU_WA_RESULTADO',id,phase,edited?'edicao':text.length>3500?'arquivo':'texto');
+      if(sent&&key&&sent.id!==key.id){
+        try{await socket.sendMessage(jid,{text:'Pedido #'+id+' • '+phases[phase]+'\nConfira a resposta abaixo.',edit:key});}catch{}
       }
+    }
+    if(phase==='done'&&result.length<=2048){
+      // Botão opcional. Uma falha nunca deve repetir ou retirar o resultado.
+      try{
+        const button=await nativeCopy(socket,jid,'📋 Pedido #'+id+' • Toque para copiar o resultado.',result,await d.sdk(),mentions);
+        console.info('DHRU_WA_BOTAO_ENVIADO',id,button.id?.slice(-6));
+      }catch{console.warn('DHRU_WA_BOTAO_INDISPONIVEL',id);}
     }
     if(end)await d.finish(row,phase);
   }
