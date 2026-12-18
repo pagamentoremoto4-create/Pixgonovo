@@ -8,7 +8,7 @@ function fixture(group=false,command='/check'){
  INSERT INTO consulta_dhru_execucoes(id,cliente_jid,entrada,nome_exibicao,status) VALUES(1,'12345678901@s.whatsapp.net','{"IMEI/Serial Number":"DEMO"}','ICLOUD','ENVIANDO')`);
  if(group)db.exec("UPDATE consulta_dhru_execucoes SET grupo_whatsapp='123@g.us'");
  db.exec("ALTER TABLE consulta_dhru_execucoes ADD COLUMN comando TEXT");
- db.prepare("UPDATE consulta_dhru_execucoes SET comando=?").run(command);
+ db.prepare("UPDATE consulta_dhru_execucoes SET comando=?,nome_exibicao=?").run(command,command.slice(1).toUpperCase());
  const sent=[],load=()=>db.prepare('SELECT * FROM consulta_dhru_execucoes').get();
  const socket={ev:new (require('node:events').EventEmitter)(),
  async waUploadToServer(){return {mediaUrl:'https://example.invalid/header',directPath:'/header'}},user:{id:'11111111111@s.whatsapp.net'},
@@ -19,20 +19,11 @@ function fixture(group=false,command='/check'){
  const {update}=create(deps);
  return {deps,sent,load,socket,step:(status,result)=>update(1,{status,result,uuid:'test'})};
 }
-for(const group of [false,true])test('Cartão, edição e cópia '+(group?'grupo':'privado'),async()=>{
- const {step,sent,load}=fixture(group);
- await step('pending');await step('processing');await step('processing');
- assert.match(sent[0].text,/PENDENTE/);assert.doesNotMatch(sent[0].text,/\{/);
- assert.equal(sent[1].edit.id,'1');assert.match(sent[1].text,/EM PROCESSO/);
- const result='Modelo: DEMO\nFMI: ON';
- await Promise.all([step('success',result),step('completed',result),step('processing')]);
- assert.equal(sent.length,4);
- assert.equal(sent[2].edit.id,'1');assert.ok(sent[2].text.includes(result));assert.match(sent[2].text,/FINALIZADO/);
- const card=sent[3].msg.viewOnceMessage.message.interactiveMessage;
- assert.match(card.body.text,/Pedido #1/);
- const btn=card.nativeFlowMessage.buttons[0];
- assert.equal(btn.name,'cta_copy');assert.equal(JSON.parse(btn.buttonParamsJson).copy_code,'Modelo: DEMO | FMI: ON');
- assert.ok(card.header.hasMediaAttachment&&card.header.imageMessage);
+test('Eventos simultâneos entregam somente um cartão final',async()=>{
+ const {step,sent,cards,load}=experiment(false,'/check');
+ await step('pending');
+ await Promise.all([step('success','OK'),step('completed','OK'),step('processing')]);
+ assert.equal(cards.length,1);assert.equal(sent.length,2);
  assert.ok(sent.every(m=>!m.delete));assert.equal(load().resultado_entregue,1);
 });
 test('Rejeição edita o aviso',async()=>{
@@ -67,14 +58,14 @@ test('Edição e botão recusados: texto avulso completo sem exclusão',async()=
  assert.match(sent[1].text,/FINALIZADO[\s\S]+FMI: ON/);assert.ok(sent.every(m=>!m.delete));
 });
 test('Botão acompanha só a confirmação da própria mensagem',async()=>{
- const {socket,step}=fixture();
- let messageId;
- socket.relayMessage=async(_,msg,opt)=>{messageId=opt.messageId};
+ const {socket,step,sent}=fixture();
+ socket.relayMessage=async(_,msg,opt)=>{
+   const ack=(id,status)=>socket.ev.emit('messages.update',[{key:{id},update:{status}}]);
+   ack('outro',3);ack(opt.messageId,2);
+   setImmediate(()=>ack(opt.messageId,3));
+ };
  await step('done','FMI: ON');
- const ack=(id,status)=>socket.ev.emit('messages.update',[{key:{id},update:{status}}]);
- ack('outro',3);ack(messageId,2);
- assert.equal(socket.ev.listenerCount('messages.update'),1);
- ack(messageId,3);
+ assert.equal(sent.length,0);
  assert.equal(socket.ev.listenerCount('messages.update'),0);
 });
 test('Falha no upload do cabeçalho preserva o resultado',async()=>{
@@ -84,16 +75,17 @@ test('Falha no upload do cabeçalho preserva o resultado',async()=>{
  assert.equal(sent.length,2);assert.match(sent[1].text,/Modelo: DEMO/);
  assert.equal(load().resultado_entregue,1);assert.equal(socket.ev.listenerCount('messages.update'),0);
 });
-function experiment(group=false){
- const f=fixture(group,'/icloud'),cards=[];
+function experiment(group=false,command='/icloud'){
+ const f=fixture(group,command),cards=[];
  f.socket.relayMessage=async(jid,msg,opts)=>{
    cards.push({jid,msg,opts});
    f.socket.ev.emit('messages.update',[{key:{id:opts.messageId,remoteJid:jid},update:{status:3}}]);
  };
  return {...f,cards};
 }
-for(const group of [true,false])test('/icloud edita só o aviso e entrega um cartão final, inclusive após reinício '+group,async()=>{
- const {cards,sent,step,deps,load,socket}=experiment(group);
+for(const command of ['/check','/xiaomi','/converter','/blacklist','/icloud','/simlock','/tmobile','/tcheck','/teste','/icloud1'])
+for(const group of [true,false])test(command+' edita só o aviso e entrega um cartão final, inclusive após reinício '+group,async()=>{
+ const {cards,sent,step,deps,load,socket}=experiment(group,command);
  await step('pending');await step('processing');await step('processing');
  assert.equal(cards.length,0);
  assert.match(sent[0].text,/PENDENTE/);assert.match(sent[1].text,/EM PROCESSO/);
@@ -106,6 +98,8 @@ for(const group of [true,false])test('/icloud edita só o aviso e entrega um car
  assert.ok(!decoded.protocolMessage&&!c.opts.additionalAttributes?.edit);
  const card=decoded.viewOnceMessage.message.interactiveMessage;
  assert.ok(card.header.imageMessage);
+ assert.ok(card.body.text.includes('Serviço: '+command.slice(1).toUpperCase()));
+ assert.equal(card.nativeFlowMessage.buttons[0].name,'cta_copy');
  assert.match(card.body.text,/PEDIDO #1[\s\S]*FINALIZADO[\s\S]*Modelo: DEMO\nFMI: ON/);
  const button=JSON.parse(card.nativeFlowMessage.buttons[0].buttonParamsJson);
  assert.equal(button.copy_code,'Modelo: DEMO | FMI: ON');

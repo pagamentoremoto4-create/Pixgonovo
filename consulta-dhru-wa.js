@@ -33,41 +33,8 @@ async function copyHeader(){
   )).jpeg().toBuffer();
   return banner;
 }
-function observeButton(socket,key,id){
-  const ev=socket.ev;
-  if(!ev?.on||!ev.off)return ()=>{};
-  const stop=()=>{clearTimeout(timer);ev.off('messages.update',onUpdate);};
-  function onUpdate(items){
-    for(const item of items||[]){
-      if(item.key?.id!==key.id||/:\d+@/.test(item.key.remoteJid||''))continue;
-      const status=item.update?.status;
-      if(status===0||status>=3){
-        console.info('DHRU_WA_BOTAO_STATUS',id,status);
-        stop();return;
-      }
-    }
-  }
-  const timer=setTimeout(()=>{stop();console.info('DHRU_WA_BOTAO_SEM_CONFIRMACAO',id);},30000);
-  timer.unref?.();
-  ev.on('messages.update',onUpdate);
-  return stop;
-}
-async function nativeCopy(socket,jid,body,result,sdk,mentions,id){
-  const media=await sdk.prepareWAMessageMedia({image:await copyHeader()},{upload:socket.waUploadToServer});
-  if(!media.imageMessage)throw Error('Cabeçalho indisponível');
-  const button={name:'cta_copy',buttonParamsJson:JSON.stringify({display_text:'📋 Copiar resultado',copy_code:result})};
-  const interactiveMessage={header:{hasMediaAttachment:true,imageMessage:media.imageMessage},body:{text:body},footer:{text:footer},
-    ...(mentions.length?{contextInfo:{mentionedJid:mentions}}:{}),nativeFlowMessage:{buttons:[button],messageParamsJson:'{}'}};
-  const content={viewOnceMessage:{message:{messageContextInfo:{deviceListMetadata:{},deviceListMetadataVersion:2},interactiveMessage}}};
-  const envelope=sdk.generateWAMessageFromContent(jid,sdk.proto.Message.fromObject(content),{userJid:socket.user?.id});
-  const stop=observeButton(socket,envelope.key,id);
-  try{await socket.relayMessage(jid,envelope.message,{messageId:envelope.key.id,additionalNodes:[
-    {tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{name:'mixed',v:'9'}}]}]}]});
-  }catch(e){stop();throw e;}
-  return envelope.key;
-}
 // O WhatsApp pode confirmar uma edição de cartão sem exibi-la.
-// Para /icloud, enviar o resultado em um cartão novo e editar só o aviso de texto.
+// Enviar o resultado em um cartão novo e editar só o aviso de texto.
 async function finalCard({socket,jid,body,copy,id,mentions,sdk,timeout}){
   const media=await sdk.prepareWAMessageMedia({image:await copyHeader()},{upload:socket.waUploadToServer});
   if(!media.imageMessage)throw Error('media');
@@ -107,9 +74,9 @@ async function finalCard({socket,jid,body,copy,id,mentions,sdk,timeout}){
         content:[{tag:'native_flow',attrs:{name:'mixed',v:'9'}}]}]}]
     });
     const status=await receipt;
-    console.info('ICLOUD_CARTAO',id,'final',status);
+    console.info('DHRU_WA_CARTAO',id,'final',status);
     if(status<3)throw Error('unconfirmed');
-    return {...envelope.key,icloudCard:true};
+    return {...envelope.key,finalCard:true};
   }finally{
     clearTimeout(timer);
     ev.off('messages.update',onUpdate);
@@ -153,13 +120,12 @@ function create(d){
     const text=body+'\n\n_'+footer+'_';
     const copy=result.replace(/\r?\n+/g,' | ').replace(/[\r\t]/g,' ').trim();
     let sent,edited=false;
-    const icloud=String(row.comando||'').trim().toLowerCase()==='/icloud';
     const interactive=key?.icloudCard; // Pedidos iniciados na versão anterior.
-    if(icloud&&phase==='done'&&copy.length<=2048&&body.length<=3500){
+    if(phase==='done'&&copy.length<=2048&&body.length<=3500){
       try{
         sent=await finalCard({socket,jid,body,copy,id,mentions,sdk:await d.sdk(),timeout:d.receiptTimeout??5000});
       }catch{
-        console.warn('ICLOUD_CARTAO_TEXTO',id,phase);
+        console.warn('DHRU_WA_CARTAO_TEXTO',id,phase);
       }
     }
     // O resultado deve continuar legível mesmo se o cliente descartar o cartão.
@@ -181,19 +147,12 @@ function create(d){
         [jid,JSON.stringify(edited?key:sent),edited?row.mensagem_enviada_em:Date.now(),phase==='processing'?1:0,id]);
     }
     if(end){
-      console.info('DHRU_WA_RESULTADO',id,phase,sent?.icloudCard?'cartao':edited?'edicao':text.length>3500?'arquivo':'texto');
+      console.info('DHRU_WA_RESULTADO',id,phase,sent?.finalCard?'cartao':edited?'edicao':text.length>3500?'arquivo':'texto');
       if(sent&&key&&!interactive&&sent.id!==key.id){
-        const notice=icloud&&phase==='done'?'✅ Pedido #'+id+' concluído. 👇':'Pedido #'+id+' • '+phases[phase]+'\nConfira a resposta abaixo.';
+        const notice=phase==='done'?'✅ Pedido #'+id+' concluído. 👇':'Pedido #'+id+' • '+phases[phase]+'\nConfira a resposta abaixo.';
         try{await socket.sendMessage(jid,{text:notice,edit:key});}
         catch{console.warn('DHRU_WA_AVISO_NAO_EDITADO',id);}
       }
-    }
-    if(!icloud&&phase==='done'&&copy.length<=2048){
-      // Botão opcional. Uma falha nunca deve repetir ou retirar o resultado.
-      try{
-        const button=await nativeCopy(socket,jid,'📋 Pedido #'+id+' • Toque para copiar o resultado.',copy,await d.sdk(),mentions,id);
-        console.info('DHRU_WA_BOTAO_ENVIADO',id,button.id?.slice(-6));
-      }catch{console.warn('DHRU_WA_BOTAO_INDISPONIVEL',id);}
     }
     if(end)await d.finish(row,phase);
   }
