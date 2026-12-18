@@ -17018,6 +17018,7 @@ app.post('/admin/servicos/cancelamento/:id/toggle', async (req, res) => {
 
 // V234 — painel de configuração do menu principal do WhatsApp (somente admin web).
 const waAI=require('./wa-ai').createAI({
+  checkout:(from,client,plan,ddd,q)=>esim38Flow.begin(from,client,plan,ddd,false,q),
   getConfig,setConfig,get,run,all,page,escape:safeHtml,brl,premium,
   plans:planosEsimDisponiveis,ddds:opcoesDddEsim,price:precoDaRevenda,
   appCode:heroServiceCode,sms:heroSmsVitrine,vipEnabled:consultaAssinaturaControleAtivo,

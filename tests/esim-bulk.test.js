@@ -49,3 +49,19 @@ test('hybrid without QR offers manual checkout on both channels and supports bac
   assert.equal(f.sessions.get(jid).etapa,'esim38_quantity');
  }
 });
+
+test('pedido da IA abre confirmação com preço atualizado sem cobrar',async()=>{
+  let state,card;
+  const plan={id:9,nome_plano:'Claro 20GB'};
+  const flow=require('../esim-bulk-flow').createEsimBulkFlow({
+    get:q=>q.includes('revendas')?{saldo:100}:plan,
+    price:()=>26, available:()=>3, postpaid:()=>false,
+    save:(jid,s)=>{state=s;}, show:(jid,text)=>{card=text;},
+  });
+  await flow.begin('wa:123',{id:7},plan,'71',false,2);
+  assert.equal(state.etapa,'esim38_confirm');
+  assert.equal(state.totalPedido,52);
+  assert.match(card,/CONFIRMAR COMPRA/);
+  await flow.begin('wa:123',{id:7},plan,'71');
+  assert.equal(state.etapa,'esim38_quantity');
+});

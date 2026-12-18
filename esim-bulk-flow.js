@@ -5,9 +5,9 @@ const safeQty=n=>validQuantity(n,Number.MAX_SAFE_INTEGER);
 const money=n=>Number(n).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
  async function show(jid,text,buttons,messageId){return d.show(jid,text,buttons,messageId);}
- async function begin(jid,customer,plan,ddd='',withBanner=false){
+ async function begin(jid,customer,plan,ddd='',withBanner=false,quantity=null){
   const fresh=await d.get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[plan.id]);if(!fresh)throw Error('Plano indisponível.');
-  return select(jid,customer,{plano:fresh,ddd:String(ddd||''),quantidade:1,esim38Key:'bulk38:'+crypto.randomUUID()},'back',undefined,withBanner);
+  return select(jid,customer,{plano:fresh,ddd:String(ddd||''),quantidade:1,esim38Key:'bulk38:'+crypto.randomUUID()},quantity===null?'back':String(quantity),undefined,withBanner);
  }
  async function select(jid,c,s,action,messageId,withBanner=false){
   const p=await d.get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[s.plano.id]);

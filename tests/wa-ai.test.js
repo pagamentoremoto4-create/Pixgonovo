@@ -146,3 +146,65 @@ test('teste aceita celular brasileiro com e sem nono dígito e preserva destino'
     assert.equal(f.sent.length,1);
   }
 });
+
+function shop(mode='test') {
+  const f=fake(mode);
+  f.orders=[];
+  f.plan={id:9,nome_plano:'Claro 20GB',preco_revenda:25};
+  f.intent={area:'esim',operadora:'Claro',termo:'20 GB',ddd:'71',comprar:true,quantidade:2};
+  Object.assign(f.d,{
+    plans:()=>[f.plan], ddds:()=>[{ddd:'71',qtd:3}], brl:String,
+    checkout:(...args)=>f.orders.push(args),
+    understand:(input,key,model)=>{f.calls.push({input,model});return f.intent;},
+  });
+  return f;
+}
+test('teste GPT-5.4 mantém oferta e só encaminha compra explícita',async()=>{
+  const f=shop();
+  f.intent.comprar=false;
+  await f.reply('qnt ta clro 20gb 71?');
+  assert.equal(f.orders.length,0);
+  assert.equal(f.calls[0].model,'gpt-5.4');
+  f.intent.comprar=true;
+  await f.reply('qro dois');
+  assert.match(f.calls[1].input.context[0].resposta,/Claro 20GB/);
+  assert.deepEqual(f.orders,[['wa:'+n,client,f.plan,'71',2]]);
+});
+test('modo geral conserva mini e menu, teste permite 5.5',async()=>{
+  const f=shop('on');
+  await f.reply('quero dois');
+  assert.equal(f.calls[0].model,'gpt-5.4-mini');
+  assert.match(f.sent[0][1],/menu/);
+  assert.equal(f.orders.length,0);
+  f.cfg.wa_ai_v1=JSON.stringify({phone:n,mode:'test',testModel:'gpt-5.5'});
+  await f.reply('quero dois');
+  assert.equal(f.calls[1].model,'gpt-5.5');
+});
+test('não abre confirmação ambígua ou sem estoque',async()=>{
+  for(const patch of [{ddd:''},{quantidade:0},{quantidade:4},{ddd:'11'}]){
+    const f=shop();
+    Object.assign(f.intent,patch);
+    await f.reply('quero comprar');
+    assert.equal(f.orders.length,0);
+  }
+  const f=shop();
+  f.d.plans=()=>[f.plan,{...f.plan,id:10}];
+  await f.reply('quero dois');
+  assert.equal(f.orders.length,0);
+});
+test('pedido de humano no piloto pausa respostas',async()=>{
+  const f=shop();
+  await f.reply('quero atendente');
+  await f.reply('oi');
+  assert.equal(f.alerts.length,1);
+  assert.equal(f.sent.length,1);
+});
+test('aceita número isolado só depois de pedir quantidade no piloto',async()=>{
+  const f=shop();
+  assert.equal(await f.reply('2'),false);
+  f.intent.quantidade=0;
+  await f.reply('quero comprar');
+  f.intent.quantidade=2;
+  await f.reply('2');
+  assert.equal(f.orders.length,1);
+});
