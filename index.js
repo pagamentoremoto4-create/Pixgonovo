@@ -9117,7 +9117,7 @@ async function iniciarTelegram() {
   await consultaVipAdmin.init();
   await consultaVipCards.init();await consultaVipResult.init();await consulta47Delivery.init();consultaPdf47.prune();
   setTimeout(()=>consultaPdf47.check().then(ok=>console.log('CV47_PDF_OPERATIONAL',ok)).catch(()=>console.log('CV47_PDF_OPERATIONAL false')),10000).unref();
-  if(!consulta47Timer)consulta47Timer=setInterval(()=>{consulta47Delivery.tick().catch(()=>{});consulta47DhruRecover().catch(()=>{});if(consultaVipBotStatus==='CONECTADO')consultaVipCards.refresh().catch(()=>{});},15000).unref();
+  if(!consulta47Timer)consulta47Timer=setInterval(()=>{consulta47Delivery.tick().catch(()=>{});consulta47DhruRecover().catch(()=>{});if(consultaVipBotStatus==='CONECTADO')consultaVipCards.refresh(consultaEmMemoria?.id || -1).catch(e=>console.error("CONSULTAVIP refresh",e.code||"erro"));},15000).unref();
   await consultaVipCampaign.init();
   await consultaVipAdverts.init();
   if(await getConfig('consultavip44_pix_all','0')!=='1'){let visual={};try{visual=JSON.parse(await getConfig('whatsapp_menu_visual_v1','{}'));}catch(_){}await setConfig('whatsapp_menu_visual_v1',JSON.stringify({...visual,pixMode:'all'}));await setConfig('consultavip44_pix_all','1');}
@@ -13530,12 +13530,29 @@ async function consultaTratarTextoRespostaTelegram(texto,messageId='',opcoes={})
   ativo.processandoResultado=true;
   if(consultaPollingTimer){ clearInterval(consultaPollingTimer); consultaPollingTimer=null; }
   const semResultado=consultaRespostaSemResultado(texto);
+  try {
   await consultaVipTech.init();
   if(!link)await run('INSERT OR REPLACE INTO consultavip44_results(id,body) VALUES(?,?)',[ativo.id,consultaLimparTextoYan(texto)]);
   await run(`UPDATE consultas_assinatura SET status='RESULTADO_RECEBIDO',resultado_url=?,telegram_message_id=?,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,[link||'',messageId,ativo.id]);
   if(['WHATSAPP_PRIVADO','TELEGRAM'].includes(ativo.canal)){
     const failed=/erro ao (?:realizar|processar)|falha ao (?:realizar|processar)|consulta (?:rejeitada|cancelada)/i.test(String(texto));
     await consulta47Delivery.enqueue(ativo,texto,link,semResultado,failed);
+  }
+  } catch (err) {
+    if (ativo.canal !== 'TELEGRAM' || consultaEmMemoria !== ativo) throw err;
+    console.error('CONSULTAVIP persistencia', ativo.id, err.code || 'erro');
+    if((ativo.tentativasPersistencia=(ativo.tentativasPersistencia||0)+1)>=3)
+      return consultaFalhar(ativo.id,new Error('Falha ao salvar resposta'));
+    ativo.processandoResultado=false;
+    consultaTelegramIniciarPolling();
+    if(consultaTimeoutTimer)clearTimeout(consultaTimeoutTimer);
+    consultaTimeoutTimer=setTimeout(()=>{
+      if(consultaEmMemoria===ativo && !ativo.processandoResultado)
+        consultaFalhar(ativo.id,new Error('Falha ao salvar resposta')).catch(()=>{});
+    },30000);
+    return;
+  }
+  if(['WHATSAPP_PRIVADO','TELEGRAM'].includes(ativo.canal)){
     if(consultaTimeoutTimer){clearTimeout(consultaTimeoutTimer);consultaTimeoutTimer=null;}
     if(consultaPollingTimer){clearInterval(consultaPollingTimer);consultaPollingTimer=null;}
     if(consultaEmMemoria?.id===ativo.id)consultaEmMemoria=null;

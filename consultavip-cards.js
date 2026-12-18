@@ -22,7 +22,18 @@ function create(d){let ready;const drafts=new Map(),locks=new Set(),edits=new Ma
  const claim=await d.run('INSERT OR IGNORE INTO consultavip47_retries(kind,source_id,uid) VALUES(?,?,?)',[kind,id,uid]);if(!claim.changes){const existing=await d.get('SELECT child_id FROM consultavip47_retries WHERE kind=? AND source_id=?',[kind,id]);await bot().sendMessage(uid,existing?.child_id?'A nova tentativa já foi criada: #'+existing.child_id+'. Confira o andamento.':'A tentativa está em conferência. Não envie novamente.',{reply_markup:none});return true;}
  try{await d.retry(kind,row,uid,async child=>{await d.run("UPDATE consultavip47_retries SET child_id=?,state='created' WHERE kind=? AND source_id=?",[child,kind,id]);await retire(q.message);});}finally{await d.run("DELETE FROM consultavip47_retries WHERE kind=? AND source_id=? AND child_id IS NULL",[kind,id]);}
  return true;}finally{locks.delete(key);}}
- async function refresh(){await init();const rows=await d.all("SELECT kind,request_id,phase FROM consultavip47_cards WHERE COALESCE(message_id,'')<>'' AND shown_phase<>phase ORDER BY updated_at LIMIT 10");for(const row of rows)await update(row.kind,row.request_id,row.phase);}
+ async function refresh(activeId){await init();
+ if(Number.isInteger(activeId)){
+  // Um pedido sem sessão após reinício exige conferência. Nunca reenviar aqui.
+  await d.run(`UPDATE consultavip47_cards SET phase='uncertain',updated_at=CURRENT_TIMESTAMP
+    WHERE kind='y' AND phase IN ('sending','processing') AND request_id<>?
+    AND updated_at <= datetime('now','-3 minutes')
+    AND NOT EXISTS (SELECT 1 FROM consultavip47_deliveries WHERE id=request_id)
+    AND EXISTS (SELECT 1 FROM consultas_assinatura WHERE id=request_id
+      AND cliente_jid='tg:' || consultavip47_cards.uid
+      AND status IN ('ENVIANDO_TELEGRAM','AGUARDANDO_RESULTADO','RESULTADO_RECEBIDO','ERRO'))`,[activeId]);
+ }
+ const rows=await d.all("SELECT kind,request_id,phase FROM consultavip47_cards WHERE COALESCE(message_id,'')<>'' AND shown_phase<>phase ORDER BY updated_at LIMIT 10");for(const row of rows)await update(row.kind,row.request_id,row.phase);}
  return {init,retire,prompt,cancel,open,update,result,callback,actions,none,refresh};
 }
 module.exports={create,actions,text,none};
