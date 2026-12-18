@@ -8,7 +8,8 @@ function fixture(group=false){
  INSERT INTO consulta_dhru_execucoes(id,cliente_jid,entrada,nome_exibicao,status) VALUES(1,'12345678901@s.whatsapp.net','{"IMEI/Serial Number":"DEMO"}','ICLOUD','ENVIANDO')`);
  if(group)db.exec("UPDATE consulta_dhru_execucoes SET grupo_whatsapp='123@g.us'");
  const sent=[],load=()=>db.prepare('SELECT * FROM consulta_dhru_execucoes').get();
- const socket={user:{id:'11111111111@s.whatsapp.net'},
+ const socket={ev:new (require('node:events').EventEmitter)(),
+ async waUploadToServer(){return {mediaUrl:'https://example.invalid/header',directPath:'/header'}},user:{id:'11111111111@s.whatsapp.net'},
  async sendMessage(jid,msg){sent.push(msg);return {key:{remoteJid:jid,id:String(sent.length),fromMe:true}}},
  async relayMessage(jid,msg){sent.push({jid,msg})}};
  const deps={load,run:(s,a)=>db.prepare(s).run(...a),format:x=>x,reason:x=>x,finish:()=>{},
@@ -28,7 +29,8 @@ for(const group of [false,true])test('Cartão, edição e cópia '+(group?'grupo
  const card=sent[3].msg.viewOnceMessage.message.interactiveMessage;
  assert.match(card.body.text,/Pedido #1/);
  const btn=card.nativeFlowMessage.buttons[0];
- assert.equal(btn.name,'cta_copy');assert.equal(JSON.parse(btn.buttonParamsJson).copy_code,result);
+ assert.equal(btn.name,'cta_copy');assert.equal(JSON.parse(btn.buttonParamsJson).copy_code,'Modelo: DEMO | FMI: ON');
+ assert.ok(card.header.hasMediaAttachment&&card.header.imageMessage);
  assert.ok(sent.every(m=>!m.delete));assert.equal(load().resultado_entregue,1);
 });
 test('Rejeição edita o aviso',async()=>{
@@ -61,4 +63,22 @@ test('Edição e botão recusados: texto avulso completo sem exclusão',async()=
  socket.relayMessage=async()=>{throw Error()};
  await step('pending');await step('completed','FMI: ON');
  assert.match(sent[1].text,/FINALIZADO[\s\S]+FMI: ON/);assert.ok(sent.every(m=>!m.delete));
+});
+test('Botão acompanha só a confirmação da própria mensagem',async()=>{
+ const {socket,step}=fixture();
+ let messageId;
+ socket.relayMessage=async(_,msg,opt)=>{messageId=opt.messageId};
+ await step('done','FMI: ON');
+ const ack=(id,status)=>socket.ev.emit('messages.update',[{key:{id},update:{status}}]);
+ ack('outro',3);ack(messageId,2);
+ assert.equal(socket.ev.listenerCount('messages.update'),1);
+ ack(messageId,3);
+ assert.equal(socket.ev.listenerCount('messages.update'),0);
+});
+test('Falha no upload do cabeçalho preserva o resultado',async()=>{
+ const {socket,step,sent,load}=fixture();
+ socket.waUploadToServer=async()=>{throw Error('offline')};
+ await step('pending');await step('done','Modelo: DEMO');
+ assert.equal(sent.length,2);assert.match(sent[1].text,/Modelo: DEMO/);
+ assert.equal(load().resultado_entregue,1);assert.equal(socket.ev.listenerCount('messages.update'),0);
 });

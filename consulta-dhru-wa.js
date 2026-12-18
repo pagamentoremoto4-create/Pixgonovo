@@ -22,14 +22,48 @@ function card(row,phase,result){
     '📋 *PEDIDO #'+row.id+'*\n🔐 Serviço: '+name+(field?'\n🔎 '+field:''),
     phases[phase],result].filter(Boolean).join('\n\n');
 }
-async function nativeCopy(socket,jid,body,result,sdk,mentions){
+// Cabeçalho fixo, sem informações da consulta ou do cliente.
+let banner;
+async function copyHeader(){
+  if(!banner)banner=await require('sharp')(Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="108" viewBox="0 0 600 108">'+
+    '<rect width="600" height="108" fill="#0b2033"/><g fill="none" stroke="#5ae0bd" stroke-width="5" stroke-linejoin="round">'+
+    '<rect x="275" y="22" width="40" height="51" rx="6"/><rect x="287" y="35" width="40" height="51" rx="6" fill="#0b2033"/>'+
+    '<path d="M296 60l8 8 14-17M64 54h181m110 0h181"/></g></svg>'
+  )).jpeg().toBuffer();
+  return banner;
+}
+function observeButton(socket,key,id){
+  const ev=socket.ev;
+  if(!ev?.on||!ev.off)return ()=>{};
+  const stop=()=>{clearTimeout(timer);ev.off('messages.update',onUpdate);};
+  function onUpdate(items){
+    for(const item of items||[]){
+      if(item.key?.id!==key.id||/:\d+@/.test(item.key.remoteJid||''))continue;
+      const status=item.update?.status;
+      if(status===0||status>=3){
+        console.info('DHRU_WA_BOTAO_STATUS',id,status);
+        stop();return;
+      }
+    }
+  }
+  const timer=setTimeout(()=>{stop();console.info('DHRU_WA_BOTAO_SEM_CONFIRMACAO',id);},30000);
+  timer.unref?.();
+  ev.on('messages.update',onUpdate);
+  return stop;
+}
+async function nativeCopy(socket,jid,body,result,sdk,mentions,id){
+  const media=await sdk.prepareWAMessageMedia({image:await copyHeader()},{upload:socket.waUploadToServer});
+  if(!media.imageMessage)throw Error('Cabeçalho indisponível');
   const button={name:'cta_copy',buttonParamsJson:JSON.stringify({display_text:'📋 Copiar resultado',copy_code:result})};
-  const interactiveMessage={header:{hasMediaAttachment:false},body:{text:body},footer:{text:footer},
-    contextInfo:{mentionedJid:mentions},nativeFlowMessage:{buttons:[button],messageParamsJson:'{}'}};
+  const interactiveMessage={header:{hasMediaAttachment:true,imageMessage:media.imageMessage},body:{text:body},footer:{text:footer},
+    ...(mentions.length?{contextInfo:{mentionedJid:mentions}}:{}),nativeFlowMessage:{buttons:[button],messageParamsJson:'{}'}};
   const content={viewOnceMessage:{message:{messageContextInfo:{deviceListMetadata:{},deviceListMetadataVersion:2},interactiveMessage}}};
   const envelope=sdk.generateWAMessageFromContent(jid,sdk.proto.Message.fromObject(content),{userJid:socket.user?.id});
-  await socket.relayMessage(jid,envelope.message,{messageId:envelope.key.id,additionalNodes:[
+  const stop=observeButton(socket,envelope.key,id);
+  try{await socket.relayMessage(jid,envelope.message,{messageId:envelope.key.id,additionalNodes:[
     {tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{name:'mixed',v:'9'}}]}]}]});
+  }catch(e){stop();throw e;}
   return envelope.key;
 }
 function create(d){
@@ -93,10 +127,11 @@ function create(d){
         try{await socket.sendMessage(jid,{text:'Pedido #'+id+' • '+phases[phase]+'\nConfira a resposta abaixo.',edit:key});}catch{}
       }
     }
-    if(phase==='done'&&result.length<=2048){
+    const copy=result.replace(/\r?\n+/g,' | ').replace(/[\r\t]/g,' ').trim();
+    if(phase==='done'&&copy.length<=2048){
       // Botão opcional. Uma falha nunca deve repetir ou retirar o resultado.
       try{
-        const button=await nativeCopy(socket,jid,'📋 Pedido #'+id+' • Toque para copiar o resultado.',result,await d.sdk(),mentions);
+        const button=await nativeCopy(socket,jid,'📋 Pedido #'+id+' • Toque para copiar o resultado.',copy,await d.sdk(),mentions,id);
         console.info('DHRU_WA_BOTAO_ENVIADO',id,button.id?.slice(-6));
       }catch{console.warn('DHRU_WA_BOTAO_INDISPONIVEL',id);}
     }
