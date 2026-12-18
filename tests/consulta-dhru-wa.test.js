@@ -2,17 +2,19 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {DatabaseSync}=require('node:sqlite');
 const {create}=require('../consulta-dhru-wa');
-function fixture(group=false){
+function fixture(group=false,command='/check'){
  const db=new DatabaseSync(':memory:');
  db.exec(`CREATE TABLE consulta_dhru_execucoes(id INTEGER,cliente_jid,grupo_whatsapp,entrada,nome_exibicao,status,order_uuid,resultado,erro,atualizado_em,finalizado_em,mensagem_jid,mensagem_key,mensagem_enviada_em,aviso_processo,resultado_entregue DEFAULT 0);
  INSERT INTO consulta_dhru_execucoes(id,cliente_jid,entrada,nome_exibicao,status) VALUES(1,'12345678901@s.whatsapp.net','{"IMEI/Serial Number":"DEMO"}','ICLOUD','ENVIANDO')`);
  if(group)db.exec("UPDATE consulta_dhru_execucoes SET grupo_whatsapp='123@g.us'");
+ db.exec("ALTER TABLE consulta_dhru_execucoes ADD COLUMN comando TEXT");
+ db.prepare("UPDATE consulta_dhru_execucoes SET comando=?").run(command);
  const sent=[],load=()=>db.prepare('SELECT * FROM consulta_dhru_execucoes').get();
  const socket={ev:new (require('node:events').EventEmitter)(),
  async waUploadToServer(){return {mediaUrl:'https://example.invalid/header',directPath:'/header'}},user:{id:'11111111111@s.whatsapp.net'},
  async sendMessage(jid,msg){sent.push(msg);return {key:{remoteJid:jid,id:String(sent.length),fromMe:true}}},
  async relayMessage(jid,msg){sent.push({jid,msg})}};
- const deps={load,run:(s,a)=>db.prepare(s).run(...a),format:x=>x,reason:x=>x,finish:()=>{},
+ const deps={receiptTimeout:100,load,run:(s,a)=>db.prepare(s).run(...a),format:x=>x,reason:x=>x,finish:()=>{},
  sdk:()=>import('@whiskeysockets/baileys'),connect:r=>({socket,jid:r.grupo_whatsapp||r.cliente_jid})};
  const {update}=create(deps);
  return {deps,sent,load,socket,step:(status,result)=>update(1,{status,result,uuid:'test'})};
@@ -81,4 +83,52 @@ test('Falha no upload do cabeçalho preserva o resultado',async()=>{
  await step('pending');await step('done','Modelo: DEMO');
  assert.equal(sent.length,2);assert.match(sent[1].text,/Modelo: DEMO/);
  assert.equal(load().resultado_entregue,1);assert.equal(socket.ev.listenerCount('messages.update'),0);
+});
+function experiment(group=false){
+ const f=fixture(group,'/icloud'),cards=[];
+ f.socket.relayMessage=async(jid,msg,opts)=>{
+   cards.push({jid,msg,opts});
+   f.socket.ev.emit('messages.update',[{key:{id:opts.messageId,remoteJid:jid},update:{status:3}}]);
+ };
+ return {...f,cards};
+}
+for(const group of [true,false])test('Somente /icloud usa um cartão e duas edições, inclusive após reinício '+group,async()=>{
+ const {cards,sent,step,deps,load,socket}=experiment(group);
+ await step('pending');
+ await step('processing');await step('processing');
+ await create(deps).update(1,{status:'done',result:'Modelo: DEMO\nFMI: ON'});
+ assert.equal(cards.length,3);assert.equal(sent.length,0);
+ const sdk=await deps.sdk();
+ for(const [i,c] of cards.entries()){
+   const decoded=sdk.proto.Message.decode(sdk.proto.Message.encode(c.msg).finish());
+   const edit=decoded.protocolMessage;
+   if(i){
+     assert.equal(c.opts.additionalAttributes.edit,'1');
+     assert.equal(edit.key.id,cards[0].opts.messageId);
+     assert.equal(edit.type,sdk.proto.Message.ProtocolMessage.Type.MESSAGE_EDIT);
+   }
+   const card=(edit?.editedMessage||decoded).viewOnceMessage.message.interactiveMessage;
+   assert.ok(card.header.imageMessage);
+   assert.ok(card.body.text.includes(['PENDENTE','EM PROCESSO','FINALIZADO'][i]));
+   const button=JSON.parse(card.nativeFlowMessage.buttons[0].buttonParamsJson);
+   assert.equal(button.copy_code,i===2?'Modelo: DEMO | FMI: ON':'Pedido #1');
+   if(i===2)assert.match(card.body.text,/Modelo: DEMO\nFMI: ON/);
+ }
+ assert.equal(load().resultado_entregue,1);assert.equal(socket.ev.listenerCount('messages.update'),0);
+});
+test('/icloud sem confirmação final envia texto e não apaga o aviso',async()=>{
+ const {socket,sent,step,load}=experiment();
+ await step('pending');
+ socket.relayMessage=async(jid,msg,opts)=>socket.ev.emit('messages.update',[{key:{id:opts.messageId},update:{status:2}}]);
+ await step('done','FMI: ON');
+ assert.equal(sent.length,1);assert.match(sent[0].text,/FINALIZADO[\s\S]*FMI: ON/);
+ assert.ok(!sent[0].edit&&!sent[0].delete);assert.equal(load().resultado_entregue,1);
+ assert.equal(socket.ev.listenerCount('messages.update'),0);
+});
+test('/icloud com recusa inicial continua em texto',async()=>{
+ const {socket,sent,step}=experiment();
+ socket.relayMessage=async()=>{throw Error('offline')};
+ await step('pending');await step('processing');await step('failed','Inválido');
+ assert.equal(sent.length,3);assert.equal(sent[2].edit.id,'1');assert.match(sent[2].text,/REJEITADO/);
+ assert.ok(sent.every(m=>!m.delete));
 });
