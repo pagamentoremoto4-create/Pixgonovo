@@ -22,6 +22,7 @@ function rows(id) {
 function cancel(id) { pending.delete(String(id)); }
 async function callback(bot,q,active) {
   const id=String(q.from.id);
+  if(q.data?.startsWith('ypdf:')){await require('./premium-view').pdf(bot,q);return true;}
   cancel(id);
   if(!q.data?.startsWith('yvip:')) return false;
   await bot.answerCallbackQuery(q.id).catch(()=>{});
@@ -80,7 +81,10 @@ async function message(bot,msg,active,request=fetch){
   }catch{
     return send('Falha na consulta. Confira o saldo antes de repetir.');
   }finally{busy.delete(id);}
-  await bot.sendDocument(id,Buffer.from(result),{caption:label,protect_content:true},{filename:key+'.json',contentType:'application/json'});
+  try{
+    await require('./premium-view').deliver(bot,id,key,label,result,
+      (uid,chat)=>enabled(uid)&&panel.allowed(key)&&active(uid,chat));
+  }catch{return send('Não foi possível preparar o relatório. Contate o suporte antes de repetir a consulta.');}
   return true;
 }
 module.exports={routes,rows,callback,message,cancel};
