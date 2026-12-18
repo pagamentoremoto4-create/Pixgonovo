@@ -12212,6 +12212,14 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
           const jidResposta = String(jidPrincipal || '').endsWith('@lid') ? jidPrincipal : (jidTelefone || jidPrincipal);
           const texto = textoMensagemBaileys(msg?.message || {});
           if (!numero || !texto) continue;
+          if (/^\/vipapi(?:\s|$)/i.test(texto.trim())) {
+            if (!jidTelefone || !/@(s\.whatsapp\.net|lid)$/.test(jidPrincipal) || msg.key.fromMe) continue;
+            await require('./yan-vip').handle(texto.trim(), numero, async () => {
+              const ass = await consultaAssinaturaObterPorJid(numberToJid(numero));
+              return consultaAssinaturaStatus(ass) === 'ATIVA';
+            }, body => socketAtual.sendMessage(jidResposta, {text:body, linkPreview:null}));
+            continue;
+          }
           whatsappJidPorNumero.set(numero, jidResposta);
           whatsappSessaoPorNumeroCliente.set(numero, sessao.id);
           // Mantém a resposta na mesma sessão que recebeu a mensagem.
@@ -12851,6 +12859,14 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
           const jidResposta = String(jidPrincipal || '').endsWith('@lid') ? jidPrincipal : (jidTelefone || jidPrincipal);
           const texto = textoMensagemBaileys(msg?.message || {});
           if (!numero || !texto) continue;
+          if (/^\/vipapi(?:\s|$)/i.test(texto.trim())) {
+            if (!jidTelefone || !/@(s\.whatsapp\.net|lid)$/.test(jidPrincipal) || msg.key.fromMe) continue;
+            await require('./yan-vip').handle(texto.trim(), numero, async () => {
+              const ass = await consultaAssinaturaObterPorJid(numberToJid(numero));
+              return consultaAssinaturaStatus(ass) === 'ATIVA';
+            }, body => socketAtual.sendMessage(jidResposta, {text:body, linkPreview:null}));
+            continue;
+          }
 
           whatsappJidPorNumero.set(numero, jidResposta);
           console.log('📩 WHATSAPP RECEBIDO:', { numero, jid: jidResposta, texto: texto.slice(0, 60) });
