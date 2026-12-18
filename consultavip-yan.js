@@ -13,7 +13,7 @@ const pending = new Map(), busy = new Set();
 let next = 0;
 function enabled(id) {
   return !!panel.token() && Object.keys(routes).some(panel.allowed) && /^\d+$/.test(String(id)) &&
-    panel.ids().split(',').some(x=>x.trim()===String(id));
+    (panel.allActive() || panel.ids().split(',').some(x=>x.trim()===String(id)));
 }
 const button = (text,key)=>({text,callback_data:'yvip:'+key});
 function rows(id) {

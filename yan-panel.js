@@ -5,6 +5,7 @@ const csrf=crypto.randomBytes(32).toString('hex');
 let cfg, db, routes;
 const token=()=>cfg?.secret ? db.decrypt(cfg.secret) : (process.env.YAN_VIP_TOKEN||'').trim();
 const ids=()=>cfg?.ids ?? (process.env.YAN_VIP_IDS||'');
+const allActive=()=>cfg?.ids==='';
 const allowed=k=>!cfg || cfg.modules.includes(k);
 function mount(app,deps,types){
  db=deps;routes=types;
@@ -23,7 +24,8 @@ function mount(app,deps,types){
     <p>Estimativa local. Uso externo e falhas podem alterar o saldo. Confira em <a href="https://yanbuscas.com/apis#minhas-apis" rel="noreferrer">Minhas APIs</a>.</p>
     <form method="post" action="${path}">${hidden}
     <label>Novo token Yan (em branco mantém o atual)</label><input type="password" name="secret" autocomplete="new-password" maxlength="32" minlength="32">
-    <label>IDs Telegram autorizados, separados por vírgula. Exige plano ativo. Vazio bloqueia todos.</label>
+    <label>Acesso atual — ${allActive()?'Todos os assinantes ativos':'Somente IDs autorizados com plano ativo'}</label>
+    <label>Para liberar todos os assinantes ativos, deixe em branco. Para restringir, informe IDs Telegram separados por vírgula. Para suspender o acesso, desmarque todos os módulos.</label>
     <input name="ids" value="${db.escape(ids())}">
     <fieldset><legend>Módulos ativos</legend>${fields}</fieldset>
     <label>Corrigir saldo restante (opcional)</label><input type="number" name="balance" min="0" max="999999999">
@@ -44,7 +46,7 @@ function mount(app,deps,types){
     return done([200,204,400,401,405].includes(r.status)?'ok':'fail');
    }
    const secret=String(b.secret||'').trim(), users=String(b.ids||'').replace(/\s*,\s*/g,',').trim();
-   if((secret&&!/^[A-Za-z0-9_-]{32}$/.test(secret))||(users&&!/^\d{1,16}(,\d{1,16})*$/.test(users))||
+   if(typeof b.ids!=='string'||(secret&&!/^[A-Za-z0-9_-]{32}$/.test(secret))||(users&&!/^\d{1,16}(,\d{1,16})*$/.test(users))||
      !/^\d{4}-\d\d-\d\d$/.test(b.date)||typeof b.date!=='string'||!Number.isFinite(Date.parse(b.date))||
      (b.balance!==''&&!/^\d{1,9}$/.test(b.balance)))return res.status(400).send('Confira token, IDs, saldo e vencimento.');
    const next={...cfg,ids:users,date:b.date,modules:Object.keys(routes).filter(k=>b[k]==='on')};
@@ -65,4 +67,4 @@ async function count(){return Number(await db.getConfig('yan_vip_used','0'));}
 async function record(status){
  if(db&&[200,400,404].includes(status))await db.run("INSERT INTO configs(chave,valor) VALUES('yan_vip_used','1') ON CONFLICT(chave) DO UPDATE SET valor=CAST(valor AS INTEGER)+1");
 }
-module.exports={mount,init,token,ids,allowed,record};
+module.exports={mount,init,token,ids,allActive,allowed,record};
