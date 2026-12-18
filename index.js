@@ -13109,6 +13109,15 @@ function cvGeneralPrompt(c,invalid=false){
  const [,label,hint,example]=cvGeneralLabels.find(row=>row[0]===c.nome);
  return [label,(invalid?'⚠️ Confira o formato.\n':'')+'Envie apenas o dado solicitado no chat.\n'+hint+'\n\nExemplo: '+example+'\n\nUse somente dados autorizados.'];
 }
+function cvGeneralDecorate(rows,icons){
+ const alias={'PIX':'PIX','CHAVE PIX':'PIX','TELEFONE':'WHATSAPP_SMS','VOLTAR':'VOLTAR','SCORE':'PREMIUM'};
+ return rows.map(row=>row.map(b=>{
+  const label=b.text.slice(b.text.indexOf(' ')+1);
+  const slot=label.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ /g,'_');
+  const id=String(icons['TG_ICON_CV_'+slot]||icons['TG_ICON_'+alias[label]]||'').trim();
+  return /^[1-9]\d{0,19}$/.test(id)?{...b,text:label,icon_custom_emoji_id:id}:b;
+ }));
+}
 async function consultavipBotoesConsulta(chatId){
  const cs=CONSULTA_COMANDOS_VALIDOS.filter(c=>c.nome!=='SENHA');
  const buttons=cvGeneralLabels.flatMap(([name,text])=>{
@@ -13118,7 +13127,14 @@ async function consultavipBotoesConsulta(chatId){
  const rows=[];
  for(let i=0;i<buttons.length;i+=2)rows.push(buttons.slice(i,i+2));
  rows.push([{text:'↩️ VOLTAR',callback_data:'cv_menu'}]);
- return consultaVipBot.sendMessage(chatId,'🔎 CONSULTAS GERAIS\n\nEscolha um módulo para ver um exemplo e enviar os dados.',{reply_markup:{inline_keyboard:rows}});
+ const send=inline_keyboard=>consultaVipBot.sendMessage(chatId,'🔎 CONSULTAS GERAIS\n\nEscolha um módulo para ver um exemplo e enviar os dados.',{reply_markup:{inline_keyboard}});
+ const decorated=cvGeneralDecorate(rows,tgVisualCache);
+ if(!decorated.flat().some(b=>b.icon_custom_emoji_id))return send(rows);
+ try{return await send(decorated);}
+ catch(err){
+  if(Number(err.response?.body?.error_code||err.response?.statusCode)!==400)throw err;
+  return send(rows);
+ }
 }
 async function consultavipEhAdminGrupo(chatId,userId){try{const m=await consultaVipBot.getChatMember(chatId,userId);return ['creator','administrator'].includes(String(m?.status));}catch(_){return false;}}
 async function consultavipAtivarGrupo(msg,chave){if(String(msg.chat.type)==='private')return consultaVipBot.sendMessage(msg.chat.id,'⚠️ A chave de grupo deve ser ativada dentro do grupo.');if(!(await consultavipEhAdminGrupo(msg.chat.id,msg.from.id)))return consultaVipBot.sendMessage(msg.chat.id,'⛔ Somente um administrador do grupo pode ativar a chave.');const h=consultavipHash(chave),k=await get(`SELECT c.*,p.dias,p.nome plano_nome FROM consultavip_chaves c JOIN consulta_assinatura_planos p ON p.id=c.plano_id WHERE c.chave_hash=? AND c.status='DISPONIVEL'`,[h]);if(!k)return consultaVipBot.sendMessage(msg.chat.id,'❌ Chave inválida ou já utilizada.');const agora=new Date(),fim=new Date(agora.getTime()+Number(k.dias)*86400000);await run('BEGIN IMMEDIATE TRANSACTION');try{await run(`INSERT INTO consultavip_licencas(tipo,comprador_telegram_id,telegram_chat_id,telegram_chat_titulo,plano_id,inicio_em,vencimento_em,status) VALUES('GRUPO',?,?,?,?,?,?,'ATIVA') ON CONFLICT(telegram_chat_id) WHERE tipo='GRUPO' DO UPDATE SET comprador_telegram_id=excluded.comprador_telegram_id,telegram_chat_titulo=excluded.telegram_chat_titulo,plano_id=excluded.plano_id,inicio_em=excluded.inicio_em,vencimento_em=excluded.vencimento_em,status='ATIVA',atualizado_em=CURRENT_TIMESTAMP`,[k.comprador_telegram_id,String(msg.chat.id),msg.chat.title||'Grupo',k.plano_id,consultaAssinaturaSqlDate(agora),consultaAssinaturaSqlDate(fim)]);await run(`UPDATE consultavip_chaves SET status='UTILIZADA',usada_telegram_chat_id=?,usada_telegram_user_id=?,usada_em=CURRENT_TIMESTAMP WHERE id=?`,[String(msg.chat.id),String(msg.from.id),k.id]);await run('COMMIT');}catch(e){await run('ROLLBACK').catch(()=>{});throw e;}return consultaVipBot.sendMessage(msg.chat.id,`✅ CONSULTAVIP ativado neste grupo!\n📦 ${k.plano_nome}\n📅 Válido até ${dateBR(fim)}\n\nUse /consultavip para abrir os botões.`);}
