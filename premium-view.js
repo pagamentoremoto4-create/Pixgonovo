@@ -24,7 +24,7 @@ function content(data){
 function page(label,body){
  return `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Consulta VIP</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#101318;color:#f3f5fa;font:16px/1.45 system-ui}main{max-width:850px;margin:auto;padding:32px 18px}header{font-weight:750;letter-spacing:2px;font-size:13px;color:#efcb86;border-top:3px solid;padding-top:16px}h1{font-size:30px;margin:14px 0}section{border:1px solid #393e49;background:#1a1f29;border-radius:16px;padding:18px;margin:16px 0;overflow-wrap:anywhere}h2{font-size:17px;color:#efcb86;margin:0 0 10px;break-after:avoid}dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr));gap:12px 22px}dl div{border-top:1px solid #383e49;padding-top:10px;break-inside:avoid}dt,footer{font-size:13px;color:#b8c0d1}dd{margin:3px 0;white-space:pre-wrap}button,input{font:inherit;padding:12px;border:0;border-radius:9px;width:100%;margin:6px 0}button{font-weight:700;background:#efcb86;cursor:pointer}footer{margin-top:20px}@media print{body,section{background:white;color:#101318}main{padding:0}header,h2,dt,footer{color:#544024}section,dl div{border-color:#ccc}button{display:none}body{font-size:12px}section{padding:10px}h1{font-size:23px}}</style>
-<main><header>CENTRAL UNLOCKER · CONSULTA VIP</header><h1>${esc(label)}</h1>${body}<footer>Uso restrito ao destinatário autorizado. Não compartilhe este relatório.</footer></main></html>`;
+<main><header>CONSULTA VIP</header><h1>${esc(label)}</h1>${body}<footer>Uso restrito ao destinatário autorizado. Não compartilhe este relatório.</footer></main></html>`;
 }
 function get(key){
  const item=cache.get(key);
