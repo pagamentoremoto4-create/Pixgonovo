@@ -12,7 +12,7 @@ test('menu e consultas privadas sem tráfego externo',async()=>{
  assert.equal(yan.rows(91).length,1);
  const msg={chat,from,reply_to_message:{message_id:55}};
  const select=key=>yan.callback(bot,{from,message:{chat},id:'1',data:'yvip:'+key},yes);
- for(const [key,text] of Object.entries({cpf_pro:'00000000000',telefone4:'0000000000',nome_basic:'NOME TESTE',placamob:'ZZZ0Z00',cnh_simples:'00000000000'})){
+ for(const [key,text] of Object.entries({cpf_pro:'12345678909',telefone4:'11912345678',nome_basic:'NOME TESTE',placamob:'ZZZ0Z00',cnh_simples:'01234567890'})){
    await select(key);
    const req=async url=>{
      calls++;
@@ -32,4 +32,25 @@ test('menu e consultas privadas sem tráfego externo',async()=>{
    await yan.message(bot,{...msg,text},active,async()=>{calls++});
  }
  assert.equal(calls,5);
+});
+test('entrada direta, correção, histórico privado, cancelamento e navegação',async()=>{
+ const chat={type:'private',id:91},from={id:91},yes=async()=>true;
+ const out=[];let calls=0;
+ const bot={answerCallbackQuery:async()=>{},sendMessage:async(id,text,o)=>{out.push({text,buttons:o.reply_markup.inline_keyboard});return {message_id:101}}};
+ const select=k=>yan.callback(bot,{from,message:{chat},data:'yvip:'+k},yes);
+ const enter=text=>yan.message(bot,{from,chat,text},yes,async()=>{calls++;return {ok:true,status:200,json:async()=>({status:true,response:{campo:'teste'}})}});
+ await select('menu');assert.deepEqual(out.at(-1).buttons.map(r=>r.length),[2,2,2,2]);
+ await select('telefone4');assert.match(out.at(-1).text,/Exemplo/);
+ await enter('11 9123-4567');assert.equal(calls,0);assert.match(out.at(-1).text,/nono/);
+ await enter('+55 (11) 91234-5678');assert.equal(calls,1);
+ assert.ok(out.some(m=>m.text.includes('Consultando')));
+ await select('history');assert.ok(out.at(-1).buttons[0][0].url);
+ assert.equal(require('./premium-view').recent('92',()=>true).length,0);
+ await select('placamob');await select('cancel');assert.equal(await enter('ABC1234'),false);
+ await select('nome_basic');assert.equal(await enter('/start'),false);
+ assert.equal(await enter('Teste Exemplo'),false);
+ assert.equal(calls,1);
+ assert.equal(yan.normalize('telefone4','(11) 3456-7890'),'1134567890');
+ assert.equal(yan.normalize('placamob','abc-1234'),'ABC1234');
+ assert.equal(yan.normalize('cpf_pro','123.456.789-00'),'');
 });
