@@ -1,7 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const cache=new Map(),ttl=15*60*1000;
-const base='/vip/resultado';
+const base='/consulta/premium/resultado',origin='https://vip.consultavip.workers.dev';
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const title=x=>String(x).replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]+/g,' ').trim().replace(/^./,c=>c.toUpperCase());
 function content(data){
@@ -32,15 +32,15 @@ function get(key){
  cache.delete(key);
 }
 async function deliver(bot,id,key,label,result,active){
- const code=crypto.randomBytes(24).toString('hex'),pin=String(crypto.randomInt(100000,1000000));
+ const code=crypto.randomBytes(24).toString('hex');
  const html=page(label,content(JSON.parse(result)));
  if(html.length>3000000)throw Error('size');
  while(cache.size>=100)cache.delete(cache.keys().next().value);
- cache.set(code,{id,key,pin,html,until:Date.now()+ttl,attempts:0,active});
+ cache.set(code,{id,key,html,until:Date.now()+ttl,active});
  setTimeout(()=>cache.delete(code),ttl).unref();
- const url=new URL(base,process.env.RENDER_EXTERNAL_URL||'https://pixgonovo.onrender.com');
+ const url=new URL(base,origin);
  url.hash=code;
- await bot.sendMessage(id,'✅ '+label+' • Consulta concluída\n\nCódigo para abrir a página: '+pin+'\nAcesso por 15 minutos. Não compartilhe o código.',{protect_content:true,reply_markup:{inline_keyboard:[
+ await bot.sendMessage(id,'✅ '+label+' • Consulta concluída\n\nLink válido por 15 minutos. Não compartilhe o link.',{protect_content:true,reply_markup:{inline_keyboard:[
  [{text:'🌐 Visualizar resultado',url:url.href}],
  [{text:'📄 Baixar PDF',callback_data:'ypdf:'+code}],
  [{text:'↩️ Consultas Premium',callback_data:'yvip:menu'}]
@@ -57,18 +57,32 @@ function mount(app){
   }catch(e){console.warn('VIP_REPORT_CHECK false',e.name);}
   finally{printing=false;}
  },35000).unref();
- app.get(base,(req,res)=>{
-  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"});
-  res.send(page('Abrir resultado',`<section><form method="post" action="${base}"><input type="hidden" name="ticket"><label>Código enviado pelo bot<input name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="off" required></label><button>Abrir resultado</button></form></section><script>document.querySelector('[name=ticket]').value=location.hash.slice(1)</script>`));
+ app.get([base,'/vip/resultado'],(req,res)=>{
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://pixgonovo.onrender.com; frame-ancestors 'none'; base-uri 'none'"});
+  res.send(page('Abrindo resultado…',`<section id="info">Aguarde um instante.</section>
+<script>
+(async()=>{
+ const ticket=location.hash.slice(1);
+ const main=document.querySelector('main');
+ const fail=()=>{main.innerHTML='<h1>Link indisponível</h1><p>Abra o link original enviado pelo bot. O acesso expira em 15 minutos.</p>'};
+ if(!/^[a-f0-9]{48}$/.test(ticket))return fail();
+ try{
+  const response=await fetch('https://pixgonovo.onrender.com/vip/resultado',{method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',body:new URLSearchParams({ticket})});
+  if(!response.ok)return fail();
+  const result=new DOMParser().parseFromString(await response.text(),'text/html').querySelector('main');
+  if(!result)return fail();
+  main.replaceWith(result);
+ }catch{document.querySelector('#info').textContent='Falha de conexão. Reabra o link no Telegram.'}
+})();
+</script>`));
  });
- app.post(base,async(req,res)=>{
-  res.set({'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"});
-  const {ticket,pin}=req.body||{},item=get(ticket);
-  if(item&&pin!==item.pin&&++item.attempts>=5)cache.delete(ticket);
+ app.post('/vip/resultado',async(req,res)=>{
+  res.set({'Access-Control-Allow-Origin':origin,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"});
+  const {ticket}=req.body||{},item=get(ticket);
   try{
-   if(item&&item.pin===pin&&await item.active(item.id,{type:'private',id:Number(item.id)})&&get(ticket))return res.send(item.html);
+   if(item&&await item.active(item.id,{type:'private',id:Number(item.id)})&&get(ticket))return res.send(item.html);
   }catch{}
-  res.status(403).send(page('Acesso indisponível','Confira o código e reabra o link no Telegram. O acesso expira em 15 minutos.'));
+  res.status(403).send(page('Link indisponível','O acesso expira em 15 minutos.'));
  });
 }
 let printing=false;
