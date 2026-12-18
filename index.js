@@ -1985,6 +1985,8 @@ async function initDB() {
     UNIQUE(operadora_id, nome_plano)
   )`);
 
+  await run('CREATE TABLE IF NOT EXISTS wa_ai_stats (at INTEGER, area TEXT, tokens INTEGER)');
+  await run('DELETE FROM wa_ai_stats WHERE at<?',[Date.now()-86400000*7]);
   await run(`CREATE TABLE IF NOT EXISTS configs (
     chave TEXT PRIMARY KEY,
     valor TEXT,
@@ -7427,9 +7429,10 @@ async function prepararConfirmacaoServicoWhatsApp(from,cliente,servico,sess,entr
   return true;
 }
 
-async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null }) {
+async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null, aiText=false }) {
   const numeroNorm = normalizarNumeroWhatsApp(numero);
   if (!numeroNorm || !texto) return;
+  waAI.cancel(numeroNorm);
   if(await heroDDDWhatsApp.handle(numeroNorm,texto))return;
   const visualInput=await whatsappMenu.consume({phone:numeroNorm,text:String(texto),sessionId:sessaoId});
   if(visualInput.handled)return;
@@ -7903,6 +7906,9 @@ function comandoSaidaIAWhatsApp(_texto) { return ''; }
 
   let sess = await carregarSessaoPedido(from);
   if(await heroHandlePixDocument(from,cliente,sess,textoOriginal))return;
+  if(aiText && !premiumSelection && (!sess || sess.etapa==='hub_menu' && !/^\d+$/.test(opcao))){
+    if(await waAI.reply(numeroNorm,cliente,textoOriginal).catch(()=>{console.warn('WA_AI falha');return true;}))return;
+  }
 
   if(sess?.etapa==='ui_esim_quantity'){
     if(opcao==='0'){await salvarSessaoPedido(from,{...sess,etapa:'esim_confirmar'});await confirmarEsimTexto(from,sess.plano,sess.ddd,cliente);return;}
@@ -12044,6 +12050,7 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
       mediaCache:createMediaUploadCache(), markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false,
       connectTimeoutMs: 30000, defaultQueryTimeoutMs: 30000, keepAliveIntervalMs: 20000, retryRequestDelayMs: 500
     });
+    waAI.attach(socketAtual,baileys.generateMessageIDV2);
     retryStore.attach(socketAtual);
     sessao.socket = socketAtual;
     console.log(`🧩 V151 ${sessao.nome}: socket único #${socketGeneration} iniciado em modo ${sessao.connectionMode}.`);
@@ -12186,6 +12193,7 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
           }
 
           if (msg?.key?.fromMe) {
+            await waAI.manual(msg,numeroConversaMensagemWhatsApp(msg).numero).catch(()=>console.warn('WA_AI pausa indisponível'));
             const textoEnviado = textoMensagemBaileys(msg?.message || {});
             const acaoAvisos = comandoAvisosAdmin(textoEnviado);
             if (acaoAvisos) console.log(`🛡️ V96 COMANDO ADMIN FROMME [${type || 'sem-type'}] ${sessao.nome}:`, textoEnviado, 'conversa=', jidAlternativo || jidPrincipal);
@@ -12208,7 +12216,8 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
           whatsappSessaoPorNumeroCliente.set(numero, sessao.id);
           // Mantém a resposta na mesma sessão que recebeu a mensagem.
           whatsappSocket = socketAtual; conectado = true; whatsappNumeroConectado = sessao.numero; whatsappStatus = 'CONECTADO';
-          await processarMensagemWhatsApp({ numero, nome: msg?.pushName || 'Cliente WhatsApp', texto, sessaoId: sessao.id });
+          const aiText = /@(s\.whatsapp\.net|lid)$/.test(jidPrincipal) && Boolean(msg.message?.conversation || msg.message?.extendedTextMessage?.text);
+          await processarMensagemWhatsApp({ aiText, numero, nome: msg?.pushName || 'Cliente WhatsApp', texto, sessaoId: sessao.id });
         } catch (e) { console.log(`❌ V87 MENSAGEM SESSÃO #${sessao.id}:`, e.message); }
       }
     });
@@ -12714,6 +12723,7 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
       keepAliveIntervalMs: 20000,
       retryRequestDelayMs: 500
     });
+    waAI.attach(socketAtual,baileys.generateMessageIDV2);
     retryStore.attach(socketAtual);
     whatsappSocket = socketAtual;
     console.log('✅ Conexão criada; aguardando QR Code ou restauração da sessão');
@@ -12815,6 +12825,7 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
 
           // V90: também funciona na sessão legada enquanto a migração não terminar.
           if (msg?.key?.fromMe) {
+            await waAI.manual(msg,numeroConversaMensagemWhatsApp(msg).numero).catch(()=>console.warn('WA_AI pausa indisponível'));
             const textoEnviado = textoMensagemBaileys(msg?.message || {});
             if (await tratarComandoAvisosEnviadoPeloAdmin({ socketAtual, msg, texto: textoEnviado })) continue;
             continue;
@@ -12843,7 +12854,8 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
 
           whatsappJidPorNumero.set(numero, jidResposta);
           console.log('📩 WHATSAPP RECEBIDO:', { numero, jid: jidResposta, texto: texto.slice(0, 60) });
-          await processarMensagemWhatsApp({ numero, nome: msg?.pushName || 'Cliente WhatsApp', texto });
+          const aiText = /@(s\.whatsapp\.net|lid)$/.test(jidPrincipal) && Boolean(msg.message?.conversation || msg.message?.extendedTextMessage?.text);
+          await processarMensagemWhatsApp({ aiText, numero, nome: msg?.pushName || 'Cliente WhatsApp', texto });
         } catch (e) {
           console.log('❌ PROCESSAR MENSAGEM WHATSAPP:', e.message);
         }
@@ -17005,6 +17017,14 @@ app.post('/admin/servicos/cancelamento/:id/toggle', async (req, res) => {
 
 
 // V234 — painel de configuração do menu principal do WhatsApp (somente admin web).
+const waAI=require('./wa-ai').createAI({
+  getConfig,setConfig,get,run,all,page,escape:safeHtml,brl,premium,
+  plans:planosEsimDisponiveis,ddds:opcoesDddEsim,price:precoDaRevenda,
+  appCode:heroServiceCode,sms:heroSmsVitrine,vipEnabled:consultaAssinaturaControleAtivo,
+  vip:consultaAssinaturaPlanosAtivos,vipPrice:consultaAssinaturaPrecoPlano,
+  menu:menuWhatsAppItens,session:carregarSessaoPedido,send:enviarTexto,alert:avisarAdminTelegram
+});
+waAI.routes(app);
 app.get('/admin/menu-whatsapp',async(req,res)=>{
   try{
     const itens=await menuWhatsAppItens();
@@ -17018,7 +17038,7 @@ app.get('/admin/menu-whatsapp',async(req,res)=>{
       <button class="btn green" type="submit">💾 Salvar</button></form></div>`).join('');
     const ativos=itens.filter(x=>x.ativo);
     const previa=ativos.map((x,i)=>`${i+1}️⃣ ${safeHtml(x.emoji)} <b>${safeHtml(x.nome)}</b>`).join('<br>');
-    res.send(page('Menu principal WhatsApp',`<div class="card"><a class="btn purple" href="/admin/menu-whatsapp/modelos">🎨 Modelos e ativação do menu</a> <a class="btn green" href="/admin/menu-whatsapp/testes">🧪 Testar menu com botões e Copiar Pix no meu celular</a></div><div class="hero"><h1>☰ Menu principal do WhatsApp</h1><p>Edite nomes, emojis, ordem e visibilidade sem alterar as funções, pagamentos ou o Telegram.</p></div>
+    res.send(page('Menu principal WhatsApp',`<a class="btn" href="/admin/ia-whatsapp">🤖 Atendimento IA</a><div class="card"><a class="btn purple" href="/admin/menu-whatsapp/modelos">🎨 Modelos e ativação do menu</a> <a class="btn green" href="/admin/menu-whatsapp/testes">🧪 Testar menu com botões e Copiar Pix no meu celular</a></div><div class="hero"><h1>☰ Menu principal do WhatsApp</h1><p>Edite nomes, emojis, ordem e visibilidade sem alterar as funções, pagamentos ou o Telegram.</p></div>
     ${req.query.ok?'<div class="card">✅ Alteração salva.</div>':''}${req.query.erro?`<div class="card">⚠️ ${safeHtml(req.query.erro)}</div>`:''}
     ${await menuPhoto.panel(await whatsappMenu.settings())}
     <div class="card"><h2>👁️ Prévia</h2>${previa||'Nenhuma opção visível'}<p class="mini-help">O menu é enviado quando o cliente digita menu. As alterações valem no próximo menu exibido.</p></div>
