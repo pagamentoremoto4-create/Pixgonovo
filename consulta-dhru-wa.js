@@ -1,0 +1,102 @@
+'use strict';
+const {normalize}=require('./consulta-status');
+const footer='CENTRALUNLOCKER • Sistema automatizado';
+const phases={
+  pending:'🟡 *PENDENTE*\nSua consulta aguarda processamento.',
+  processing:'🔵 *EM PROCESSO*\nSua consulta está sendo processada.',
+  done:'🟢 *FINALIZADO*', failed:'🔴 *REJEITADO*'
+};
+function input(raw){
+  try{
+    const data=JSON.parse(raw);
+    if(data && typeof data==='object')return Object.entries(data)
+      .filter(([k,v])=>!(/token|password|senha|secret|api.?key/i.test(k)) && ['number','string'].includes(typeof v))
+      .map(([k,v])=>(/imei.*serial/i.test(k)?'IMEI/Serial':k)+': '+v).join('\n').slice(0,300);
+  }catch{}
+  return 'Dado informado: '+String(raw||'').slice(0,300);
+}
+function card(row,phase,result){
+  const name=String(row.nome_exibicao||row.comando||'Consulta').replace(/\bDHRU\b/gi,'').trim();
+  const field=phase==='done'?'':input(row.entrada);
+  return ['🛡️ *CENTRALUNLOCKER*\n_SERVIÇOS ONLINE_',
+    '📋 *PEDIDO #'+row.id+'*\n🔐 Serviço: '+name+(field?'\n🔎 '+field:''),
+    phases[phase],result].filter(Boolean).join('\n\n');
+}
+async function nativeCopy(socket,jid,body,result,sdk,mentions){
+  const button={name:'cta_copy',buttonParamsJson:JSON.stringify({display_text:'📋 Copiar resultado',copy_code:result})};
+  const interactiveMessage={header:{hasMediaAttachment:false},body:{text:body},footer:{text:footer},
+    contextInfo:{mentionedJid:mentions},nativeFlowMessage:{buttons:[button],messageParamsJson:'{}'}};
+  const content={viewOnceMessage:{message:{messageContextInfo:{deviceListMetadata:{},deviceListMetadataVersion:2},interactiveMessage}}};
+  const envelope=sdk.generateWAMessageFromContent(jid,sdk.proto.Message.fromObject(content),{userJid:socket.user?.id});
+  await socket.relayMessage(jid,envelope.message,{messageId:envelope.key.id,additionalNodes:[
+    {tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{name:'mixed',v:'9'}}]}]}]});
+  return envelope.key;
+}
+function create(d){
+  const queues=new Map();
+  async function update(id,event){
+    const prev=queues.get(id)||Promise.resolve();
+    const current=prev.catch(()=>{}).then(()=>apply(id,event));
+    queues.set(id,current);
+    try{return await current;}finally{if(queues.get(id)===current)queues.delete(id);}
+  }
+  async function apply(id,event){
+    const row=await d.load(id);
+    if(!row||Number(row.resultado_entregue)||String(row.cliente_jid).startsWith('cvtg:'))return;
+    const retry=['WA_FINAL','WA_REJEITADO'].includes(row.status);
+    if(!retry && row.finalizado_em)return;
+    let phase=retry?(row.status==='WA_FINAL'?'done':'failed'):normalize(event.status);
+    if(!phase)return;
+    let raw=retry?row.resultado:event.result;
+    if(phase==='done'&&!String(raw||'').trim())phase='processing';
+    if(phase==='pending'&&(row.status==='PROCESSANDO'||Number(row.aviso_processo)))phase='processing';
+    const end=phase==='done'||phase==='failed';
+    if(!retry){
+      const state={pending:'PENDENTE',processing:'PROCESSANDO',done:'WA_FINAL',failed:'WA_REJEITADO'}[phase];
+      await d.run("UPDATE consulta_dhru_execucoes SET status=?,order_uuid=COALESCE(NULLIF(?,''),order_uuid),resultado=CASE WHEN ? THEN ? ELSE resultado END,atualizado_em=CURRENT_TIMESTAMP WHERE id=?",
+        [state,event.uuid||'',end?1:0,raw||'',id]);
+    }
+    if(!end&&(phase==='processing'?Number(row.aviso_processo):row.mensagem_key))return;
+    const conn=await d.connect(row);
+    if(!conn?.socket||!conn.jid)return;
+    const {socket,jid}=conn;
+    let key;
+    try{key=JSON.parse(row.mensagem_key);}catch{}
+    if(!key?.id||key.remoteJid!==jid)key=null;
+    const mentions=row.grupo_whatsapp&&row.cliente_jid?[row.cliente_jid]:[];
+    const result=phase==='done'?d.format(raw).trim():phase==='failed'?'⚠️ Motivo: '+(d.reason(raw)||'Consulta não atendida.'):'';
+    if(phase==='done'&&!result)throw Error('Resultado vazio');
+    const body=card(row,phase,result);
+    const text=body+'\n\n_'+footer+'_';
+    let sent,edited=false;
+    // A alteração de tipo de mensagem pode ser aceita sem renderizar o botão no iPhone.
+    if(phase==='done'&&result.length<=2048&&body.length<=5000){
+      try{sent=await nativeCopy(socket,jid,body,result,await d.sdk(),mentions);}catch{}
+    }
+    if(!sent&&key&&Date.now()-row.mensagem_enviada_em<840000&&text.length<=3500){
+      try{edited=!!(await socket.sendMessage(jid,{text,edit:key,mentions}))?.key;}catch{}
+    }
+    if(!sent&&!edited){
+      if(text.length>3500){
+        sent=(await socket.sendMessage(jid,{document:Buffer.from(result),mimetype:'text/plain',
+          fileName:'consulta-'+id+'.txt',caption:card(row,phase,'Resultado completo em anexo.'),mentions}))?.key;
+      }else sent=(await socket.sendMessage(jid,{text,mentions}))?.key;
+      if(!sent?.id)throw Error('Envio não confirmado');
+    }
+    if(end){
+      await d.run('UPDATE consulta_dhru_execucoes SET status=?,resultado_entregue=1,erro=?,atualizado_em=CURRENT_TIMESTAMP,finalizado_em=CURRENT_TIMESTAMP WHERE id=?',
+        [phase==='failed'?'ERRO':row.grupo_whatsapp?'FINALIZADA':'CONCLUIDA',phase==='failed'?raw||'Rejeitado':'',id]);
+    }else{
+      await d.run('UPDATE consulta_dhru_execucoes SET mensagem_jid=?,mensagem_key=?,mensagem_enviada_em=?,aviso_processo=? WHERE id=?',
+        [jid,JSON.stringify(edited?key:sent),edited?row.mensagem_enviada_em:Date.now(),phase==='processing'?1:0,id]);
+    }
+    if(sent&&key&&sent.id!==key.id){
+      try{await socket.sendMessage(jid,{delete:key});}catch{
+        try{await socket.sendMessage(jid,{text:'Pedido #'+id+' • '+phases[phase],edit:key});}catch{}
+      }
+    }
+    if(end)await d.finish(row,phase);
+  }
+  return {update};
+}
+module.exports={create};

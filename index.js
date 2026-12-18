@@ -1758,54 +1758,11 @@ async function dhruAvisarProcesso(pedido,cliente){
 async function processarFeedbackDhruInterno(body){
   const reference=String(body?.reference_id||'').trim();
   if(await consultaVipTech.feedback(body))return {consultaTelegram:true};
-  const pm=reference.match(/^private-(\d+)$/i);
-  if(pm){
-    const execId=Number(pm[1]),row=await get('SELECT * FROM consulta_dhru_execucoes WHERE id=?',[execId]);
-    if(!row) throw new Error('consulta privada não encontrada');
-    const status=dhruExtrairStatus(body),orderId=String(body?.order_id||body?.order_uuid||'').trim();
-    const replay=dhruExtrairRetorno(body);
-    const ok=['success','completed','complete','done'].includes(status),fail=['rejected','reject','failed','failure','cancelled','canceled'].includes(status);
-    await run(`UPDATE consulta_dhru_execucoes SET order_uuid=COALESCE(NULLIF(?,''),order_uuid),status=?,resultado=CASE WHEN ?<>'' THEN ? ELSE resultado END,erro=?,atualizado_em=CURRENT_TIMESTAMP,finalizado_em=CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE finalizado_em END WHERE id=?`,[orderId,ok?'CONCLUIDA':fail?'ERRO':(status.toUpperCase()||'PROCESSANDO'),replay,replay,fail?replay:'',ok||fail,execId]);
-    if(ok&&replay&&!Number(row.resultado_entregue)){
-      const numero=normalizarNumeroWhatsApp(jidToNumber(row.cliente_jid)||'');
-      if(numero){await consultaEnviarDhruCompletoPrivado(`wa:${numero}`,replay);await run(`UPDATE consulta_dhru_execucoes SET resultado_entregue=1 WHERE id=?`,[execId]);}
-      try{await avisarGrupoMovimentacao('consulta',row.cliente_nome||'Cliente',await nomeConsultaExecucao(row));}catch(_){}
-    }else if(['in-process','in_process','processing','processando'].includes(status)){
-      await consultaDhruAtualizarCartao(execId,'EM PROCESSO');
-    }else if(fail){const numero=normalizarNumeroWhatsApp(jidToNumber(row.cliente_jid)||'');await consultaPrivadaApagarProcessando(consultaDhruStatusPrivado.get(execId));consultaDhruStatusPrivado.delete(execId);if(numero)await enviarTexto(`wa:${numero}`,`🛡️ *CENTRALUNLOCKER*\n\n🔴 *CONSULTA NÃO ATENDIDA*\n\n📋 *Resposta do serviço:*\n${centralUnlockerMotivoPt(replay)||'Não foi possível concluir esta consulta.'}`);}
-    return {consultaPrivadaId:execId,status,replay};
-  }
-  const gm=reference.match(/^group-(\d+)$/i);
-  if(gm){
-    const execId=Number(gm[1]);
-    const row=await get('SELECT * FROM consulta_dhru_execucoes WHERE id=?',[execId]);
-    if(!row) throw new Error('consulta do grupo não encontrada');
-    const status=dhruExtrairStatus(body);
-    const orderId=String(body?.order_id||body?.order_uuid||'').trim();
-    const replay=dhruDecodeReplay(body?.replay||body?.reply||body?.result||body?.message||'');
-    await run(`UPDATE consulta_dhru_execucoes SET order_uuid=COALESCE(NULLIF(?,''),order_uuid),status=?,resultado=CASE WHEN ?<>'' THEN ? ELSE resultado END,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,[orderId,(status||'PROCESSANDO').toUpperCase(),replay,replay,execId]);
-    if(['success','completed','complete','done'].includes(status) && replay){
-      if(consultaDhruEmMemoria?.id===execId&&!Number(row.resultado_entregue)) await consultaDhruEntregar(consultaDhruEmMemoria,replay);
-      else if(!Number(row.resultado_entregue)){
-        // V240: conclusão após reinício ou liberação do grupo; não depende de memória.
-        const sessao=await obterSessaoBotConectada().catch(()=>null);
-        const sock=sessao?.socket||(conectado?whatsappSocket:null);
-        if(sock&&row.grupo_whatsapp){
-          const ctx={...row,socket:sock,grupo:row.grupo_whatsapp};
-          try{await consultaDhruEntregar(ctx,replay);}catch(e){console.log('⚠️ V240 ENTREGA GRUPO',execId,e.message);await run(`UPDATE consulta_dhru_execucoes SET status='CONCLUIDA_PENDENTE_ENTREGA',resultado=?,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,[replay,execId]);}
-        }else await run(`UPDATE consulta_dhru_execucoes SET status='CONCLUIDA_PENDENTE_ENTREGA',resultado=?,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,[replay,execId]);
-      }
-    }else if(['in-process','in_process','processing','processando'].includes(status)){
-      await consultaDhruAtualizarCartao(execId,'EM PROCESSO');
-    }else if(['rejected','reject','failed','failure','cancelled','canceled'].includes(status)){
-      await run(`UPDATE consulta_dhru_execucoes SET status='ERRO',erro=?,finalizado_em=CURRENT_TIMESTAMP WHERE id=?`,[(replay||`Dhru: ${status}`).slice(0,800),execId]);
-      if(consultaDhruEmMemoria?.id===execId){
-        const ctx=consultaDhruEmMemoria;
-        try{await ctx.socket.sendMessage(ctx.grupo,{text:`❌ Não foi possível concluir esta consulta.\n\n📋 Resposta do serviço: ${centralUnlockerMotivoPt(e.message)||'Motivo não informado.'}`,mentions:ctx.cliente_jid?[ctx.cliente_jid]:[]})}catch(_){}
-        await consultaDhruLiberarGrupo(ctx); consultaDhruEmMemoria=null;
-      }
-    }
-    return {consultaGrupoId:execId,status,replay};
+  const wa=reference.match(/^(private|group)-(\d+)$/i);
+  if(wa){
+    const id=Number(wa[2]),status=dhruExtrairStatus(body),replay=dhruExtrairRetorno(body);
+    await atualizarDhruWa(id,{status,result:replay,uuid:String(body?.order_id||body?.order_uuid||'').trim()});
+    return wa[1].toLowerCase()==='group'?{consultaGrupoId:id,status,replay}:{consultaPrivadaId:id,status,replay};
   }
   if(timUnlockPedidoIdFromReference(reference)) return processarFeedbackTimUnlock(body);
   if(!reference) throw new Error('reference_id ausente');
@@ -6935,61 +6892,59 @@ async function consultaPrivadaApagarProcessando(status){
   try{if(status?.jid&&status?.key){const sock=whatsappSocket||await consultaObterSocketWhatsApp();if(sock)await sock.sendMessage(status.jid,{delete:status.key});}}catch(e){console.log('⚠️ APAGAR PROCESSANDO:',e.message)}
 }
 // V240: cartão de status editável, com fallback quando WhatsApp não aceita edição.
-function consultaDhruTextoStatus(row,fase,detalhe=''){
-  const nome=String(row?.nome_exibicao||row?.comando||'Consulta').replace(/\bDHRU\b/gi,'').trim();
-  const id=Number(row?.id||0);
-  const status={PENDENTE:'🟡 *PENDENTE*','EM PROCESSO':'🔵 *EM PROCESSO*',FINALIZADO:'🟢 *CONCLUÍDO*',CANCELADO:'🔴 *REJEITADO*'}[fase]||'🟡 *PENDENTE*';
-  const info={PENDENTE:'Sua solicitação foi recebida e aguarda processamento.','EM PROCESSO':'Sua consulta está sendo processada.',FINALIZADO:'Sua consulta foi concluída.',CANCELADO:'Não foi possível concluir sua consulta.'}[fase]||'';
-  const entrada=String(row?.entrada||'').trim().slice(0,300);
-  const identificador=entrada?`\n🔎 *Dado informado:* ${entrada}`:'';
-  const resposta=detalhe?`\n\n📄 *${fase==='CANCELADO'?'Motivo':'Resultado'}:*\n${fase==='CANCELADO'?centralUnlockerMotivoPt(detalhe):String(detalhe).slice(0,3000)}`:'';
-  return `🛡️ *CENTRALUNLOCKER*\n_SERVIÇOS ONLINE_\n\n📋 *PEDIDO #${id}*\n🔐 *Serviço:* ${nome||'Consulta'}${identificador}\n\n${status}\n${info}${resposta}\n\n_CENTRALUNLOCKER • Sistema automatizado_`;
-}
-async function consultaDhruAtualizarCartao(execId,fase){
-  const row=await get(`SELECT e.*,c.comando,c.nome_exibicao FROM consulta_dhru_execucoes e LEFT JOIN consulta_dhru_comandos c ON c.id=e.comando_id WHERE e.id=?`,[execId]);
-  if(!row||Number(row.resultado_entregue)||String(row.cliente_jid).startsWith('cvtg:'))return;
-  const destino=String(row.grupo_whatsapp||row.cliente_jid||'');
-  const texto=consultaDhruTextoStatus(row,fase);
-  const sessao=await obterSessaoBotConectada().catch(()=>null);
-  const sock=(row.grupo_whatsapp?consultaDhruEmMemoria?.socket:null)||sessao?.socket||(conectado?whatsappSocket:null);
-  if(!sock||!destino)return;
-  if(fase==='EM PROCESSO'&&Number(row.aviso_processo))return;
-  let editado=false;
-  if(fase==='EM PROCESSO'&&row.mensagem_key&&row.mensagem_jid&&Date.now()-Number(row.mensagem_enviada_em||0)<14*60*1000){
-    try{const key=JSON.parse(row.mensagem_key);await sock.sendMessage(row.mensagem_jid,{text:texto,edit:key});editado=true;}catch(e){console.log('⚠️ V240 EDIÇÃO CONSULTA DHRU:',e.message);}
+const entregaDhruWa=require('./consulta-dhru-wa').create({
+  run,format:centralUnlockerFormatarResult,reason:centralUnlockerMotivoPt,
+  sdk:()=>import('@whiskeysockets/baileys'),
+  load:id=>get('SELECT e.*,c.comando,c.nome_exibicao FROM consulta_dhru_execucoes e LEFT JOIN consulta_dhru_comandos c ON c.id=e.comando_id WHERE e.id=?',[id]),
+  async connect(row){
+    const group=row.grupo_whatsapp;
+    const ctx=group&&consultaDhruEmMemoria?.id===row.id?consultaDhruEmMemoria:null;
+    const session=group?await obterSessaoConsultasConectada():await obterSessaoBotConectada();
+    const socket=session?.socket||ctx?.socket||(conectado?whatsappSocket:null);
+    if(!socket)return;
+    const jid=group||row.mensagem_jid||await resolverJidWhatsAppEnvio(normalizarNumeroWhatsApp(jidToNumber(row.cliente_jid)),socket);
+    if(group?!/^\d[\d-]*@g\.us$/.test(jid):!/^\d+(?::\d+)?@(?:lid|s\.whatsapp\.net)$/.test(jid))return;
+    return {socket,jid};
+  },
+  async finish(row,phase){
+    if(row.grupo_whatsapp){
+      if(consultaDhruEmMemoria?.id===row.id){
+        const ctx=consultaDhruEmMemoria;
+        await consultaDhruLiberarGrupo(ctx);
+        if(consultaDhruEmMemoria?.id===row.id)consultaDhruEmMemoria=null;
+      }
+    }else if(phase==='done')await avisarGrupoMovimentacao('consulta',row.cliente_nome||'Cliente',await nomeConsultaExecucao(row));
   }
-  if(!editado){
-    try{const jid=row.mensagem_jid|| (row.grupo_whatsapp?destino:await resolverJidWhatsAppEnvio(normalizarNumeroWhatsApp(jidToNumber(destino)||destino),sock));
-      const sent=await sock.sendMessage(jid,{text:texto});
-      if(fase==='PENDENTE'&&sent?.key)await run(`UPDATE consulta_dhru_execucoes SET mensagem_jid=?,mensagem_key=?,mensagem_enviada_em=? WHERE id=?`,[jid,JSON.stringify(sent.key),Date.now(),execId]);
-    }catch(e){console.log('⚠️ V240 AVISO CONSULTA DHRU:',e.message);return;}
-  }
-  if(fase==='EM PROCESSO')await run(`UPDATE consulta_dhru_execucoes SET aviso_processo=1 WHERE id=?`,[execId]);
+});
+async function atualizarDhruWa(id,event){
+  try{await entregaDhruWa.update(id,event);}
+  catch{console.warn('DHRU_WA_ENTREGA_PENDENTE',id);}
 }
-async function consultaDhruStatusRecebido(execId,uuid){
-  await run(`UPDATE consulta_dhru_execucoes SET order_uuid=?,status='PENDENTE',atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,[uuid||'',execId]);
-  await consultaDhruAtualizarCartao(execId,'PENDENTE');
+async function consultaDhruStatusRecebido(id,uuid){
+  await atualizarDhruWa(id,{status:'pending',uuid});
 }
 let consultaDhruPollRodando=false;
 async function consultaDhruPollPersistente(){
   if(consultaDhruPollRodando)return;
   consultaDhruPollRodando=true;
   try{
+    const retries=await all("SELECT id FROM consulta_dhru_execucoes WHERE resultado_entregue=0 AND status IN ('WA_FINAL','WA_REJEITADO') ORDER BY atualizado_em LIMIT 25");
+    for(const row of retries)await atualizarDhruWa(row.id,{});
     const rows=await all(`SELECT * FROM consulta_dhru_execucoes WHERE COALESCE(order_uuid,'')<>'' AND COALESCE(resultado_entregue,0)=0 AND UPPER(COALESCE(status,'')) IN ('PENDENTE','PROCESSANDO','IN-PROCESS','IN_PROCESS','EM PROCESSO','AGUARDANDO_FEEDBACK') ORDER BY atualizado_em ASC LIMIT 25`);
+
     for(const row of rows){try{
       const resp=await consultarPedidoDhru(row.order_uuid),d=require('./consulta-status').orderData(resp),phase=require('./consulta-status').normalize(require('./consulta-status').statusOf(resp)),st=phase==='done'?'success':phase==='failed'?'rejected':phase==='processing'?'processing':phase==='pending'?'pending':'',replay=dhruExtrairRetorno(d);await run('UPDATE consulta_dhru_execucoes SET atualizado_em=CURRENT_TIMESTAMP WHERE id=?',[row.id]);
       if(['success','completed','complete','done'].includes(st)&&replay){await processarFeedbackDhru({reference_id:`${String(row.cliente_jid).startsWith('cvtg:')?'cvprivate':row.grupo_whatsapp?'group':'private'}-${row.id}`,order_id:row.order_uuid,status:st,replay});continue;}
       if(['rejected','reject','failed','failure','cancelled','canceled'].includes(st)){await processarFeedbackDhru({reference_id:`${String(row.cliente_jid).startsWith('cvtg:')?'cvprivate':row.grupo_whatsapp?'group':'private'}-${row.id}`,order_id:row.order_uuid,status:st,replay});continue;}
       if(String(row.cliente_jid).startsWith('cvtg:')){if(st)await processarFeedbackDhru({reference_id:'cvprivate-'+row.id,order_id:row.order_uuid,status:st,replay});continue;}
       if(['in-process','in_process','processing','processando','em processo'].includes(st)){
-        await run(`UPDATE consulta_dhru_execucoes SET status='PROCESSANDO',atualizado_em=CURRENT_TIMESTAMP WHERE id=? AND COALESCE(resultado_entregue,0)=0`,[row.id]);
-        await consultaDhruAtualizarCartao(row.id,'EM PROCESSO');
+        await atualizarDhruWa(row.id,{status:'processing'});
       }
     }catch(e){console.log('⚠️ V240 POLLING CONSULTA DHRU',row.id,e.message);}}
   }finally{consultaDhruPollRodando=false;}
 }
 setInterval(()=>consultaDhruPollPersistente().catch(e=>console.log('⚠️ V240 POLLING:',e.message)),20000).unref?.();
-const consultaDhruStatusPrivado=new Map();
+
 // V227: entrega fiel de TODOS os campos retornados pela DHRU, sem resumo.
 function consultaFormatarDhruPrivado(bruto){
   const original=dhruTelegram.resultOnly(limparResultadoDhru(bruto));
@@ -7045,25 +7000,6 @@ function consultaFormatarDhruPrivado(bruto){
     const translated=Object.hasOwn(values,val.toLowerCase())?values[val.toLowerCase()]:dhruTelegram.translate(val).replace(/\b(\d+)\s+Days\b/gi,'$1 dias');
     return `${match[1]}${label}: ${translated}`;
   }).join('\n');
-}
-async function consultaEnviarDhruCompletoPrivado(destino,bruto){
-  const texto=centralUnlockerFormatarResult(bruto);
-  if(!texto)return false;
-  // Fragmenta por linhas, mantendo a ordem; não descarta dados após 1ª mensagem.
-  const limite=3500;
-  let parte='';
-  for(const linha of texto.split('\n')){
-    if(parte && parte.length+linha.length+1>limite){
-      if(!await enviarTexto(destino,parte))return false;
-      parte='';
-    }
-    if(linha.length>limite){
-      for(let i=0;i<linha.length;i+=limite){
-        if(!await enviarTexto(destino,linha.slice(i,i+limite)))return false;
-      }
-    }else parte+=(parte?'\n':'')+linha;
-  }
-  return parte?await enviarTexto(destino,parte):true;
 }
 
 async function consultaVipExecutarYanPrivado(from,cliente,cmd){if(consulta47YanStarting){await enviarTexto(from,'⏳ O sistema está concluindo outra consulta. Tente novamente em instantes.');return;}consulta47YanStarting=true;try{return await consultaVipExecutarYanPrivado47(from,cliente,cmd);}finally{consulta47YanStarting=false;}}
@@ -14001,48 +13937,7 @@ async function consultaDhruLiberarGrupo(ctx){
   try{ if(ctx?.socket&&ctx?.grupo) await ctx.socket.groupSettingUpdate(ctx.grupo,'not_announcement'); }catch(e){console.log('⚠️ DHRU GRUPO LIBERAR',e.message)}
   setTimeout(()=>consultaAssinaturaProcessarFila().catch(()=>{}),500);
 }
-async function consultaDhruEntregar(ctx,resultado){
-  // V207: usa exatamente o mesmo tratamento de resultado dos pedidos Dhru normais.
-  // A entrada do grupo muda; a leitura/limpeza do Order reply é a rotina já usada pelo bot de serviços.
-  const bruto=String(resultado??'');
-  const resultadoCliente=centralUnlockerFormatarResult(bruto).trim();
-  if(!resultadoCliente) throw new Error('Dhru concluiu a consulta sem conteúdo de resultado');
 
-  const nomeCliente=String(ctx.cliente_nome||'Cliente').replace(/^@+/,'').trim()||'Cliente';
-  await ctx.socket.sendMessage(ctx.grupo,{
-    text:`✅ @${nomeCliente}, sua consulta foi concluída.`,
-    mentions:ctx.cliente_jid?[ctx.cliente_jid]:[]
-  });
-
-  const LIMITE=50000;
-  for(let i=0;i<resultadoCliente.length;i+=LIMITE){
-    await ctx.socket.sendMessage(ctx.grupo,{text:resultadoCliente.slice(i,i+LIMITE)});
-  }
-
-  await run(`UPDATE consulta_dhru_execucoes SET status='FINALIZADA',resultado=?,resultado_entregue=1,atualizado_em=CURRENT_TIMESTAMP,finalizado_em=CURRENT_TIMESTAMP WHERE id=?`,[bruto,ctx.id]);
-  await consultaDhruLiberarGrupo(ctx); if(consultaDhruEmMemoria?.id===ctx.id) consultaDhruEmMemoria=null;
-}
-async function consultaDhruAcompanhar(ctx){
-  const inicio=Date.now(), limite=5*60*1000;
-  while(Date.now()-inicio<limite){
-    await new Promise(r=>setTimeout(r,5000));
-    try{
-      const resp=await consultarPedidoDhru(ctx.order_uuid), d=resp?.data||{}, st=String(d?.status||'').toLowerCase();
-      const replay=dhruExtrairRetorno(resp)||dhruExtrairRetorno(d);
-      await run(`UPDATE consulta_dhru_execucoes SET status=?,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,[(st||'PROCESSANDO').toUpperCase(),ctx.id]);
-      if(['success','completed','complete','done'].includes(st) && replay){ await consultaDhruEntregar(ctx,dhruDecodeReplay(replay)); return; }
-      if(['rejected','reject','failed','failure','cancelled','canceled'].includes(st)) throw new Error(dhruDecodeReplay(replay)||`Dhru: ${st}`);
-    }catch(e){
-      if(/Dhru:|rejected|failed|cancel/i.test(String(e.message||''))){
-        await run(`UPDATE consulta_dhru_execucoes SET status='ERRO',erro=?,finalizado_em=CURRENT_TIMESTAMP WHERE id=?`,[String(e.message).slice(0,800),ctx.id]);
-        try{await ctx.socket.sendMessage(ctx.grupo,{text:`❌ Não foi possível concluir esta consulta.\n\n📋 Resposta do serviço: ${centralUnlockerMotivoPt(e.message)||'Motivo não informado.'}`,mentions:ctx.cliente_jid?[ctx.cliente_jid]:[]})}catch(_){}
-        await consultaDhruLiberarGrupo(ctx); if(consultaDhruEmMemoria?.id===ctx.id) consultaDhruEmMemoria=null; return;
-      }
-    }
-  }
-  await run(`UPDATE consulta_dhru_execucoes SET status='ERRO',erro='Tempo limite do fornecedor',finalizado_em=CURRENT_TIMESTAMP WHERE id=?`,[ctx.id]);
-  await consultaDhruLiberarGrupo(ctx); if(consultaDhruEmMemoria?.id===ctx.id) consultaDhruEmMemoria=null;
-}
 async function consultaDhruExecutarGrupo(socketAtual,msg,grupo,participante,texto,map){
   const validacaoImei=consultaDhruValidarImeiCheck(texto,map);
   if(validacaoImei){await socketAtual.sendMessage(grupo,{text:validacaoImei});return true;}
@@ -14055,7 +13950,7 @@ async function consultaDhruExecutarGrupo(socketAtual,msg,grupo,participante,text
   const ins=await run(`INSERT INTO consulta_dhru_execucoes(comando_id,servico_id,cliente_jid,cliente_nome,grupo_whatsapp,entrada,status) VALUES(?,?,?,?,?,?,'ENVIANDO')`,[map.id,map.servico_id,participante,msg?.pushName||'Cliente',grupo,entrada]);
   const ctx={id:ins.lastID,socket:socketAtual,grupo,cliente_jid:participante,cliente_nome:msg?.pushName||'Cliente',entrada,nome:map.nome_exibicao||map.comando}; consultaDhruEmMemoria=ctx;
   try{
-    await socketAtual.groupSettingUpdate(grupo,'announcement'); await socketAtual.sendMessage(grupo,{text:'🔒 Consulta em processamento. O grupo será liberado assim que o resultado for entregue.'});
+    await socketAtual.groupSettingUpdate(grupo,'announcement');
     const referenceId=`group-${ctx.id}`;
     const envio=await dhruEnviarPedidoOficial(map.api_service_id,campos,referenceId);
     const order=envio.orderUuid||'';
