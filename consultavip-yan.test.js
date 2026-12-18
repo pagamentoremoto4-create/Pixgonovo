@@ -6,7 +6,7 @@ test('menu e consultas privadas sem tráfego externo',async()=>{
  process.env.YAN_VIP_TOKEN='fake-secret';
  const chat={type:'private',id:91},from={id:91};
  let file,calls=0;
- const bot={answerCallbackQuery:async()=>{},sendMessage:async()=>({message_id:55}),sendDocument:async(id,b)=>{file=JSON.parse(b.toString())}};
+ const bot={answerCallbackQuery:async()=>{},sendMessage:async(id,t,o)=>{file=o?.reply_markup?.inline_keyboard;return {message_id:55}},sendDocument:async(id,b)=>{file=JSON.parse(b.toString())}};
  const yes=async()=>true;
  assert.equal(yan.rows(92).length,0);
  assert.equal(yan.rows(91).length,1);
@@ -21,7 +21,8 @@ test('menu e consultas privadas sem tráfego externo',async()=>{
      return {ok:true,json:async()=>({status:true,response:{key}})};
    };
    assert.equal(await yan.message(bot,{...msg,text},yes,req),true);
-   assert.deepEqual(file,{key});
+   assert.match(file[0][0].url,/https:.*resultado#[a-f0-9]{48}$/);
+   assert.match(file[1][0].callback_data,/^ypdf:/);
    assert.equal(await yan.message(bot,{...msg,text},yes,req),false);
    await new Promise(resolve=>setTimeout(resolve,260));
  }
