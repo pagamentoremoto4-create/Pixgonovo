@@ -12978,8 +12978,8 @@ async function consultavipIniciarBot(){
   bot.on('polling_error',e=>{consultaVipBotErro=String(e?.message||e).slice(0,300);consultaVipBotStatus='ERRO';console.log('❌ CONSULTAVIP POLLING:',consultaVipBotErro);});
   bot.onText(require('./consultavip-profile').START_COMMAND,async (msg,match)=>{try{await consultavipRegistrarUsuario(msg.from,String(msg.chat?.type)==='private');const payload=String(match?.[1]||'').toLowerCase();await consultavipMenu(msg.chat.id,false,['planos','assinar'].includes(payload)?'planos':'menu');}catch(e){console.log('❌ CONSULTAVIP START:',e.message);}});
   bot.onText(require('./consultavip-profile').MENU_COMMAND,async msg=>{try{await consultavipRegistrarUsuario(msg.from,String(msg.chat?.type)==='private');await consultavipMenu(msg.chat.id);}catch(_){}});
-  bot.on('callback_query',async q=>{try{await consultavipTratarCallback(q);}catch(e){console.log('❌ CONSULTAVIP CALLBACK:',e.message);try{await bot.answerCallbackQuery(q.id,{text:'Erro interno.'});}catch(_){}}});
-  bot.on('message',async msg=>{try{if(require('./consultavip-profile').isEntryCommand(msg.text))return;await consultavipTratarMensagemTelegram(msg);}catch(e){console.log('❌ CONSULTAVIP MENSAGEM:',e.message);try{await bot.sendMessage(msg.chat.id,'❌ Erro interno. Tente novamente.');}catch(_){}}});
+  bot.on('callback_query',async q=>{try{if(await yanVipApi.callback(bot,q,yanVipAtivo))return;await consultavipTratarCallback(q);}catch(e){console.log('❌ CONSULTAVIP CALLBACK:',e.message);try{await bot.answerCallbackQuery(q.id,{text:'Erro interno.'});}catch(_){}}});
+  bot.on('message',async msg=>{try{if(await yanVipApi.message(bot,msg,yanVipAtivo))return;if(require('./consultavip-profile').isEntryCommand(msg.text))return;await consultavipTratarMensagemTelegram(msg);}catch(e){console.log('❌ CONSULTAVIP MENSAGEM:',e.message);try{await bot.sendMessage(msg.chat.id,'❌ Erro interno. Tente novamente.');}catch(_){}}});
   await consultaVipTech.init();
   await consultaVipAdmin.init();
   await consultaVipCampaign.init();
@@ -13017,7 +13017,12 @@ const consultaVipAdmin=require('./consultavip-admin').create({run,get,all,getCon
 function consultavipChaveSessao(userId,chatId){return `${userId}:${chatId}`;}
 function consultavipHash(chave){return crypto.createHash('sha256').update(String(chave||'').trim().toUpperCase()).digest('hex');}
 function consultavipGerarChave(){const b=crypto.randomBytes(9).toString('hex').toUpperCase();return `CVIP-${b.slice(0,6)}-${b.slice(6,12)}-${b.slice(12,18)}`;}
+const yanVipApi=require('./consultavip-yan');
+async function yanVipAtivo(id,chat){
+ return consultavipStatusLicenca(await consultavipLicenca(id,chat))==='ATIVA';
+}
 function consultavipMenuMarkup(userId='',preview=false){return {inline_keyboard:[
+ ...yanVipApi.rows(userId),
  [{text:'📱 Consultas de aparelhos',callback_data:'cv44_devices_0'}],
  [{text:'🔎 Consultas gerais',callback_data:'cv_consultar'}],
  [{text:'📚 Meu histórico',callback_data:'cv44_history_0'},{text:'💎 Meu plano',callback_data:'cv_status'}],
