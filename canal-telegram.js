@@ -1,4 +1,13 @@
 'use strict';
+const fx=require('./telegram-alerts');
+async function announcementConfig(get){
+ try{
+   const row=await get('SELECT valor FROM configs WHERE chave=?',['central_nitro_emojis_v1']);
+   const cfg=JSON.parse(row?.valor||'null');
+   if(cfg?.enabled && Array.isArray(cfg.off) && !cfg.off.includes('anuncio') &&
+      Object.keys(fx.keys).every(k=>/^\d{1,24}$/.test(cfg.ids?.[k])))return cfg;
+ }catch{console.warn('CANAL_TG_NITRO_UNAVAILABLE')}
+}
 const crypto=require('node:crypto');
 const GROUP='-5573148599',DAY=86400000;
 const route='/admin/anuncios/canal-oficial';
@@ -95,6 +104,7 @@ function create(d){
      const cycle=Math.floor((now()-c.start)/DAY);if(cycle<0)return;
      if(await get("SELECT 1 FROM canal_tg_send WHERE cycle=? AND target='done'",[cycle]))return;
      const targets=await setup(),n=cycle%5,buffer=Buffer.from(d.art[n],'base64');
+     const cfg=await announcementConfig(get);
      const sent=new Set((await all('SELECT target FROM canal_tg_send WHERE cycle=?',[cycle])).map(r=>r.target));
      reason='';
      for(const [id,item] of targets){
@@ -105,7 +115,22 @@ function create(d){
        if(!claimed.changes)continue;
        const buttons=[[{text:'📢 ENTRAR NO CANAL OFICIAL',url:c.url}]];
        if(id!==GROUP)buttons.push([{text:'Parar convites',callback_data:'canal_tg_stop'}]);
-       const send=bot=>d.photo(bot,id,buffer,{caption:captions[n],parse_mode:'HTML',reply_markup:{inline_keyboard:buttons}});
+       const send=async bot=>{
+         const plain={caption:captions[n],parse_mode:'HTML',reply_markup:{inline_keyboard:buttons}};
+         if(cfg){
+           const caption=plain.caption.replace(/^(📢|🏷️|🔎|🔔|🌎)/u,'📣');
+           const opts=fx.decorate('sendPhoto',[id,buffer,{...plain,caption}],cfg,'anuncio')?.[2];
+           if(opts){
+             opts.reply_markup.inline_keyboard[0][0]={text:'ENTRAR NO CANAL OFICIAL',url:c.url,icon_custom_emoji_id:cfg.ids.rocket};
+             try{return await d.photo(bot,id,buffer,opts)}catch(e){
+               const err=e.response?.body;
+               if(err?.error_code!==400||!/emoji|entit|premium|sticker|BUTTON_ICON/i.test(err.description))throw e;
+               console.warn('CANAL_TG_NITRO_FALLBACK');
+             }
+           }
+         }
+         return d.photo(bot,id,buffer,plain);
+       };
        let via=item.via,status='sent',msg;
        try{
          try{msg=await send(item.bot)}catch(e){

@@ -38,3 +38,33 @@ test('Falha incerta não duplica. Recusa explícita permite usar o outro bot',as
  d.photo=async(bot,id,...rest)=>{if(id==='1')throw Error('timeout');if(id==='2'&&bot===(await d.bots())[0])throw {response:{body:{error_code:403}}};return original(bot,id,...rest)};
  await c.activate(url);await c.tick();await c.tick();assert.deepEqual(sent.map(x=>x.id),[GROUP,'2','3']);assert.equal(sent[1].i,1);
 });
+function nitro(d){
+ const ids=Object.fromEntries(Object.keys(require('../telegram-alerts').keys).map((k,i)=>[k,String(100+i)]));
+ d.run('CREATE TABLE configs(chave TEXT,valor TEXT)');
+ d.run('INSERT INTO configs VALUES(?,?)',['central_nitro_emojis_v1',JSON.stringify({enabled:true,off:[],ids})]);
+ return ids;
+}
+test('Nitro nos cinco convites, no grupo e nos dois bots',async()=>{
+ const {d,c,sent,advance}=fixture(),ids=nitro(d);
+ await c.activate(url);
+ for(let n=0;n<5;n++){await c.tick();advance(86400000)}
+ assert.equal(sent.length,20);
+ for(const {opts} of sent){
+   assert.ok(opts.caption.startsWith('<tg-emoji emoji-id="'+ids.horn+'">📣</tg-emoji> <b>'));
+   assert.equal(opts.reply_markup.inline_keyboard[0][0].icon_custom_emoji_id,ids.rocket);
+ }
+});
+test('Recusa explícita do emoji preserva o convite original',async()=>{
+ const {d,c,sent}=fixture();nitro(d);
+ const photo=d.photo;
+ d.photo=async(...args)=>{
+   if(args[3].caption.includes('<tg-emoji'))throw {response:{body:{error_code:400,description:'BUTTON_ICON_INVALID'}}};
+   return photo(...args);
+ };
+ await c.activate(url);await c.tick();
+ assert.equal(sent.length,4);
+ for(const {opts} of sent){
+   assert.equal(opts.caption,captions[0]);
+   assert.equal(opts.reply_markup.inline_keyboard[0][0].icon_custom_emoji_id,undefined);
+ }
+});
