@@ -37,35 +37,17 @@ function movie(){
  }
  return clip
 }
-const startEmoji={menu_esim:'📶',hero_sms_apps:'✉️',menu_assinatura_premium:'👑',menu_servicos:'🔑',account:'👛',menu_historico:'🛍️',menu_suporte:'🎧',admin_inicio:'🛡️'}
-function startSticker(index){
- const art=require('./menu-art')
- const doc=art.render(['phone','sms','crown','key','user','orders','headset','shield'][index])
- const layer=doc.layers[0]
- const prop=k=>({a:0,k})
- function shape(points,hex){
-  const v=points.map(([x,y])=>[(x-32)*8,(y-32)*8]),z=v.map(()=>[0,0])
-  return {ty:'gr',it:[{ty:'sh',ks:prop({v,i:z,o:z,c:true})},
-   {ty:'fl',c:prop(hex.match(/../g).map(x=>parseInt(x,16)/255).concat(1)),o:prop(100),r:1},
-   {ty:'tr',p:prop([0,0]),a:prop([0,0]),s:prop([100,100]),r:prop(0),o:prop(100)}]}
- }
- const box=(x,y,w,h,c)=>shape([[x,y],[x+w,y],[x+w,y+h],[x,y+h]],c)
- if(index===0)layer.shapes=[0,1,2,3].map(i=>box(6+14*i,42-11*i,10,12+11*i,i===3?'ffdf76':'ffffff'))
- if(index===1)layer.shapes=[shape([[6,18],[32,38],[58,18],[58,24],[32,44],[6,24]],'276abe'),box(6,14,52,36,'ffffff')]
- if(index===4)layer.shapes=[box(37,29,22,13,'ffcf5a'),box(7,18,48,34,'ff76aa'),shape([[8,19],[44,8],[44,19]],'ffffff')]
- if(index===5)layer.shapes=[box(25,34,33,22,'ffcf5a'),box(31,24,4,12,'ffffff'),box(48,24,4,12,'ffffff'),box(31,23,21,4,'ffffff'),box(6,20,30,31,'ff76aa'),box(12,10,4,11,'ffffff'),box(26,10,4,11,'ffffff'),box(12,8,18,4,'ffffff')]
- if([0,1,4,5].includes(index))layer.ks.s=art.render('crown').layers[0].ks.s
- return require('node:zlib').gzipSync(JSON.stringify(doc))
-}
+const startEmoji={menu_esim:'📶',hero_sms_apps:'✉️',menu_assinatura_premium:'👑',menu_servicos:'🔑',account:'👛',menu_historico:'🛍️',menu_suporte:'🎧',admin_inicio:'🛡️',channel:'✈️'}
+const startSticker=require('./gold-menu')
 async function loadStartIcons(client,admin){
- const name='PixGoMenu_v1_by_'+(await client.getMe()).username
+ const name='CUGold_v1_by_'+(await client.getMe()).username
  let set
  try{set=await client.getStickerSet(name)}catch(e){
   if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
-  const formData={name,user_id:String(admin),title:'PixGo • Menu',sticker_type:'custom_emoji'}
-  formData.stickers=JSON.stringify(Object.values(startEmoji).map((emoji,i)=>{
+  const formData={name,user_id:String(admin),title:'Central Unlocker • Gold',sticker_type:'custom_emoji'}
+  formData.stickers=JSON.stringify(Object.entries(startEmoji).map(([key,emoji],i)=>{
    const field='menu'+i
-   formData[field]={value:startSticker(i),options:{filename:field+'.tgs',contentType:'application/x-tgsticker'}}
+   formData[field]={value:startSticker(key),options:{filename:field+'.tgs',contentType:'application/x-tgsticker'}}
    return {sticker:'attach://'+field,format:'animated',emoji_list:[emoji]}
   }))
   await client._request('createNewStickerSet',{formData})
@@ -77,7 +59,7 @@ async function loadStartIcons(client,admin){
   if(!sticker?.custom_emoji_id)throw Error('incomplete')
   ids[key]=sticker.custom_emoji_id
  }
- console.log('PIXGO_MENU animated 8/8')
+ console.log('PIXGO_MENU Gold animated 9/9')
  return ids
 }
 module.exports=function install(app,admin,token,bot,api){
@@ -114,7 +96,7 @@ module.exports=function install(app,admin,token,bot,api){
     const callback_data='nitro:'+action
     if(!account)fallback=startEmoji[action]||fallback
     if(simple)return {text:fallback+' '+label,callback_data,style}
-    if(!account&&startIds[action])return {text:label,callback_data,style,icon_custom_emoji_id:startIds[action]}
+    if(!account&&startIds[action])return {text:label,callback_data,icon_custom_emoji_id:startIds[action]}
     const symbol={menu_esim:'phone',hero_sms_apps:'sms',menu_assinatura_premium:'crown',menu_servicos:'key',account:'user',menu_historico:'orders',menu_suporte:'headset',esim_after_list_0:'chip',admin_inicio:'shield',home:'back',menu_pagar:'wallet',menu_conta:'user'}[action]
     if(symbol&&panel[symbol])return {text:label,callback_data,style,icon_custom_emoji_id:panel[symbol]}
     const btn=api.button(label,callback_data,style,'TG_ICON_'+key,fallback)
@@ -135,7 +117,12 @@ module.exports=function install(app,admin,token,bot,api){
     [b('Meus pedidos','menu_historico','PEDIDOS','📦','box')],
     [b('Suporte','menu_suporte','SUPORTE','🎧','horn')],
    ]
-   if(!account)rows.push([{...require('./official-channel').button,...(simple?{}:{style:'success'})}])
+   if(!account){
+    const channel=require('./official-channel').button
+    rows.push([!simple&&startIds.channel
+     ? {...channel,text:channel.text.replace(/^📢 /,''),icon_custom_emoji_id:startIds.channel}
+     : {...channel}])
+   }
    if(!account&&owner(id))rows.push([b('Administração','admin_inicio','ADMIN','🔐','gear','danger')])
    return {inline_keyboard:rows.flat().map(button=>[button])}
   }
