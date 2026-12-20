@@ -1,35 +1,47 @@
 'use strict'
 const path=require('node:path')
 const info={
- 450:['☁️','iCloud ON/OFF','Verifica o Buscar iPhone e o modo perdido do iCloud.','SERVICOS'],
- 676:['🟠','Mi Account ON/OFF','Verifica se o bloqueio Mi está ativo.','WHATSAPP_SMS'],
- 457:['🔄','IMEI ↔ Serial','Converte IMEI em número de série ou o inverso.','PEDIDOS'],
- 479:['🛡️','Restrição IMEI','Consulta a lista mundial de bloqueios da GSMA.','ADMIN'],
- 1180:['🔒','Operadora e Garantia','Consulta operadora, garantia, Buscar iPhone e bloqueio de SIM.','ESIM'],
- 462:['📶','T-Mobile USA','Verifica bloqueio ou pagamento pendente na T-Mobile dos EUA.','ESIM'],
- 451:['🧪','iCloud','Consulta o modo perdido do iCloud.','SERVICOS']
+ 450:['☁️','iCloud · ON/OFF','Verifica o Buscar iPhone e o modo perdido do iCloud.','icloud'],
+ 676:['🟠','XIAOMI · Mi Account ON/OFF','Verifica se o bloqueio Mi está ativo.','xiaomi'],
+ 457:['🔄','CONVERTER · IMEI ↔ Serial','Converte IMEI em número de série ou o inverso.','converter'],
+ 479:['🛡️','BLACKLIST · Restrição IMEI','Consulta a lista mundial de bloqueios da GSMA.','blacklist'],
+ 1180:['🔒','SIMLOCK · Operadora e garantia','Consulta operadora, garantia, Buscar iPhone e bloqueio de SIM.','simlock'],
+ 462:['📶','T-Mobile · USA','Verifica bloqueio ou pagamento pendente na T-Mobile dos EUA.','tmobile'],
+ 451:['🔍','iCloud · Modo perdido','Consulta o modo perdido do iCloud.','teste']
 }
+const order=[450,676,457,479,1180,462,451]
+const command=c=>String(c.comando||'').trim().replace(/^\//,'').toLowerCase()
 function details(c){
- const [icon,sub,description,slot]=info[c.servico_id]||['📱','','','ESIM']
- const name=String(c.nome_exibicao||c.comando).replace(/^\//,'').replace(/^blacklist$/i,'BLACKLIST')
- const mismatch=Number(c.servico_id)===450&&/t[ _-]?mobile/i.test(name)
- const title=name+(sub&&!mismatch?' · '+sub:'')
- return {title,icon,description,slot,mismatch}
+ const name=String(c.nome_exibicao||command(c)).trim().replace(/^\//,'')
+ const [icon,title,description]=info[c.servico_id]||['📱',name,'']
+ const mismatch=Number(c.servico_id)===450&&(/t[ _-]?mobile/i.test(name)||['tcheck','tmobile'].includes(command(c)))
+ return {title,icon,description,mismatch}
 }
-async function list(bot,d,uid,rows,page){
+function services(rows){
+ const mapped=new Map(),others=[]
+ for(const c of rows){
+  if(details(c).mismatch)continue
+  const key=Number(c.servico_id)
+  if(!info[key]){others.push(c);continue}
+  if(!mapped.has(key)||command(c)===info[key][3])mapped.set(key,c)
+ }
+ return [...order.map(key=>mapped.get(key)).filter(Boolean),...others]
+}
+async function list(bot,d,uid,commands,page){
+ const rows=services(commands)
  const count=Math.max(1,Math.ceil(rows.length/10))
  page=Math.max(0,Math.min(page,count-1))
  const visible=rows.slice(page*10,page*10+10)
  const icons=new Map()
- try{for(const x of await d.all("SELECT chave,valor FROM configs WHERE chave GLOB 'TG_ICON_*'"))if(/^[1-9]\d{0,19}$/.test(x.valor))icons.set(x.chave,String(x.valor))}catch{}
+ try{for(const x of await d.all("SELECT chave,valor FROM configs WHERE chave GLOB 'TG_ICON_CV_*'"))if(/^[1-9]\d{0,19}$/.test(x.valor))icons.set(x.chave,String(x.valor))}catch{}
  function keyboard(custom){
   const kb=[]
   const buttons=visible.map(c=>{
-   const {title,icon,slot}=details(c)
-   const id=custom&&(icons.get('TG_ICON_CV_'+String(c.comando).replace(/^\//,'').toUpperCase())||icons.get('TG_ICON_'+slot))
+   const {title,icon}=details(c)
+   const id=custom&&icons.get('TG_ICON_CV_'+command(c).toUpperCase())
    return {text:(id?'':icon+' ')+title.slice(0,60),callback_data:'cv44_device_'+c.id,...(id?{icon_custom_emoji_id:id}:{})}
   })
-  for(let i=0;i<buttons.length;i+=2)kb.push(buttons.slice(i,i+2))
+  for(const button of buttons)kb.push([button])
   const nav=[]
   if(page)nav.push({text:'⬅️ Anterior',callback_data:'cv44_devices_'+(page-1)})
   if(page+1<count)nav.push({text:'Próxima ➡️',callback_data:'cv44_devices_'+(page+1)})
@@ -37,7 +49,7 @@ async function list(bot,d,uid,rows,page){
   kb.push([{text:'📚 Histórico',callback_data:'cv44_history_0'},{text:'🏠 Menu principal',callback_data:'cv_menu'}])
   return {inline_keyboard:kb}
  }
- const caption=rows.length?'📡 RADAR · CONSULTAS DE APARELHOS\nEscolha o serviço e confira os dados antes de enviar.':'Nenhuma consulta de aparelhos habilitada no momento.'
+ const caption=rows.length?'📡 RADAR · APARELHOS\nEscolha uma consulta para começar.':'Nenhuma consulta de aparelhos habilitada no momento.'
  if(bot.sendAnimation){
   const send=custom=>bot.sendAnimation(uid,path.join(__dirname,'vip-radar.gif'),{caption,reply_markup:keyboard(custom)},{filename:'radar.gif',contentType:'image/gif'})
   for(const custom of [true,false]){
