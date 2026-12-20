@@ -56,7 +56,7 @@ test('Gold: nove animações, WhatsApp no SMS e acesso administrativo restrito',
  let set,created=0
  bot.getMe=async()=>({username:'CentralUnlocker_bot'})
  bot.getStickerSet=async name=>{
-  assert.equal(name,'CUGold_v1_by_CentralUnlocker_bot')
+  assert.equal(name,'CUGold_v2_by_CentralUnlocker_bot')
   if(!set)throw {response:{body:{description:'STICKERSET_INVALID'}}}
   return set
  }
@@ -88,4 +88,16 @@ test('Gold: nove animações, WhatsApp no SMS e acesso administrativo restrito',
   assert.equal(rows[7].icon_custom_emoji_id,'1008')
  }
  assert.equal(created,1)
+})
+test('Gold ampliado: escala, espessura e tamanho dos nove arquivos TGS',()=>{
+ const sticker=require('../gold-menu')
+ const scales={menu_esim:119,hero_sms_apps:110,menu_assinatura_premium:116,menu_servicos:119,account:120,menu_historico:120,menu_suporte:120,channel:119,admin_inicio:117}
+ for(const [key,scale] of Object.entries(scales)){
+  const data=sticker(key)
+  assert(data.length<65536)
+  const {layers:[layer]}=JSON.parse(require('node:zlib').gunzipSync(data))
+  assert.deepEqual(layer.ks.s.k,[scale,scale,100])
+  if(key==='hero_sms_apps')assert.deepEqual(layer.shapes[0].it.at(-1).s.k,[119,119])
+  assert(layer.shapes.some(g=>g.it.some(x=>x.ty==='st'&&x.w.k>40)))
+ }
 })

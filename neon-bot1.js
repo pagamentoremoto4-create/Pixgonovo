@@ -40,7 +40,7 @@ function movie(){
 const startEmoji={menu_esim:'📶',hero_sms_apps:'✉️',menu_assinatura_premium:'👑',menu_servicos:'🔑',account:'👛',menu_historico:'🛍️',menu_suporte:'🎧',admin_inicio:'🛡️',channel:'✈️'}
 const startSticker=require('./gold-menu')
 async function loadStartIcons(client,admin){
- const name='CUGold_v1_by_'+(await client.getMe()).username
+ const name='CUGold_v2_by_'+(await client.getMe()).username
  let set
  try{set=await client.getStickerSet(name)}catch(e){
   if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
@@ -59,7 +59,7 @@ async function loadStartIcons(client,admin){
   if(!sticker?.custom_emoji_id)throw Error('incomplete')
   ids[key]=sticker.custom_emoji_id
  }
- console.log('PIXGO_MENU Gold animated 9/9')
+ console.log('PIXGO_MENU Gold v2 animated 9/9')
  return ids
 }
 module.exports=function install(app,admin,token,bot,api){
