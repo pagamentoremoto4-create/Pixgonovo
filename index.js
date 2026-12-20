@@ -3106,6 +3106,7 @@ function page(title, body, options={}) {
 </div>
 <div class="nav-block"><strong>Comunicação</strong>
 <a title="Mensagens" aria-label="Mensagens" href="/admin/mensagens">◉ <span>Mensagens</span></a>
+<a title="Personalizar ícones" href="/admin/icones-bot1">🎨 <span>Ícones do Bot 1</span></a>
 <a title="Anúncios automáticos" aria-label="Anúncios automáticos" href="/admin/anuncios">◈ <span>Anúncios automáticos</span></a>
 <a title="Central de Avisos" aria-label="Central de Avisos" href="/admin/central-avisos">🔔 <span>Central de Avisos</span></a>
 <a title="Destinatários de avisos" aria-label="Destinatários de avisos" href="/admin/destinatarios-avisos">♢ <span>Destinatários de avisos</span></a>
@@ -6105,6 +6106,7 @@ async function processarMensagemTelegram(msg){
 }
 async function processarMensagemTelegramInterna40(msg) {
   if(await cuAlerts?.command(msg))return;
+  if(await menuEditor.command(msg))return;
   if(await neonBot1.command(msg))return;
   if(msg?.chat?.type!=='private')return;
   if(await premium.adminMessage(msg))return;
@@ -8928,6 +8930,7 @@ async function ofertasTelegramSalvarFoto(fileId,servicoId){
 function tecladoFixoAdminTelegram() { return { remove_keyboard: true }; }
 function adminTelegramKeyboard() {
   return { inline_keyboard: [
+    [{text:'🎨 Personalizar ícones',callback_data:'cuico:list'}],
     [{ text: '📊 Dashboard', callback_data: 'admin_inicio' }, { text: '📥 Adicionar estoque', callback_data: 'admstock_escolher' }],
     [{ text: '📦 Produtos', callback_data: 'admin_produtos' }, { text: '📂 Categorias', callback_data: 'admin_categorias' }],
     [{ text: '📷 Fotos e ofertas', callback_data: 'admof_lista_0' }],
@@ -9127,6 +9130,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
   tgBot.on('callback_query', async (q) => {
     try {
       if(await canalOficialTelegram.stop(q,tgBot))return;
+      if(await menuEditor.callback(q))return;
       if(await neonBot1.callback(q))return;
       const chatId = q.message?.chat?.id;
       const data = String(q.data || '');
@@ -14433,6 +14437,8 @@ function consultaLoginStatus(){
 
 // Todas as rotas administrativas, inclusive os dados internos e downloads, exigem login.
 app.use('/admin', basicAuth);
+const menuEditor=require('./menu-editor')({admin:ADMIN_TELEGRAM_ID,bot:()=>tgBot,getConfig,setConfig})
+menuEditor.mount(app,page)
 integratedTelegram=createIntegratedTelegram({run,get,all,filename:DB_PATH,dataDir:DATA_DIR,codeDir:__dirname,port:PORT,TelegramBot,primaryToken:TELEGRAM_BOT_TOKEN,getConfig,setConfig,encrypt:dhruEncrypt,decrypt:dhruDecrypt,publicUrl:()=>BASE_URL||process.env.RENDER_EXTERNAL_URL||'',ensureCustomer:mirrorEnsureCustomer,catalog:mirrorCatalog,sales:mirrorSales,message:processarMensagemTelegram,decorateMessage:(chat,text)=>telegramClickMenu.decorate(chat,text),subscribe:mirrorSubscribe,open:mirrorOpenProduct});
 integratedTelegram.mountApi(app);
 const mirrorUploadDir=path.join(DATA_DIR,'integrated-imports');fs.mkdirSync(mirrorUploadDir,{recursive:true});
@@ -15259,7 +15265,7 @@ app.get('/admin', async (req, res) => {
   const dashboardHtml = ['central-hacker-pro','command-blue','cyber-purple','security-red','gold-premium'].includes(temaAtual()) ? `<div data-live-dashboard="1"></div>
   <div class="pro-dashboard"><section class="pro-hero"><img src="${TEMAS_PAINEL[temaAtual()].imagem}?v=106" alt="${safeHtml(TEMAS_PAINEL[temaAtual()].nome)}"><div class="pro-hero-copy"><h1>CentralUnlocker</h1></div></section>${channelCard(channels)}</div>
   <div class="pro-kpis"><div class="card pro-kpi yellow"><span class="ico">📋</span><div><span class="label">Pendentes</span><div class="value" data-metric="pendentes">${p.qtd}</div><span class="trend">+25% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi blue"><span class="ico">⚙</span><div><span class="label">Em processo</span><div class="value" data-metric="processo">${ep.qtd}</div><span class="trend">+15% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi green"><span class="ico">✓</span><div><span class="label">Finalizados</span><div class="value" data-metric="finalizados">${f.qtd}</div><span class="trend">+40% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi red"><span class="ico">✕</span><div><span class="label">Cancelados</span><div class="value" data-metric="cancelados">${c.qtd}</div><span class="trend">+10% hoje</span></div><div class="spark"></div></div><div class="card pro-kpi green"><span class="ico">💰</span><div><span class="label">Faturamento hoje</span><div class="value" data-metric="hoje">${brl(hoje.total)}</div><span class="trend">Atualizado agora</span></div><div class="spark"></div></div></div>
-  <div class="card pro-quick-card"><h2>⚡ Ações rápidas</h2><div class="quick-actions"><a class="quick-action" href="/admin/pedidos"><b>📋</b>Pedidos</a><a class="quick-action" href="/admin/revendas"><b>👥</b>Clientes</a><a class="quick-action" href="/admin/servicos"><b>🛠️</b>Serviços</a><a class="quick-action" href="/admin/whatsapp"><b>📲</b>WhatsApp</a><a class="quick-action" href="/admin/anuncios"><b>📢</b>Campanhas</a><a class="quick-action" href="/admin/relatorios"><b>📈</b>Relatórios</a></div></div>
+  <div class="card pro-quick-card"><h2>⚡ Ações rápidas</h2><div class="quick-actions"><a class="quick-action" href="/admin/icones-bot1"><b>🎨</b>Ícones do Bot 1</a><a class="quick-action" href="/admin/pedidos"><b>📋</b>Pedidos</a><a class="quick-action" href="/admin/revendas"><b>👥</b>Clientes</a><a class="quick-action" href="/admin/servicos"><b>🛠️</b>Serviços</a><a class="quick-action" href="/admin/whatsapp"><b>📲</b>WhatsApp</a><a class="quick-action" href="/admin/anuncios"><b>📢</b>Campanhas</a><a class="quick-action" href="/admin/relatorios"><b>📈</b>Relatórios</a></div></div>
   <div class="pro-mid"><div class="card pro-chart"><div class="topbar"><h2 style="margin:0">PEDIDOS - ÚLTIMOS 7 DIAS</h2><span class="pill">7 DIAS</span></div><div class="pro-chart-lines"></div></div><div class="card"><div class="topbar"><h2 style="margin:0">ÚLTIMOS PEDIDOS</h2><a class="btn" href="/admin/pedidos">VER TODOS</a></div>${table}</div></div>
   <div class="pro-bottom"><div class="card"><h3>SALDO GERAL</h3><h1 class="pro-big-money" data-metric="saldo">${brl(saldo.total)}</h1><p class="muted">Saldo consolidado das revendas</p><a class="btn green" href="/admin/financeiro">VER MOVIMENTAÇÕES</a></div><div class="card"><h3>REVENDAS ATIVAS</h3><h1 data-metric="revendas">${rev.qtd}</h1><p class="trend">+ operação ativa</p><a class="btn green" href="/admin/revendas">VER REVENDAS</a></div><div class="card"><h3>SERVIÇOS ATIVOS</h3><h1>12</h1><p class="trend">Catálogo operacional</p><a class="btn green" href="/admin/servicos">VER SERVIÇOS</a></div><div class="card"><h3>ATIVIDADE RECENTE</h3><p>Pedido mais recente criado</p><p>WhatsApp: ${waConectados} conectado(s)</p><p>Telegram: <span data-channel="primary">${channels.primary}</span></p><a class="btn green" href="/admin/pedidos">VER TODAS</a></div></div><div class="pro-footer-note"><span><b style="color:#39ff14">CentralUnlocker</b> © 2026 - Todos os direitos reservados.</span><span>Painel protegido com criptografia SSL 🔒</span></div>` : `<div data-live-dashboard="1"></div>
   <div class="theme-photo-banner"><img src="${TEMAS_PAINEL[temaAtual()].imagem}?v=106" alt="Banner ${safeHtml(TEMAS_PAINEL[temaAtual()].nome)}"><div class="theme-photo-copy"><h1>CentralUnlocker</h1></div></div>
@@ -15268,7 +15274,7 @@ app.get('/admin', async (req, res) => {
     <div class="card metric"><h2>🟡 Pendentes</h2><h1 data-metric="pendentes">${p.qtd}</h1></div><div class="card metric"><h2>🔄 Em Processo</h2><h1 data-metric="processo">${ep.qtd}</h1></div><div class="card metric"><h2>✅ Finalizados</h2><h1 data-metric="finalizados">${f.qtd}</h1></div><div class="card metric"><h2>❌ Cancelados</h2><h1 data-metric="cancelados">${c.qtd}</h1></div>
   </div>
   <div class="dashboard-status"><span class="status-chip"><i></i> API Online</span><span class="status-chip"><i></i> Telegram ${tgBot ? 'Conectado' : 'Offline'}</span><span class="status-chip"><i></i> WhatsApp ${waConectados} conectado(s)</span><span class="status-chip"><i></i> Banco Online</span></div>
-  <div class="card"><h2>⚡ Ações rápidas</h2><div class="quick-actions"><a class="quick-action" href="/admin/pedidos"><b>📋</b>Pedidos</a><a class="quick-action" href="/admin/revendas"><b>👥</b>Clientes</a><a class="quick-action" href="/admin/servicos"><b>🛠️</b>Serviços</a><a class="quick-action" href="/admin/whatsapp"><b>📲</b>WhatsApp</a><a class="quick-action" href="/admin/anuncios"><b>📢</b>Campanhas</a><a class="quick-action" href="/admin/relatorios"><b>📈</b>Relatórios</a></div></div>
+  <div class="card"><h2>⚡ Ações rápidas</h2><div class="quick-actions"><a class="quick-action" href="/admin/icones-bot1"><b>🎨</b>Ícones do Bot 1</a><a class="quick-action" href="/admin/pedidos"><b>📋</b>Pedidos</a><a class="quick-action" href="/admin/revendas"><b>👥</b>Clientes</a><a class="quick-action" href="/admin/servicos"><b>🛠️</b>Serviços</a><a class="quick-action" href="/admin/whatsapp"><b>📲</b>WhatsApp</a><a class="quick-action" href="/admin/anuncios"><b>📢</b>Campanhas</a><a class="quick-action" href="/admin/relatorios"><b>📈</b>Relatórios</a></div></div>
   <div class="grid"><div class="card metric"><h2>💰 Recebido hoje</h2><h1 data-metric="hoje">${brl(hoje.total)}</h1></div><div class="card metric"><h2>💳 Balanço revendas</h2><h1 data-metric="saldo">${brl(saldo.total)}</h1></div><div class="card metric"><h2>🏪 Revendas ativas</h2><h1 data-metric="revendas">${rev.qtd}</h1></div><div class="card metric"><h2>📲 WhatsApps</h2><h1 data-metric="whatsapp">${waConectados}</h1></div></div>
   <div class="card"><div class="topbar"><h2 style="margin:0">🕘 Atividade recente</h2><a class="btn" href="/admin/pedidos">Ver todos</a></div>${table}</div>`;
   res.send(page('Dashboard', dashboardHtml));

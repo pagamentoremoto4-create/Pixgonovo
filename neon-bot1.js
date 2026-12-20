@@ -37,31 +37,7 @@ function movie(){
  }
  return clip
 }
-const startEmoji={menu_esim:'📶',hero_sms_apps:'✉️',menu_assinatura_premium:'👑',menu_servicos:'🔑',account:'👛',menu_historico:'🛍️',menu_suporte:'🎧',admin_inicio:'🛡️',channel:'✈️'}
-const startSticker=require('./gold-menu')
-async function loadStartIcons(client,admin){
- const name='CUGold_v2_by_'+(await client.getMe()).username
- let set
- try{set=await client.getStickerSet(name)}catch(e){
-  if(!/STICKERSET_INVALID|sticker set not found/i.test(e.response?.body?.description||''))throw e
-  const formData={name,user_id:String(admin),title:'Central Unlocker • Gold',sticker_type:'custom_emoji'}
-  formData.stickers=JSON.stringify(Object.entries(startEmoji).map(([key,emoji],i)=>{
-   const field='menu'+i
-   formData[field]={value:startSticker(key),options:{filename:field+'.tgs',contentType:'application/x-tgsticker'}}
-   return {sticker:'attach://'+field,format:'animated',emoji_list:[emoji]}
-  }))
-  await client._request('createNewStickerSet',{formData})
-  set=await client.getStickerSet(name)
- }
- const ids={}
- for(const [key,emoji] of Object.entries(startEmoji)){
-  const sticker=set.stickers.find(s=>s.is_animated&&s.emoji?.replace(/️/g,'')===emoji.replace(/️/g,''))
-  if(!sticker?.custom_emoji_id)throw Error('incomplete')
-  ids[key]=sticker.custom_emoji_id
- }
- console.log('PIXGO_MENU Gold v2 animated 9/9')
- return ids
-}
+const {startEmoji,loadStartIcons}=require('./menu-library')
 module.exports=function install(app,admin,token,bot,api){
  const retired=(_,res)=>res.status(410).send('Volte à conversa e envie /menu.')
  app.get('/bot1/neon',retired)
@@ -91,12 +67,17 @@ module.exports=function install(app,admin,token,bot,api){
   const text=account?'👤 MINHA CONTA\n\nOlá, '+name+'!\nID  <code>'+id+'</code>   •   Saldo  '+money:
    '<b>Menu inicial</b> · Escolha uma opção\nOlá, <b>'+name+'</b>! 👋\n🆔 ID do cliente · <code>'+clientId+'</code>\n💰 Saldo · <b>'+money+'</b>'
   if(!account)prepareStart()
+  let choices={}
+  if(!account){
+   try{choices=JSON.parse(await api.getConfig('bot1_menu_choices_v1','{}'))||{}}catch{}
+  }
+  const selected=key=>choices[key]?.id||startIds[key]
   function keyboard(simple){
    function b(label,action,key,fallback,emoji,style='primary'){
     const callback_data='nitro:'+action
     if(!account)fallback=startEmoji[action]||fallback
     if(simple)return {text:fallback+' '+label,callback_data,style}
-    if(!account&&startIds[action])return {text:label,callback_data,icon_custom_emoji_id:startIds[action]}
+    if(!account&&selected(action))return {text:label,callback_data,icon_custom_emoji_id:selected(action)}
     const symbol={menu_esim:'phone',hero_sms_apps:'sms',menu_assinatura_premium:'crown',menu_servicos:'key',account:'user',menu_historico:'orders',menu_suporte:'headset',esim_after_list_0:'chip',admin_inicio:'shield',home:'back',menu_pagar:'wallet',menu_conta:'user'}[action]
     if(symbol&&panel[symbol])return {text:label,callback_data,style,icon_custom_emoji_id:panel[symbol]}
     const btn=api.button(label,callback_data,style,'TG_ICON_'+key,fallback)
@@ -119,8 +100,8 @@ module.exports=function install(app,admin,token,bot,api){
    ]
    if(!account){
     const channel=require('./official-channel').button
-    rows.push([!simple&&startIds.channel
-     ? {...channel,text:channel.text.replace(/^📢 /,''),icon_custom_emoji_id:startIds.channel}
+    rows.push([!simple&&selected('channel')
+     ? {...channel,text:channel.text.replace(/^📢 /,''),icon_custom_emoji_id:selected('channel')}
      : {...channel}])
    }
    if(!account&&owner(id))rows.push([b('Administração','admin_inicio','ADMIN','🔐','gear','danger')])
