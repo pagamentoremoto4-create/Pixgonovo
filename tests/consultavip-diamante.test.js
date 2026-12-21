@@ -86,3 +86,10 @@ test('home groups simultaneous taps and retries only after an explicit rate limi
  await Promise.all([api.menu(321,markup),api.menu(321,markup)])
  assert.equal(attempts,2)
 })
+test('Mini App link is present above native buttons only for private home',async()=>{
+ const calls=[]
+ const bot={token:'mock',async sendAnimation(id,file,opts){calls.push(opts.reply_markup.inline_keyboard);return opts}}
+ await create({dataDir:__dirname,bot:()=>bot}).menu(321,markup)
+ assert.match(calls[0][0][0].web_app.url,/^https:\/\/[^/]+\/consulta-vip\/radar$/)
+ assert.equal(calls[0][1][0].callback_data,'cv44_devices_0')
+})

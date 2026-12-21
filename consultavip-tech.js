@@ -134,9 +134,9 @@ function create(d){
     const extra=r.filter(b=>!used.has(b.callback_data));
     if(extra.length)keyboard.push(extra);
    }
-   if(bot()?.token&&process.env.RENDER_EXTERNAL_URL?.startsWith('https://')){
-    keyboard.unshift([{text:'📡 Radar 1 · Consultar aparelho',web_app:{url:new URL(require('./consultavip-mini').route,process.env.RENDER_EXTERNAL_URL).href},style:'primary'}])
-   }
+   const miniApp=require('./consultavip-mini')
+   const launch=miniApp.launch(bot())
+   if(launch)keyboard.unshift([launch])
    const slots={
     cv44_devices_0:['ESIM','WHATSAPP_SMS'],cv_consultar:['SERVICOS'],
     cv44_track:['PEDIDOS','SERVICOS'],cv44_history_0:['PEDIDOS'],cv_status:['PREMIUM'],cv44_link:['WHATSAPP'],
@@ -165,7 +165,7 @@ function create(d){
      {filename:'consulta-diamante.mp4',contentType:'video/mp4'});
     if(count){
      try{
-      await sendHome(decorated);
+      miniApp.verifyMenu(await sendHome(decorated),launch);
       console.info('CV_DIAMANTE_ICONS_ACCEPTED',count);
       return;
      }catch(error){
@@ -174,7 +174,7 @@ function create(d){
      }
     }else console.info('CV_DIAMANTE_ICONS_UNCONFIGURED');
     try{
-     await sendHome(keyboard);
+     miniApp.verifyMenu(await sendHome(keyboard),launch);
      return;
     }catch(error){
      // Avoid repeating a message when Telegram did not confirm delivery.

@@ -57,8 +57,10 @@ async function deliver(bot,d,uid,commands,page){
  const visible=rows.slice(page*10,page*10+10)
  const icons=new Map()
  try{for(const x of await d.all("SELECT chave,valor FROM configs WHERE chave GLOB 'TG_ICON_CV_*'"))if(/^[1-9]\d{0,19}$/.test(x.valor))icons.set(x.chave,String(x.valor))}catch{}
+ const miniApp=require('./consultavip-mini')
+ const launch=miniApp.launch(bot)
  function keyboard(custom){
-  const kb=[]
+  const kb=launch?[[launch]]:[]
   const buttons=visible.map(c=>{
    const {title,icon}=details(c)
    const id=custom&&icons.get('TG_ICON_CV_'+command(c).toUpperCase())
@@ -86,6 +88,7 @@ async function deliver(bot,d,uid,commands,page){
     return bot.sendMessage(uid,caption,{reply_markup:markup})
    }
   })
+  miniApp.verifyMenu(result,launch)
   console.info('CV_RADAR_SENT buttons')
   if(result?.message_id){
    Promise.resolve().then(()=>bot.editMessageMedia(
@@ -101,6 +104,7 @@ async function deliver(bot,d,uid,commands,page){
   try{
    const result=await bot.sendAnimation(uid,file||asset,{caption,reply_markup:markup},file?undefined:{filename:'radar.gif',contentType:'image/gif'})
    if(result?.animation?.file_id)animations.set(bot,result.animation.file_id)
+   miniApp.verifyMenu(result,launch)
    console.info('CV_RADAR_SENT animation')
    return result
   }catch(e){

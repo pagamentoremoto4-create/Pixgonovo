@@ -82,4 +82,15 @@ function mount(app){
   }
  })
 }
-module.exports={bind,mount,user,route}
+function launch(bot){
+ if(!bot?.token)return null
+ const base=process.env.RENDER_EXTERNAL_URL||'https://pixgonovo.onrender.com'
+ if(!base.startsWith('https://'))return null
+ return {text:'📡 Radar 1 · Menu animado',web_app:{url:new URL(route,base).href},style:'primary'}
+}
+function verifyMenu(result,button){
+ if(!button)return
+ const found=result?.reply_markup?.inline_keyboard?.flat().some(b=>b.web_app?.url===button.web_app.url)
+ console.info('CV_MINI_MENU',found?'confirmed':'unverified')
+}
+module.exports={bind,mount,user,route,launch,verifyMenu}
