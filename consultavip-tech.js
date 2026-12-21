@@ -134,9 +134,6 @@ function create(d){
     const extra=r.filter(b=>!used.has(b.callback_data));
     if(extra.length)keyboard.push(extra);
    }
-   const miniApp=require('./consultavip-mini')
-   const launch=miniApp.launch(bot())
-   if(launch)keyboard.unshift([launch])
    const slots={
     cv44_devices_0:['ESIM','WHATSAPP_SMS'],cv_consultar:['SERVICOS'],
     cv44_track:['PEDIDOS','SERVICOS'],cv44_history_0:['PEDIDOS'],cv_status:['PREMIUM'],cv44_link:['WHATSAPP'],
@@ -165,7 +162,7 @@ function create(d){
      {filename:'consulta-diamante.mp4',contentType:'video/mp4'});
     if(count){
      try{
-      miniApp.verifyMenu(await sendHome(decorated),launch);
+      await sendHome(decorated);
       console.info('CV_DIAMANTE_ICONS_ACCEPTED',count);
       return;
      }catch(error){
@@ -174,7 +171,7 @@ function create(d){
      }
     }else console.info('CV_DIAMANTE_ICONS_UNCONFIGURED');
     try{
-     miniApp.verifyMenu(await sendHome(keyboard),launch);
+     await sendHome(keyboard);
      return;
     }catch(error){
      // Avoid repeating a message when Telegram did not confirm delivery.
@@ -187,7 +184,6 @@ function create(d){
  }
  async function classicMenu(chatId,markup,options={}){const text=options.text||'💎 CONSULTAVIP\n\nSua central de consultas no privado.\nEscolha uma opção abaixo:';const asset=options.imagePath||path.join(d.dataDir,'consultavip44-banner-1.jpg');try{if(fs.existsSync(asset))return await bot().sendPhoto(chatId,asset,{caption:text,...(options.caption_entities?{caption_entities:options.caption_entities}:{}),reply_markup:markup});}catch(_){}return send(chatId,text,markup);}
  function clear(uid){prompts.delete(String(uid));}
- const mini=require('./consultavip-mini').bind(d,commands,execute)
- return {init,license,usage,confirm,callback,message,menu,clear,feedback,commands,retry,mini};
+ return {init,license,usage,confirm,callback,message,menu,clear,feedback,commands,retry};
 }
 module.exports={create,chunks,privateOwner};

@@ -57,13 +57,11 @@ async function deliver(bot,d,uid,commands,page){
  const visible=rows.slice(page*10,page*10+10)
  const icons=new Map()
  try{for(const x of await d.all("SELECT chave,valor FROM configs WHERE chave GLOB 'TG_ICON_CV_*'"))if(/^[1-9]\d{0,19}$/.test(x.valor))icons.set(x.chave,String(x.valor))}catch{}
- const miniApp=require('./consultavip-mini')
- const launch=miniApp.launch(bot)
  function keyboard(custom){
-  const kb=launch?[[launch]]:[]
+  const kb=[]
   const buttons=visible.map(c=>{
    const {title,icon}=details(c)
-   const id=custom&&icons.get('TG_ICON_CV_'+command(c).toUpperCase())
+   const id=custom&&(icons.get('TG_ICON_CV_'+command(c).toUpperCase())||require('./consultavip-icons').get(bot,c.servico_id))
    return {text:(id?'':icon+' ')+title.slice(0,60),callback_data:'cv44_device_'+c.id,...(id?{icon_custom_emoji_id:id}:{})}
   })
   for(const button of buttons)kb.push([button])
@@ -78,18 +76,18 @@ async function deliver(bot,d,uid,commands,page){
  const file=animations.get(bot)
  const asset=path.join(__dirname,'vip-radar.gif')
  const markup=keyboard(true)
+ const animated=markup.inline_keyboard.flat().filter(b=>b.icon_custom_emoji_id).length
  const canEdit=typeof bot.editMessageMedia==='function'&&typeof bot.sendMessage==='function'
  if(!file&&canEdit){
   const result=await withLimitRetry(async()=>{
    try{return await bot.sendMessage(uid,caption,{reply_markup:markup})}
    catch(e){
-    if(status(e)!==400||!icons.size)throw e
+    if(status(e)!==400||!animated)throw e
     markup.inline_keyboard=keyboard(false).inline_keyboard
     return bot.sendMessage(uid,caption,{reply_markup:markup})
    }
   })
-  miniApp.verifyMenu(result,launch)
-  console.info('CV_RADAR_SENT buttons')
+  console.info('CV_RADAR_SENT buttons',result?.reply_markup?.inline_keyboard?.flat().filter(b=>b.icon_custom_emoji_id).length||0)
   if(result?.message_id){
    Promise.resolve().then(()=>bot.editMessageMedia(
     {type:'animation',media:'attach://'+asset,caption},
@@ -104,14 +102,13 @@ async function deliver(bot,d,uid,commands,page){
   try{
    const result=await bot.sendAnimation(uid,file||asset,{caption,reply_markup:markup},file?undefined:{filename:'radar.gif',contentType:'image/gif'})
    if(result?.animation?.file_id)animations.set(bot,result.animation.file_id)
-   miniApp.verifyMenu(result,launch)
-   console.info('CV_RADAR_SENT animation')
+   console.info('CV_RADAR_SENT animation',result?.reply_markup?.inline_keyboard?.flat().filter(b=>b.icon_custom_emoji_id).length||0)
    return result
   }catch(e){
    if(status(e)===429)await pause(e)
    else if(status(e)===400){
     animations.delete(bot)
-    if(!canEdit&&icons.size){
+    if(!canEdit&&animated){
      try{return await bot.sendAnimation(uid,asset,{caption,reply_markup:keyboard(false)},{filename:'radar.gif',contentType:'image/gif'})}
      catch(err){if(status(err)===429)await pause(err)}
     }
@@ -122,4 +119,4 @@ async function deliver(bot,d,uid,commands,page){
  return withLimitRetry(()=>bot.sendMessage(uid,caption,{reply_markup:keyboard(false)}))
 }
 function mask(v){return String(v).replace(/\b\d{11}(\d{4})\b/g,'•••• •••• ••• $1')}
-module.exports={services,details,list,mask,withLimitRetry}
+module.exports={details,list,mask,withLimitRetry}

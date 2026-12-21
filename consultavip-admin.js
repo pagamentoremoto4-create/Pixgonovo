@@ -132,6 +132,7 @@ async function prepareBanner(bot,fileId,dataDir){
 }
 module.exports.prepareBanner=prepareBanner;
 async function configureCommands(bot,ids){
+ void require('./consultavip-icons').prepare(bot,ids)
  const common=[{command:'start',description:'Iniciar ConsultaVIP'},{command:'menu',description:'Abrir menu principal'}];
  const tasks=[()=>bot.setMyCommands(common,{scope:{type:'all_private_chats'}})];
  for(const id of [...new Set(ids.map(String))].filter(x=>/^\d+$/.test(x)))tasks.push(()=>bot.setMyCommands([...common,{command:'admin',description:'Abrir administração'}],{scope:{type:'chat',chat_id:id}}));

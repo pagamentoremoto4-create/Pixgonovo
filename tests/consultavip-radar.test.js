@@ -65,3 +65,25 @@ test('buttons arrive before media and survive a rejected animation',async()=>{
  assert.equal((await list(bot,config,'1',rows,0)).message_id,88)
  assert.deepEqual(calls,['buttons','gif'])
 })
+test('native Telegram menu contains all seven animated service icons without web apps',async()=>{
+ const icons=require('../consultavip-icons')
+ let set
+ const bot={sendAnimation,getMe:async()=>({username:'mock_bot'}),getStickerSet:async()=>{
+  if(set)return set
+  throw {response:{body:{description:'STICKERSET_INVALID'}}}
+ },async _request(method,{formData}){
+  assert.equal(method,'createNewStickerSet')
+  set={stickers:JSON.parse(formData.stickers).map((f,i)=>{
+   const data=formData[f.sticker.slice(9)].value
+   const doc=JSON.parse(require('node:zlib').gunzipSync(data))
+   assert.equal(doc.w,512)
+   assert.ok(data.length<65536)
+   assert.match(JSON.stringify(doc.layers),/"a":1/)
+   return {emoji:f.emoji_list[0],is_animated:true,custom_emoji_id:String(9000+i)}
+  })}
+ }}
+ await icons.prepare(bot,['123'])
+ const kb=await list(bot,config,'1',rows,0)
+ assert.equal(new Set(kb.flat().map(b=>b.icon_custom_emoji_id).filter(Boolean)).size,7)
+ assert.ok(kb.flat().every(b=>!b.web_app&&b.callback_data))
+})
