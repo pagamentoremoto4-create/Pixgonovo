@@ -35,3 +35,23 @@ test('Radar distinguishes provider acknowledgement from results',()=>{
  assert.match(status('rendering'),/🟢 Resposta da API recebida\n🟢 Resultado disponível/);
  assert.doesNotMatch(text({kind:'y'},'pending'),/RADAR/);
 });
+test('refresh shares a single retry after SQLITE_BUSY',async()=>{
+ let reads=0
+ const api=require('../consultavip-cards').create({run:async()=>{},all:async()=>{
+  if(++reads===1)throw Object.assign(new Error('locked'),{code:'SQLITE_BUSY'})
+  return []
+ }})
+ await Promise.all([api.refresh(-1),api.refresh(-1)])
+ assert.equal(reads,2)
+})
+test('a temporary Telegram limit on the review edit preserves the same draft',async()=>{
+ let sent=0,edits=0
+ const bot={sendMessage:async()=>({message_id:++sent}),editMessageText:async()=>{
+  if(++edits===1)throw Object.assign(new Error('limited'),{response:{statusCode:429,body:{parameters:{retry_after:0}}}})
+ }}
+ const api=require('../consultavip-cards').create({bot:()=>bot})
+ await api.prompt('12','IMEI','Informar',{})
+ await api.prompt('12','Revisar','Confirmar',{})
+ assert.equal(sent,1)
+ assert.equal(edits,2)
+})

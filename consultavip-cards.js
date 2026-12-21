@@ -18,8 +18,8 @@ function text(card,phase){const titles={sending:'📨 Enviando solicitação',pe
 function create(d){let ready;const drafts=new Map(),locks=new Set(),edits=new Map();const bot=()=>d.bot();
  async function init(){return ready||(ready=(async()=>{await d.run(`CREATE TABLE IF NOT EXISTS consultavip47_cards(kind TEXT,request_id INTEGER,uid TEXT,title TEXT,fields_json TEXT,phase TEXT,message_id TEXT,shown_phase TEXT DEFAULT '',card_state TEXT DEFAULT 'new',updated_at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(kind,request_id))`);await d.run(`CREATE TABLE IF NOT EXISTS consultavip47_retries(kind TEXT,source_id INTEGER,uid TEXT,child_id INTEGER,state TEXT DEFAULT 'claimed',created_at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(kind,source_id))`);})().catch(e=>{ready=null;throw e;}));}
  async function retire(message){if(!message?.message_id)return;try{await bot().editMessageReplyMarkup(none,{chat_id:message.chat.id,message_id:message.message_id});}catch(_){}}
- async function prompt(uid,title,body,markup,message){if(message)await retire(message);const old=drafts.get(String(uid));const value=`${title}\n━━━━━━━━━━━━━━━━━━\n\n${body}`;if(old){try{await bot().editMessageText(value,{chat_id:uid,message_id:old,reply_markup:markup});return;}catch(e){if(!/message to edit not found/i.test(String(e.message)))return;}}
- const sent=await bot().sendMessage(uid,value,{reply_markup:markup});if(sent?.message_id)drafts.set(String(uid),String(sent.message_id));}
+ async function prompt(uid,title,body,markup,message){if(message)await retire(message);const old=drafts.get(String(uid));const value=`${title}\n━━━━━━━━━━━━━━━━━━\n\n${body}`;if(old){try{await require('./consultavip-radar').withLimitRetry(()=>bot().editMessageText(value,{chat_id:uid,message_id:old,reply_markup:markup}));return;}catch(e){if(/message is not modified/i.test(String(e.message)))return;if(!/message to edit not found|message can't be edited/i.test(String(e.message)))throw e;}}
+ const sent=await require('./consultavip-radar').withLimitRetry(()=>bot().sendMessage(uid,value,{reply_markup:markup}));if(sent?.message_id)drafts.set(String(uid),String(sent.message_id));}
  async function cancel(uid){const id=drafts.get(String(uid));drafts.delete(String(uid));if(id)try{await bot().editMessageReplyMarkup(none,{chat_id:uid,message_id:id});}catch(_){}}
  async function open(kind,id,uid,title,fields){await init();const draft=drafts.get(String(uid));drafts.delete(String(uid));await d.run(`INSERT OR IGNORE INTO consultavip47_cards(kind,request_id,uid,title,fields_json,phase,message_id,card_state) VALUES(?,?,?,?,?,'sending',?,?)`,[kind,id,String(uid),title,JSON.stringify(fields),draft||null,draft?'sent':'new']);await update(kind,id,'sending');}
  function update(kind,id,phase){const key=kind+':'+id;const task=(edits.get(key)||Promise.resolve()).catch(()=>{}).then(()=>updateNow(kind,id,phase));edits.set(key,task);task.finally(()=>{if(edits.get(key)===task)edits.delete(key);}).catch(()=>{});return task;}
@@ -34,7 +34,16 @@ function create(d){let ready;const drafts=new Map(),locks=new Set(),edits=new Ma
  const claim=await d.run('INSERT OR IGNORE INTO consultavip47_retries(kind,source_id,uid) VALUES(?,?,?)',[kind,id,uid]);if(!claim.changes){const existing=await d.get('SELECT child_id FROM consultavip47_retries WHERE kind=? AND source_id=?',[kind,id]);await bot().sendMessage(uid,existing?.child_id?'A nova tentativa já foi criada: #'+existing.child_id+'. Confira o andamento.':'A tentativa está em conferência. Não envie novamente.',{reply_markup:none});return true;}
  try{await d.retry(kind,row,uid,async child=>{await d.run("UPDATE consultavip47_retries SET child_id=?,state='created' WHERE kind=? AND source_id=?",[child,kind,id]);await retire(q.message);});}finally{await d.run("DELETE FROM consultavip47_retries WHERE kind=? AND source_id=? AND child_id IS NULL",[kind,id]);}
  return true;}finally{locks.delete(key);}}
- async function refresh(activeId){await init();
+ let refreshing
+ function refresh(activeId){
+  if(!refreshing)refreshing=refreshOnce(activeId).catch(async e=>{
+   if(e.code!=='SQLITE_BUSY')throw e
+   await new Promise(resolve=>setTimeout(resolve,350))
+   return refreshOnce(activeId)
+  }).finally(()=>{refreshing=null})
+  return refreshing
+ }
+ async function refreshOnce(activeId){await init();
  if(Number.isInteger(activeId)){
   // Um pedido sem sessão após reinício exige conferência. Nunca reenviar aqui.
   await d.run(`UPDATE consultavip47_cards SET phase='uncertain',updated_at=CURRENT_TIMESTAMP

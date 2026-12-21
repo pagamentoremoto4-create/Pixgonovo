@@ -42,6 +42,14 @@ async function pause(e){
  console.warn('CV_RADAR_LIMIT',seconds)
  await new Promise(resolve=>setTimeout(resolve,seconds*1000+250))
 }
+async function withLimitRetry(send){
+ for(let attempt=0;;attempt++){
+  try{return await send()}catch(e){
+   if(status(e)!==429||attempt>=2)throw e
+   await pause(e)
+  }
+ }
+}
 async function deliver(bot,d,uid,commands,page){
  const rows=services(commands)
  const count=Math.max(1,Math.ceil(rows.length/10))
@@ -65,10 +73,33 @@ async function deliver(bot,d,uid,commands,page){
   return {inline_keyboard:kb}
  }
  const caption=rows.length?'📡 RADAR · APARELHOS\nEscolha uma consulta para começar.':'Nenhuma consulta de aparelhos habilitada no momento.'
+ const file=animations.get(bot)
+ const asset=path.join(__dirname,'vip-radar.gif')
+ const markup=keyboard(true)
+ const canEdit=typeof bot.editMessageMedia==='function'&&typeof bot.sendMessage==='function'
+ if(!file&&canEdit){
+  const result=await withLimitRetry(async()=>{
+   try{return await bot.sendMessage(uid,caption,{reply_markup:markup})}
+   catch(e){
+    if(status(e)!==400||!icons.size)throw e
+    markup.inline_keyboard=keyboard(false).inline_keyboard
+    return bot.sendMessage(uid,caption,{reply_markup:markup})
+   }
+  })
+  console.info('CV_RADAR_SENT buttons')
+  if(result?.message_id){
+   Promise.resolve().then(()=>bot.editMessageMedia(
+    {type:'animation',media:'attach://'+asset,caption},
+    {chat_id:uid,message_id:result.message_id,reply_markup:JSON.stringify(markup)}
+   )).then(msg=>{
+    if(msg?.animation?.file_id)animations.set(bot,msg.animation.file_id)
+   }).catch(e=>console.warn('CV_RADAR_MEDIA_SKIPPED',status(e)))
+  }
+  return result
+ }
  if(bot.sendAnimation){
-  const file=animations.get(bot)
   try{
-   const result=await bot.sendAnimation(uid,file||path.join(__dirname,'vip-radar.gif'),{caption,reply_markup:keyboard(true)},file?undefined:{filename:'radar.gif',contentType:'image/gif'})
+   const result=await bot.sendAnimation(uid,file||asset,{caption,reply_markup:markup},file?undefined:{filename:'radar.gif',contentType:'image/gif'})
    if(result?.animation?.file_id)animations.set(bot,result.animation.file_id)
    console.info('CV_RADAR_SENT animation')
    return result
@@ -76,24 +107,15 @@ async function deliver(bot,d,uid,commands,page){
    if(status(e)===429)await pause(e)
    else if(status(e)===400){
     animations.delete(bot)
-    if(icons.size){
-     try{return await bot.sendAnimation(uid,path.join(__dirname,'vip-radar.gif'),{caption,reply_markup:keyboard(false)},{filename:'radar.gif',contentType:'image/gif'})}
+    if(!canEdit&&icons.size){
+     try{return await bot.sendAnimation(uid,asset,{caption,reply_markup:keyboard(false)},{filename:'radar.gif',contentType:'image/gif'})}
      catch(err){if(status(err)===429)await pause(err)}
     }
    }
    console.warn('CV_RADAR_FALLBACK',status(e))
   }
  }
- for(let attempt=0;;attempt++){
-  try{
-   const result=await bot.sendMessage(uid,caption,{reply_markup:keyboard(false)})
-   console.info('CV_RADAR_SENT text')
-   return result
-  }catch(e){
-   if(status(e)!==429||attempt>=2)throw e
-   await pause(e)
-  }
- }
+ return withLimitRetry(()=>bot.sendMessage(uid,caption,{reply_markup:keyboard(false)}))
 }
 function mask(v){return String(v).replace(/\b\d{11}(\d{4})\b/g,'•••• •••• ••• $1')}
-module.exports={details,list,mask}
+module.exports={details,list,mask,withLimitRetry}

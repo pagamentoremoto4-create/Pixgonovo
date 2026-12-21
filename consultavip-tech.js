@@ -86,7 +86,14 @@ function create(d){
   ]});
  }
  async function callback(q){const key=String(q.data||'');if(!key.startsWith('cv44_'))return false;const ack=bot().answerCallbackQuery(q.id).catch(()=>{});if(!key.startsWith('cv44_devices_'))await ack;if(!privateOwner(q)){await send(q.message.chat.id,'Abra o bot no privado para continuar.');return true;}const uid=String(q.from.id);let m;if((m=key.match(/^cv44_(confirm|edit)_([a-f0-9]{20})$/)))await decide(uid,q,m[1],m[2]);else if(key==='cv44_track')await track(uid);else if(key==='cv44_skip')await message({from:q.from,chat:q.message.chat,text:'__skip_optional__'});else if(key==='cv44_link')await linkCode(q);else if(key==='cv44_cancel'){if(!prompts.has(uid)){await send(uid,'A solicitação já foi enviada ou encerrada. Confira o andamento.');return true;}prompts.delete(uid);d.cancel(uid);if(d.ui)await d.ui().cancel(uid);await send(uid,'Consulta cancelada antes do envio.');}else if(key==='cv44_how')await send(uid,'🔎 COMO USAR\n\n1. Ative um plano ou vincule seu WhatsApp.\n2. Escolha a categoria e a consulta pelos botões.\n3. Envie o dado solicitado e confirme a consulta de aparelho.\n4. Receba o resultado neste privado.\n\nAparelhos e consultas gerais usam as opções habilitadas pelo administrador.');else if((m=key.match(/^cv44_devices_(\d+)$/)))await devices(uid,Number(m[1]));else if((m=key.match(/^cv44_device_(\d+)$/)))await begin(q,Number(m[1]));else if((m=key.match(/^cv44_history_(\d+)$/)))await history(uid,Math.min(10000,Number(m[1])));else if((m=key.match(/^cv44_result_([dy])_(\d+)$/)))await result(uid,m[1],Number(m[2]));return true;}
+ const homeJobs=new Map()
  async function menu(chatId,markup,options={}){
+  if(!markup?.inline_keyboard?.flat().some(b=>b.callback_data==='cv44_devices_0'))return renderMenu(chatId,markup,options)
+  const key=String(chatId)
+  if(!homeJobs.has(key))homeJobs.set(key,radar.withLimitRetry(()=>renderMenu(chatId,markup,options)).finally(()=>homeJobs.delete(key)))
+  return homeJobs.get(key)
+ }
+ async function renderMenu(chatId,markup,options={}){
   const rows=markup?.inline_keyboard||[];
   const buttons=rows.flat();
   const find=key=>buttons.find(b=>b.callback_data===key);

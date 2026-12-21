@@ -48,7 +48,7 @@ test('tracking reads only the requesting private chat and never triggers a new o
 });
 test('real menu layout preserves every current route',async()=>{
  const src=require('node:fs').readFileSync(require.resolve('../index.js'),'utf8');
- const build=require('node:vm').runInNewContext('('+src.slice(src.indexOf('function consultavipMenuMarkup'),src.indexOf('const consultaPdf47=')).trim()+')',{consultaVipAdmin:{isAdmin:()=>true}});
+ const build=require('node:vm').runInNewContext('('+src.slice(src.indexOf('function consultavipMenuMarkup'),src.indexOf('const consultaPdf47=')).trim()+')',{yanVipApi:{rows:()=>[]},consultaVipAdmin:{isAdmin:()=>true}});
  const input=build('321'),{calls,menu}=setup();await menu('321',input);
  const rows=calls[0][2].reply_markup.inline_keyboard;
  assert.deepEqual(Array.from(rows,r=>Array.from(r,b=>b.callback_data||'copy')),[
@@ -77,3 +77,12 @@ test('inline code covers only the ID after emoji and special characters',async()
  assert.equal(e.offset,opts.caption.lastIndexOf('1234567890'));
  assert.ok(!opts.reply_markup.inline_keyboard.flat().some(b=>b.copy_text));
 });
+test('home groups simultaneous taps and retries only after an explicit rate limit',async()=>{
+ let attempts=0
+ const bot={async sendAnimation(){
+  if(++attempts===1)throw Object.assign(new Error('limited'),{response:{statusCode:429,body:{parameters:{retry_after:0}}}})
+ }}
+ const api=create({dataDir:__dirname,bot:()=>bot})
+ await Promise.all([api.menu(321,markup),api.menu(321,markup)])
+ assert.equal(attempts,2)
+})

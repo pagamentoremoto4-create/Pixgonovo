@@ -56,3 +56,12 @@ test('reuse Telegram file id within the same bot',async()=>{
  await list(bot,config,'2',rows,0)
  assert.equal(files[1],'cached')
 })
+test('buttons arrive before media and survive a rejected animation',async()=>{
+ const calls=[]
+ const bot={
+  async sendMessage(uid,text,opts){calls.push('buttons');assert.equal(opts.reply_markup.inline_keyboard.length,8);return {message_id:88}},
+  async editMessageMedia(media,opts){calls.push('gif');assert.equal(opts.message_id,88);throw Object.assign(new Error(),{response:{statusCode:429}})}
+ }
+ assert.equal((await list(bot,config,'1',rows,0)).message_id,88)
+ assert.deepEqual(calls,['buttons','gif'])
+})
