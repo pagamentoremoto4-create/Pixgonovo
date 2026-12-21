@@ -27,7 +27,22 @@ function services(rows){
  }
  return [...order.map(key=>mapped.get(key)).filter(Boolean),...others]
 }
-async function list(bot,d,uid,commands,page){
+const animations=new WeakMap()
+const pending=new WeakMap()
+function list(bot,d,uid,commands,page){
+ if(!pending.has(bot))pending.set(bot,new Map())
+ const jobs=pending.get(bot),key=uid+':'+page
+ if(!jobs.has(key))jobs.set(key,deliver(bot,d,uid,commands,page).finally(()=>jobs.delete(key)))
+ return jobs.get(key)
+}
+function status(e){return Number(e.response?.body?.error_code||e.response?.statusCode||(/\b429\b/.test(e.message)?429:0))}
+async function pause(e){
+ const seconds=Number(e.response?.body?.parameters?.retry_after??e.message?.match(/retry after (\d+)/i)?.[1]??2)
+ if(!Number.isFinite(seconds)||seconds<0||seconds>120)throw e
+ console.warn('CV_RADAR_LIMIT',seconds)
+ await new Promise(resolve=>setTimeout(resolve,seconds*1000+250))
+}
+async function deliver(bot,d,uid,commands,page){
  const rows=services(commands)
  const count=Math.max(1,Math.ceil(rows.length/10))
  page=Math.max(0,Math.min(page,count-1))
@@ -51,12 +66,34 @@ async function list(bot,d,uid,commands,page){
  }
  const caption=rows.length?'📡 RADAR · APARELHOS\nEscolha uma consulta para começar.':'Nenhuma consulta de aparelhos habilitada no momento.'
  if(bot.sendAnimation){
-  const send=custom=>bot.sendAnimation(uid,path.join(__dirname,'vip-radar.gif'),{caption,reply_markup:keyboard(custom)},{filename:'radar.gif',contentType:'image/gif'})
-  for(const custom of [true,false]){
-   try{return await send(custom)}catch(e){if((e.response?.statusCode||e.response?.body?.error_code)!==400)throw e}
+  const file=animations.get(bot)
+  try{
+   const result=await bot.sendAnimation(uid,file||path.join(__dirname,'vip-radar.gif'),{caption,reply_markup:keyboard(true)},file?undefined:{filename:'radar.gif',contentType:'image/gif'})
+   if(result?.animation?.file_id)animations.set(bot,result.animation.file_id)
+   console.info('CV_RADAR_SENT animation')
+   return result
+  }catch(e){
+   if(status(e)===429)await pause(e)
+   else if(status(e)===400){
+    animations.delete(bot)
+    if(icons.size){
+     try{return await bot.sendAnimation(uid,path.join(__dirname,'vip-radar.gif'),{caption,reply_markup:keyboard(false)},{filename:'radar.gif',contentType:'image/gif'})}
+     catch(err){if(status(err)===429)await pause(err)}
+    }
+   }
+   console.warn('CV_RADAR_FALLBACK',status(e))
   }
  }
- return bot.sendMessage(uid,caption,{reply_markup:keyboard(false)})
+ for(let attempt=0;;attempt++){
+  try{
+   const result=await bot.sendMessage(uid,caption,{reply_markup:keyboard(false)})
+   console.info('CV_RADAR_SENT text')
+   return result
+  }catch(e){
+   if(status(e)!==429||attempt>=2)throw e
+   await pause(e)
+  }
+ }
 }
 function mask(v){return String(v).replace(/\b\d{11}(\d{4})\b/g,'•••• •••• ••• $1')}
 module.exports={details,list,mask}

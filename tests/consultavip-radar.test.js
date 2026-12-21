@@ -36,3 +36,23 @@ test('only service-specific animation, native fallback on rejection',async()=>{
  const menu=await list(bot,{all:async()=>[{chave:'TG_ICON_CV_XIAOMI',valor:'789'}]},'1',[rows[1]],0)
  assert.match(menu[0][0].text,/^🟠 XIAOMI/)
 })
+test('rapid taps share one delayed text menu after Telegram 429',async()=>{
+ let uploads=0,sends=0
+ const limited={response:{statusCode:429,body:{parameters:{retry_after:0}}}}
+ const bot={async sendAnimation(){uploads++;throw limited},async sendMessage(uid,text,options){
+  if(++sends===1)throw limited
+  return options.reply_markup.inline_keyboard
+ }}
+ const [a,b]=await Promise.all([1,2].map(()=>list(bot,config,'1',rows,0)))
+ assert.equal(uploads,1)
+ assert.equal(sends,2)
+ assert.equal(a,b)
+ assert.equal(a[0][0].callback_data,'cv44_device_5')
+})
+test('reuse Telegram file id within the same bot',async()=>{
+ const files=[]
+ const bot={async sendAnimation(uid,file){files.push(file);return {animation:{file_id:'cached'}}}}
+ await list(bot,config,'1',rows,0)
+ await list(bot,config,'2',rows,0)
+ assert.equal(files[1],'cached')
+})
