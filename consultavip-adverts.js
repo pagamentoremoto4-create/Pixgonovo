@@ -1,13 +1,15 @@
 'use strict';
 const fs=require('fs'),path=require('path');
 const LINK='https://t.me/co1nsulta_bot';
-const texts=[
-`🔎 CONSULTAVIP — sua consulta na palma da mão!\n📱 IMEI e aparelhos, veículos, informações cadastrais e score, conforme os serviços disponíveis.\n📩 Resultado no privado e PDF nas consultas compatíveis.\n💎 Conheça os planos e escolha seu acesso.\n👉 ${LINK}`,
-`⚡ MAIS PRATICIDADE PARA CONSULTAR\nAbra o ConsultaVIP, escolha o serviço pelos botões e envie o dado solicitado.\n📩 Acompanhe sua consulta no privado, com o resultado organizado.\n🔎 Confira os serviços e planos disponíveis:\n${LINK}`,
-`📱 UM BOT, VÁRIAS POSSIBILIDADES\nConsultas de aparelhos, veículos e informações cadastrais em um só lugar.\n📄 Resultado em PDF quando disponível.\n💎 Escolha o plano que combina com sua rotina.\nAcesse o ConsultaVIP:\n${LINK}`,
-`💎 JÁ CONHECE O CONSULTAVIP?\nConsulte pelo Telegram com navegação por botões e entrega no privado.\n🔗 Já tem assinatura no WhatsApp? Confira a opção de vincular sua conta no bot.\nConheça os planos:\n${LINK}`,
-`🚀 FACILITE SUAS CONSULTAS COM O CONSULTAVIP\n🔎 Escolha a consulta.\n📲 Envie o dado solicitado.\n📩 Receba o resultado no privado.\nConfira a disponibilidade de cada serviço e os planos de acesso.\n👉 ${LINK}`
+// Grupos recebem os links dinâmicos em textoCampanhaPorCanal. O Status usa a mensagem completa.
+const bodies=[
+  "💎 CONSULTA VIP • NOVAS CONSULTAS PREMIUM\n\n📱 Consulte aparelhos e IMEI\n🚘 Pesquise veículos pela placa\n🔎 Escolha entre consultas gerais e Premium\n\nReceba o resultado no privado e baixe o PDF quando disponível.\n\nConfira os planos e escolha seu acesso.",
+  "⚡ CONSULTE PELOS BOTÕES\n\nNo Consulta VIP, você escolhe a opção no menu, confere o exemplo e envia o dado solicitado. Sem precisar decorar comandos.\n\n📩 O resultado chega no privado.\n\nAbra o bot e conheça os planos.",
+  "📱 CONSULTA VIP • APARELHOS E VEÍCULOS\n\nVai conferir um aparelho ou veículo antes da compra?\n\n🔎 Escolha a consulta por IMEI ou placa e siga o exemplo na tela.\n📄 Salve o PDF nas consultas compatíveis.\n\nVeja os serviços disponíveis no seu plano.",
+  "🔗 UMA ASSINATURA, DOIS CANAIS\n\nJá usa o Consulta VIP no WhatsApp? Abra o bot no Telegram e toque em «Vincular WhatsApp» para usar a mesma assinatura até o vencimento.\n\n💎 Ainda não é assinante? Confira os planos disponíveis.",
+  "📄 CONSULTA VIP • RELATÓRIO NO CELULAR\n\nNas Consultas Premium, você recebe um link privado para abrir o resultado e pode baixar o PDF direto no Telegram.\n\n⏳ O link vale por 15 minutos. Não compartilhe.\n\nConheça os planos e consulte apenas dados autorizados."
 ];
+const texts=bodies.map(body=>body+'\n\n🤖 Telegram: '+LINK+'?start=planos');
 const button={inline_keyboard:[[{text:'🔎 Acessar ConsultaVIP',url:LINK}]]};
 function create(d){
  let ready;const locks=new Set();
@@ -26,7 +28,7 @@ function create(d){
   }
  })().catch(e=>{ready=null;throw e;});return ready;}
  async function applies(c){return await d.getConfig('consultavip57_installed','0')==='1'&&Number(c.id)===Number(await d.getConfig('consultavip44_campaign_id','0'));}
- async function decorate(c){if(!await applies(c))return false;const x=await settings(),n=Math.max(0,Number(c.ciclos_enviados)||0)%5;c.cv57=true;c.mensagem=texts[n];c.cv44text=texts[n];c.foto_indice_atual=n;c.grupos_json=JSON.stringify(x.selected);c.destino_grupos_whatsapp=x.groups?1:0;c.destino_status_whatsapp=x.status?1:0;c.destino_telegram_central=x.clients?1:0;return true;}
+ async function decorate(c){if(!await applies(c))return false;const x=await settings(),n=Math.max(0,Number(c.ciclos_enviados)||0)%5;c.cv57=true;c.mensagem=texts[n];c.cv44text=bodies[n];c.foto_indice_atual=n;c.grupos_json=JSON.stringify(x.selected);c.destino_grupos_whatsapp=x.groups?1:0;c.destino_status_whatsapp=x.status?1:0;c.destino_telegram_central=x.clients?1:0;return true;}
  async function save(x){const c=await campaign();if(d.busy(c))throw Error('Aguarde a rodada em andamento terminar antes de alterar destinos.');await d.setConfig(cfgKey,JSON.stringify(x));await d.run('UPDATE campanhas_anuncios SET destino_status_whatsapp=?,destino_telegram_central=?,destino_grupos_whatsapp=?,community_tg_ads=0,community_wa_ads=0,grupos_json=?,atualizado_em=CURRENT_TIMESTAMP WHERE id=?',[+x.status,+x.clients,+x.groups,JSON.stringify(x.selected),c.id]);}
  const btn=(text,key)=>({text,callback_data:'cv57_'+key});
  async function panel(uid,bot=d.bot()){
