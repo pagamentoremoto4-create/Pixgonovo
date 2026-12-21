@@ -118,4 +118,4 @@ async function deliver(bot,d,uid,commands,page){
  return withLimitRetry(()=>bot.sendMessage(uid,caption,{reply_markup:keyboard(false)}))
 }
 function mask(v){return String(v).replace(/\b\d{11}(\d{4})\b/g,'•••• •••• ••• $1')}
-module.exports={details,list,mask,withLimitRetry}
+module.exports={services,details,list,mask,withLimitRetry}

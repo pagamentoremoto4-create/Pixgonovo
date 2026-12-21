@@ -134,6 +134,9 @@ function create(d){
     const extra=r.filter(b=>!used.has(b.callback_data));
     if(extra.length)keyboard.push(extra);
    }
+   if(bot()?.token&&process.env.RENDER_EXTERNAL_URL?.startsWith('https://')){
+    keyboard.unshift([{text:'📡 Radar 1 · Consultar aparelho',web_app:{url:new URL(require('./consultavip-mini').route,process.env.RENDER_EXTERNAL_URL).href},style:'primary'}])
+   }
    const slots={
     cv44_devices_0:['ESIM','WHATSAPP_SMS'],cv_consultar:['SERVICOS'],
     cv44_track:['PEDIDOS','SERVICOS'],cv44_history_0:['PEDIDOS'],cv_status:['PREMIUM'],cv44_link:['WHATSAPP'],
@@ -184,6 +187,7 @@ function create(d){
  }
  async function classicMenu(chatId,markup,options={}){const text=options.text||'💎 CONSULTAVIP\n\nSua central de consultas no privado.\nEscolha uma opção abaixo:';const asset=options.imagePath||path.join(d.dataDir,'consultavip44-banner-1.jpg');try{if(fs.existsSync(asset))return await bot().sendPhoto(chatId,asset,{caption:text,...(options.caption_entities?{caption_entities:options.caption_entities}:{}),reply_markup:markup});}catch(_){}return send(chatId,text,markup);}
  function clear(uid){prompts.delete(String(uid));}
- return {init,license,usage,confirm,callback,message,menu,clear,feedback,commands,retry};
+ const mini=require('./consultavip-mini').bind(d,commands,execute)
+ return {init,license,usage,confirm,callback,message,menu,clear,feedback,commands,retry,mini};
 }
 module.exports={create,chunks,privateOwner};

@@ -37,3 +37,35 @@ test('Radar only submits once and rejects an edited confirmation',async t=>{
  await Promise.all([1,2].map(()=>f.api.callback(f.q(current))));
  assert.equal(f.calls.length,1);
 });
+test('Mini App checks ownership, revalidates the plan and submits one confirmed order',async t=>{
+ const f=await fixture(t),u={id:100},request=b=>f.api.mini(u,{id:1,...b})
+ assert.equal((await request({action:'menu'})).rows.length,1)
+ assert.equal((await request({action:'fields'})).fields[0].label,'IMEI')
+ await assert.rejects(request({action:'review',values:['invalid']}))
+ const {ticket}=await request({action:'review',values:['490154203237518']})
+ assert.equal(f.calls.length,0)
+ const confirm={action:'confirm',id:1,ticket}
+ await assert.rejects(f.api.mini({id:101},confirm))
+ const both=await Promise.allSettled([request(confirm),request(confirm)])
+ assert.equal(both.filter(r=>r.status==='fulfilled').length,1)
+ assert.deepEqual(f.calls,['cvprivate-1'])
+ assert.equal((await request({action:'status'})).status,'PENDENTE')
+ await f.api.feedback({reference_id:'cvprivate-1',status:'success',replay:'DEMO'})
+ assert.equal((await request({action:'status'})).result,'DEMO')
+ await assert.rejects(f.api.mini({id:101},{id:1,action:'status'}))
+ f.options.license=async()=>null
+ await assert.rejects(request({action:'menu'}))
+})
+test('Mini App accepts only freshly signed Telegram identities',()=>{
+ const {user}=require('../consultavip-mini'),crypto=require('crypto'),token='test-token'
+ const signed=age=>{
+  const a='auth_date='+ (Math.floor(Date.now()/1000)-age),u='user={"id":100}'
+  const key=crypto.createHmac('sha256','WebAppData').update(token).digest()
+  const hash=crypto.createHmac('sha256',key).update(a+'\n'+u).digest('hex')
+  return u+'&'+a+'&hash='+hash
+ }
+ assert.equal(user(signed(0),token).id,100)
+ assert.equal(user(signed(0),'wrong'),undefined)
+ assert.equal(user(signed(1900),token),undefined)
+ assert.equal(user(signed(0)+'&user={}',token),undefined)
+})
