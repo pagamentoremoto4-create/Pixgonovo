@@ -210,10 +210,19 @@ def ggsoma_request(method, endpoint, payload=None, timeout=30):
     except Exception as e:
         print('GGSOMA CENTRAL INDISPONIVEL:',e); return {'ok':False,'error':'TEMPORARY'}
 
+def ggsoma_preco_central(item):
+    value = float(item.get('central_price') or 0)
+    if not 26 <= value < 100000000:
+        raise ValueError('Sincronize o preço do produto no Pixgonovo.')
+    return value
+
 def ggsoma_sync_catalogo():
     data=ggsoma_request('GET','catalog')
     if not data.get('ok'): return data
     produtos=data.get('products') or []
+    for item in produtos:
+        if item.get('slug') and item.get('enabled'):
+            ggsoma_preco_central(item)
     conn=db(); cur=conn.cursor(); cur.execute("UPDATE ggsoma_catalogo SET presente=0")
     for x in produtos:
         if not x.get('slug'): continue
@@ -221,7 +230,8 @@ def ggsoma_sync_catalogo():
         cur.execute("""INSERT INTO ggsoma_catalogo(slug,nome,json,custo,estoque,presente,sincronizado_em)
           VALUES(?,?,?,?,?,1,CURRENT_TIMESTAMP) ON CONFLICT(slug) DO UPDATE SET nome=excluded.nome,json=excluded.json,custo=excluded.custo,estoque=excluded.estoque,presente=1,sincronizado_em=CURRENT_TIMESTAMP""",
           (x['slug'],x.get('name') or x['slug'],json.dumps(x,ensure_ascii=False),float(x.get('cost') or 0),count))
-        cur.execute("UPDATE produtos SET api_cost=? WHERE fonte='ggsoma' AND api_service_id=?",(float(x.get('cost') or 0),x['slug']))
+        if x.get('enabled'):
+            cur.execute("UPDATE produtos SET api_cost=?,preco=? WHERE fonte='ggsoma' AND api_service_id=?", (float(x.get('cost') or 0),ggsoma_preco_central(x),x['slug']))
     conn.commit(); conn.close(); set_cfg('ggsoma_sync',datetime.now().isoformat(timespec='seconds'))
     return {'ok':True,'count':len(produtos)}
 
@@ -3963,14 +3973,22 @@ def web_produtos():
         f = request.form
         acao = f.get('acao', 'novo')
         conn = db()
+        if f.get('fonte') == 'ggsoma':
+            item=conn.execute("SELECT json FROM ggsoma_catalogo WHERE slug=? AND presente=1",(f.get('api_service_id',''),)).fetchone()
+            if not item or not json.loads(item['json']).get('enabled'):
+                conn.close()
+                return 'Sincronize o catálogo GGSOMA antes de salvar.', 400
+            preco_form=ggsoma_preco_central(json.loads(item['json']))
+        else:
+            preco_form=float(f.get('preco','0').replace(',','.'))
         # Produto com fonte compartilhada não pode ficar em entrega manual.
         tipo_form = 'automatico' if f.get('fonte') in ('shared','herosms') else f.get('entrega_tipo', 'automatico')
         if acao == 'novo':
             conn.execute("INSERT INTO produtos (nome,categoria,descricao,preco,validade,entrega_tipo,ativo,foto_file_id,fonte,api_service_id,api_cost) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (f.get('nome'), f.get('categoria'), f.get('descricao'), float(f.get('preco','0').replace(',','.')), f.get('validade'), tipo_form, int(f.get('ativo','1')), f.get('foto_file_id',''), f.get('fonte','manual'), f.get('api_service_id',''), float(f.get('api_cost','0') or 0)))
+                (f.get('nome'), f.get('categoria'), f.get('descricao'), preco_form, f.get('validade'), tipo_form, int(f.get('ativo','1')), f.get('foto_file_id',''), f.get('fonte','manual'), f.get('api_service_id',''), float(f.get('api_cost','0') or 0)))
         elif acao == 'editar':
             conn.execute("UPDATE produtos SET nome=?, categoria=?, descricao=?, preco=?, validade=?, entrega_tipo=?, ativo=?, foto_file_id=?,fonte=?,api_service_id=?,api_cost=? WHERE id=?",
-                (f.get('nome'), f.get('categoria'), f.get('descricao'), float(f.get('preco','0').replace(',','.')), f.get('validade'), tipo_form, int(f.get('ativo','1')), f.get('foto_file_id',''),f.get('fonte','manual'),f.get('api_service_id',''),float(f.get('api_cost','0') or 0), int(f.get('id'))))
+                (f.get('nome'), f.get('categoria'), f.get('descricao'), preco_form, f.get('validade'), tipo_form, int(f.get('ativo','1')), f.get('foto_file_id',''),f.get('fonte','manual'),f.get('api_service_id',''),float(f.get('api_cost','0') or 0), int(f.get('id'))))
         conn.commit(); conn.close()
         return redirect(f"/admin/produtos?senha={senha_painel()}")
     conn = db(); rows = conn.execute("SELECT * FROM produtos ORDER BY id DESC").fetchall(); conn.close()
@@ -4149,7 +4167,7 @@ def web_ggsoma():
         elif acao=='importar':
             slug=f.get('slug',''); conn=db(); g=conn.execute("SELECT * FROM ggsoma_catalogo WHERE slug=?",(slug,)).fetchone()
             if g:
-                cat=f.get('categoria') or 'SERVIÇOS ONLINE'; preco=float((f.get('preco') or '0').replace(',','.'))
+                cat=f.get('categoria') or 'SERVIÇOS ONLINE'; preco=ggsoma_preco_central(json.loads(g['json']))
                 conn.execute("INSERT OR IGNORE INTO categorias(nome,ativo,emoji,ordem) VALUES(?,1,'🛍️',50)",(cat,))
                 ex=conn.execute("SELECT id FROM produtos WHERE fonte='ggsoma' AND api_service_id=?",(slug,)).fetchone()
                 if ex: conn.execute("UPDATE produtos SET nome=?,categoria=?,preco=?,entrega_tipo='automatico',ativo=1,api_cost=? WHERE id=?",(f.get('nome') or g['nome'],cat,preco,g['custo'],ex['id']))
@@ -4158,7 +4176,7 @@ def web_ggsoma():
             conn.close()
     conn=db(); cats=conn.execute("SELECT * FROM categorias WHERE ativo=1 ORDER BY ordem,nome").fetchall(); rows=conn.execute("SELECT * FROM ggsoma_catalogo WHERE presente=1 ORDER BY nome").fetchall(); conn.close()
     opts=''.join(f"<option value='{c['nome']}'>{c['emoji'] or '📦'} {c['nome']}</option>" for c in cats)
-    cards=''.join(f"<div class='card'><h3>{g['nome']}</h3><p>Slug: {g['slug']} · Custo: US$ {g['custo']} · Estoque: {g['estoque']}</p><form method='post'><input type='hidden' name='senha' value='{senha_painel()}'><input type='hidden' name='acao' value='importar'><input type='hidden' name='slug' value='{g['slug']}'><input name='nome' value='{g['nome']}'><select name='categoria'>{opts}</select><input name='preco' placeholder='Preço de venda R$' required><button class='btn ok'>Ativar na loja</button></form></div>" for g in rows)
+    cards=''.join(f"<div class='card'><h3>{g['nome']}</h3><p>Slug: {g['slug']} · Custo: US$ {g['custo']} · Estoque: {g['estoque']}</p><form method='post'><input type='hidden' name='senha' value='{senha_painel()}'><input type='hidden' name='acao' value='importar'><input type='hidden' name='slug' value='{g['slug']}'><input name='nome' value='{g['nome']}'><select name='categoria'>{opts}</select><span>Preço central R$ {json.loads(g['json']).get('central_price')}</span><button class='btn ok'>Ativar na loja</button></form></div>" for g in rows)
     c=shared_esim_config()
     return page(f"""<h2>🔌 GGSOMA — via Pixgonovo Central</h2><p>{msg}</p><div class='card'><h3>Conexão centralizada</h3><p>Este bot <b>não armazena chave GGSOMA</b>. Ele usa a GGSOMA já configurada no Pixgonovo.</p><p>Central: <b>{c['url'] or 'Não configurada'}</b></p><p>Configure URL e chave somente em <b>Estoque compartilhado</b>; a mesma conexão segura libera eSIM e GGSOMA.</p><form method='post'><input type='hidden' name='senha' value='{senha_painel()}'><button class='btn' name='acao' value='testar'>🔌 Testar Pixgonovo/GGSOMA</button><button class='btn ok' name='acao' value='sync'>🔄 Sincronizar catálogo central</button></form><p>Última sincronização: {cfg('ggsoma_sync','Nunca')}</p></div><h2>Produtos GGSOMA disponíveis no Pixgonovo</h2>{cards or '<div class=card>Sincronize o catálogo central primeiro.</div>'}""")
 

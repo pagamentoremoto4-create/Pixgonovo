@@ -145,7 +145,7 @@ module.exports=function createPremium(d){
   let m=data.match(/^prem_show_(\d+)$/);if(m){await show(from,client,Number(m[1]),true);return true;}
   m=data.match(/^prem_buy_(\d+)_([a-f0-9-]{36})$/);if(m){const sess=await d.carregarSessaoPedido(from);if(sess?.productId!==Number(m[1])||sess.token!==m[2]){await d.enviarTexto(from,'Esta confirmação expirou. Escolha o produto novamente.');return true;}await confirm(from,client,Number(m[1]),m[2]);return true;}return false;
  }
- async function adminMenu(chat){return d.bot().sendMessage(chat,'⭐ Assinaturas Premium\n\nCatálogo 1: Renqis, com dólar automático + R$ 50 por unidade. Catálogo 2: GGSOMA. Configure os fornecedores e as imagens no painel. Uma fonte ativa abre direto as categorias; com duas, o cliente escolhe o catálogo.',{reply_markup:{inline_keyboard:[[{text:'⬅️ Painel',callback_data:'admin_inicio'}]]}});}
+ async function adminMenu(chat){return d.bot().sendMessage(chat,'⭐ Assinaturas Premium\n\nCatálogo 1: Renqis, com dólar automático + margem mínima de R$ 26 por unidade. Catálogo 2: GGSOMA. Configure os fornecedores e as imagens no painel. Uma fonte ativa abre direto as categorias; com duas, o cliente escolhe o catálogo.',{reply_markup:{inline_keyboard:[[{text:'⬅️ Painel',callback_data:'admin_inicio'}]]}});}
  async function adminCallback(chat,user,data){if(!data.startsWith('admpr_'))return false;if(String(user)!==String(d.adminId())||String(chat)!==String(user))throw new Error('Acesso somente pelo administrador no privado.');await adminMenu(chat);return true;}
  async function adminMessage(){return false;}
  function routes(app){
