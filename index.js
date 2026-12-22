@@ -17,6 +17,7 @@ const {createHub,allowedCallback:communityAllowedCallback}=require('./community-
 const heroProtocol = require('./hero-sms-protocol');
 const heroPurchaseRejection=require('./hero-sms-purchase-rejection');
 const {heroValidCountry,heroCountryLabel,parseSmsOffers,syncCountryOffers}=require('./hero-sms-countries');
+const heroWaFlow=require('./hero-wa-flow');
 const heroCountryPicker=require('./hero-country-picker');
 const {renderOrderCard,createOrderMessenger}=require('./hero-sms-order-card');
 const {creditHeroRefund,debitHeroOrder,authorizePostpaidHero,settlePostpaidHero}=require('./hero-sms-refunds');
@@ -3598,7 +3599,7 @@ async function heroSmsWaMenu(from){
  await heroCountriesInit();const customer=await clientePorJidHero(from),enabled=await heroCommerce.apps('',true);
  const featured=HERO_FEATURED.map(([code,name])=>({code,name})).filter(x=>enabled.some(a=>a.code===x.code));
  await salvarSessaoPedido(from,{etapa:'hero_central_menu',heroMenuApps:featured});
- await enviarTexto(from,'📲 *NÚMEROS PARA RECEBER SMS*\n💳 Seu saldo: '+brl(customer?.saldo||0)+'\n\n'+featured.map((a,i)=>(i+1)+'️⃣ '+a.name).join('\n')+'\n7️⃣ 🔎 Outros aplicativos\n8️⃣ 📦 Meus números e códigos\n0️⃣ Voltar ao menu principal');
+ await enviarTexto(from,'🔓 *CENTRALUNLOCKER*\n📲 *NÚMEROS PARA RECEBER SMS*\n💳 Seu saldo: '+brl(customer?.saldo||0)+'\n\n'+featured.map((a,i)=>(i+1)+'️⃣ '+a.name).join('\n')+'\n7️⃣ 🔎 Outros aplicativos\n8️⃣ 📦 Meus números e códigos\n0️⃣ Voltar ao menu principal');
 }
 async function heroWhatsEscolherPedido(jid,acao){
   await heroPedidosInit();
@@ -3623,7 +3624,14 @@ async function heroSmsWaPaises(from,app,sort='recommended',pagina=0,cliente=null
  if(sort==='recommended')rows=heroCountryPicker.rankCountries(rows,await heroCommerce.ranks?.(service)||[]);else rows.sort((a,b)=>sort==='estoque'?b.stock-a.stock:sort==='preco_desc'?b.preco-a.preco:a.preco-b.preco);
  const pages=Math.max(1,Math.ceil(rows.length/10));pagina=Math.max(0,Math.min(Number(pagina)||0,pages-1));const shown=rows.slice(pagina*10,pagina*10+10);
  await salvarSessaoPedido(from,{etapa:'hero_paises',heroApp:service,heroSort:sort,heroCountryQuery:query,heroPagina:pagina,heroPaises:shown.map(x=>({country:x.country,service:x.service,pais:x.pais,preco:x.preco}))});
- await enviarTexto(from,'📲 *'+(rows[0]?.nome||app)+' — ESCOLHA O PAÍS*\n'+(query?'🔎 Busca: '+String(query).slice(0,60):pagina===0?'⭐ Até 10 países recomendados':'🌎 Outros países')+'\n\n'+shown.map((r,i)=>(i+1)+'. '+r.pais+' • '+brl(r.preco)+' • Estoque: '+r.stock).join('\n')+(shown.length?'':query?'Nenhum país encontrado com estoque para esta busca.':'Nenhum país habilitado com estoque.')+'\n\nPágina '+(pagina+1)+'/'+pages+'\nDigite buscar Portugal ou buscar +351.\nPróxima/anterior para ver todos.\n0️⃣ Voltar aos aplicativos');
+ const ordering={preco_asc:'menor preço',preco_desc:'maior preço',estoque:'maior estoque'};
+ const header=query?'🔎 '+query:ordering[sort]||'Países recomendados';
+ const list=shown.map((r,i)=>(i+1)+'. '+r.pais+' • '+brl(r.preco)).join('\n');
+ const empty=query?'Nenhum país encontrado com estoque para esta busca.':'Nenhum país habilitado com estoque.';
+ await enviarTexto(from,['🔓 *CENTRALUNLOCKER*','📲 *'+(rows[0]?.nome||app)+' — ESCOLHA O PAÍS*',
+   header+' • Página '+(pagina+1)+'/'+pages,'Preços estimados. Confirmamos valor e estoque ao escolher.',
+   'Digite o número da lista, buscar Portugal ou buscar +55.','Ordenar: barato, caro ou quantidade.',
+   ...(pages>1?['Navegar: próxima ou anterior.']:[]),'',list||empty,'','0️⃣ Voltar aos aplicativos'].join('\n'));
 }
 const heroWaQuoting=new Set();
 async function heroWaSelect(from,sess,cliente,input){
@@ -3641,6 +3649,7 @@ async function heroWaSelect(from,sess,cliente,input){
  if(heroWaQuoting.has(from))return true;
  heroWaQuoting.add(from);
  try{
+   if(count===1){await heroSmsWaOferta(from,key,cliente,sess);return true;}
    if(!key.preco){
      const row=(await heroSmsVitrine('',{service:sess.heroApp})).find(r=>String(r.country)===String(key.country)&&r.service===key.service);
      if(row)key=row;
@@ -3648,21 +3657,39 @@ async function heroWaSelect(from,sess,cliente,input){
    const unit=Math.round(Number(key.preco)*100),total=unit*count;
    const saldo=cliente?.id?Number((await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]))?.saldo):NaN;
    const low=saldo*100+0.001<total&&await customerBilling.heroMode(cliente.id)!=='POS_PAGO';
-   if((count>1||low)&&unit>0){
+   if(unit>0){
      await salvarSessaoPedido(from,{...sess,etapa:'hero_estimativa',heroSelecionado:{country:key.country,service:key.service}});
-     await enviarTexto(from,'📲 '+key.pais+'\nEstimativa para '+count+' × '+brl(unit/100)+' = '+brl(total/100)+(Number.isFinite(saldo)?'\nSaldo: '+brl(saldo):'')+(low?'\n⚠️ Saldo insuficiente para o total. Você pode pagar com Pix.':'')+'\nA compra é feita um número por vez.\n1️⃣ Consultar preço atualizado de 1 número\n0️⃣ Voltar aos países');
-   }else if(count>1)await enviarTexto(from,'Preço indisponível. Digite 0 e abra a lista novamente.');
-   else await heroSmsWaOferta(from,{country:key.country,service:key.service},cliente);
+     await enviarTexto(from,'🔓 *CENTRALUNLOCKER*\n📲 '+key.pais+'\nEstimativa para '+count+' × '+brl(unit/100)+' = '+brl(total/100)+(Number.isFinite(saldo)?'\nSaldo: '+brl(saldo):'')+(low?'\n⚠️ Saldo insuficiente para o total. Você pode pagar com Pix.':'')+'\nA compra é feita um número por vez.\n1️⃣ Consultar preço atualizado de 1 número\n0️⃣ Voltar aos países');
+   }else await enviarTexto(from,'Preço indisponível. Digite 0 e abra a lista novamente.');
  }catch(e){await enviarTexto(from,'⚠️ Não foi possível consultar a oferta. Tente novamente em instantes.');}
  finally{heroWaQuoting.delete(from);}
  return true;
 }
-async function heroSmsWaOferta(from,key,cliente=null){
- try{const fresh=await heroCommerce.live(key),country=heroCountryLabel(key.country,(await get('SELECT name FROM hero_sms_country_names WHERE id=?',[key.country]))?.name);
+async function heroSmsWaOferta(from,key,cliente=null,previous={}){
+ const selection={country:key.country,service:key.service};
+ const nav={heroApp:key.service,heroSort:previous.heroSort,heroPagina:previous.heroPagina,heroCountryQuery:previous.heroCountryQuery};
+ let fresh;
+ try{fresh=await heroCommerce.live(selection);}
+ catch(e){
+   console.warn('HERO_QUOTE',key.service,key.country,e.httpStatus||e.code||'UNAVAILABLE');
+   await salvarSessaoPedido(from,{...nav,etapa:'hero_estimativa',heroSelecionado:selection});
+   const reason=/desativado|sem estoque/i.test(e.message)?'País ou aplicativo desativado ou sem estoque.':'Não foi possível confirmar o preço agora.';
+   return enviarTexto(from,'🔓 *CENTRALUNLOCKER*\n⚠️ '+reason+' Nenhuma cobrança foi feita.\n\n1️⃣ Tentar novamente\n0️⃣ Voltar aos países');
+ }
+ const country=heroCountryLabel(key.country,(await get('SELECT name FROM hero_sms_country_names WHERE id=?',[key.country]))?.name);
+ const customer=cliente?.id?cliente:await clientePorJidHero(from);
+ const saldo=customer?.id?Number((await get('SELECT saldo FROM revendas WHERE id=?',[customer.id]))?.saldo):NaN;
+ const postpaid=customer?.id&&await customerBilling.heroMode(customer.id)==='POS_PAGO';
+ const pixOnly=!postpaid&&!(saldo>=fresh.quote.price);
  const oferta={country:fresh.country,service:fresh.service,quote:fresh.quote};
- await salvarSessaoPedido(from,{etapa:'hero_oferta',heroOferta:oferta,heroApp:fresh.service});
- await enviarTexto(from,'🛒 *CONFIRMAR COMPRA*\n📲 '+fresh.nome+'\n🌎 '+country+(String(key.country)==='73'?'\n📍 DDD aleatório':'')+'\n💰 Valor: '+brl(fresh.quote.price)+'\nOferta válida por 2 minutos; preço conferido antes de cobrar.\n\n1️⃣ Pagar com saldo\n2️⃣ Pagar com Pix\n0️⃣ Voltar');
- }catch(e){await enviarTexto(from,/desativado ou sem estoque/i.test(e.message)?'⚠️ País desativado ou sem estoque.':'⚠️ Serviço temporariamente indisponível. Tente novamente em instantes ou digite 0 para voltar.');}
+ await salvarSessaoPedido(from,{...nav,etapa:'hero_oferta',heroOferta:oferta,heroPixOnly:pixOnly});
+ const lines=['🔓 *CENTRALUNLOCKER*','🛒 *CONFIRMAR COMPRA*','📲 '+fresh.nome,'🌎 '+country];
+ if(String(key.country)==='73')lines.push('📍 DDD aleatório');
+ lines.push('💰 1 número • '+brl(fresh.quote.price),'Oferta válida por 2 minutos.','');
+ if(pixOnly)lines.push(Number.isFinite(saldo)?'Saldo insuficiente ('+brl(saldo)+').':'Saldo indisponível.');
+ else lines.push(postpaid?'1️⃣ Usar pós-pago':'1️⃣ Pagar com saldo ('+brl(saldo)+')');
+ lines.push('2️⃣ Pagar com Pix','0️⃣ Voltar aos países');
+ await enviarTexto(from,lines.join('\n'));
 }
 async function heroTelegramApps(chatId,message,from,cliente){await heroCountriesInit();const apps=await heroCommerce.apps('',true);await salvarSessaoPedido(from,{etapa:'hero_tg_menu',heroApps:apps.map(a=>a.code)});const kb=apps.map(a=>[tgBtn(a.name,'hero_sms_select_'+a.code,'primary')]);kb.push([tgBtn('🔎 Outros aplicativos','hero_sms_search','primary')],[tgBtn('📦 Meus números e códigos','hero_sms_orders','primary')],[tgBtn('Voltar','menu_voltar','danger')]);return atualizarCardTelegram(chatId,message,'📲 NÚMEROS PARA RECEBER SMS\n💳 Seu saldo: '+brl((await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]))?.saldo||0),kb);}
 async function heroTelegramPaises(chatId,message,from,cliente,pagina=0,sort='recommended',app=null,query=''){
@@ -3730,7 +3757,12 @@ async function heroCheckout(jid,cliente,key,method){
   if(!heroValidCountry(offer.country))throw checkoutError('COUNTRY_NOT_ALLOWED','País da oferta inválido.');
   if(!await heroCommerce.allowed(offer.service,offer.country))throw checkoutError('SERVICE_NOT_ALLOWED','Aplicativo ou país desativado.');
   if(!['saldo','pix'].includes(method))throw checkoutError('INVALID_METHOD','Forma de pagamento inválida.');
-  const fresh=await heroCommerce.live(key);
+  let fresh;
+  try{fresh=await heroCommerce.live(key);}
+  catch(error){
+    console.warn('HERO_REQUOTE',key.service,key.country,error.httpStatus||error.code||'UNAVAILABLE');
+    throw checkoutError('QUOTE_UNAVAILABLE','Não foi possível atualizar a oferta. Nenhuma cobrança foi feita. Volte e escolha o país novamente.');
+  }
   if(!heroPurchaseRejection.compatibleCost(key.quote,fresh))throw checkoutError('QUOTE_CHANGED','Custo incompatível. Confira e confirme uma nova cotação antes de pagar.');
   if(!key.quote||!Number.isFinite(Number(key.quote.createdAt))||Number(key.quote.createdAt)>Date.now()+5000||Date.now()-Number(key.quote.createdAt)>120000||Number(key.quote.price)!==Number(fresh.quote.price))throw checkoutError('QUOTE_CHANGED','A oferta foi atualizada. Novo valor: '+brl(fresh.quote.price)+'. Abra o país novamente para confirmar antes de pagar.');
   const amount=Number(key.quote.price);offer.cost=Number(fresh.cost);
@@ -3993,11 +4025,12 @@ async function heroWhatsListarPedidos(jid,page=0){
   const total=(await get('SELECT COUNT(*) n FROM hero_sms_orders WHERE customer_jid=?',[jid])).n;
   const pages=Math.max(1,Math.ceil(total/9));page=Math.max(0,Math.min(Math.trunc(Number(page)||0),pages-1));
   const orders=await all('SELECT id,status,phone FROM hero_sms_orders WHERE customer_jid=? ORDER BY id DESC LIMIT 9 OFFSET ?',[jid,page*9]);
+  const orderLine=(o,i)=>(i+1)+'️⃣ Pedido #'+o.id+' • '+heroWaFlow.orderLabel(o.status)+(o.phone?' • +'+o.phone:'');
   const session={etapa:'hero_pedidos_lista',heroPedidoPage:page,heroPedidoIds:orders.map(o=>o.id)};
   await salvarSessaoPedido(jid,session);
-  const reference=await enviarTexto(jid,'🔓 *CENTRALUNLOCKER*\n📋 *MEUS PEDIDOS* ('+(page+1)+'/'+pages+')\n\n'+(orders.map((o,i)=>(i+1)+'️⃣ Pedido #'+o.id+(o.phone?' • +'+o.phone:'')).join('\n')||'Nenhum pedido encontrado.')+(pages>1?'\n\nDigite próxima ou anterior para navegar.':'')+'\n\nEscolha o número da lista.\n0️⃣ Voltar',{messageReference:true});
+  const reference=await enviarTexto(jid,'🔓 *CENTRALUNLOCKER*\n📋 *MEUS PEDIDOS* ('+(page+1)+'/'+pages+')\n\n'+(orders.map(orderLine).join('\n')||'Nenhum pedido encontrado.')+(pages>1?'\n\nDigite próxima ou anterior para navegar.':'')+'\n\nEscolha o número da lista.\n0️⃣ Voltar',{messageReference:true});
   if(reference&&typeof reference==='object')await salvarSessaoPedido(jid,{...session,heroListReference:reference});
-  if(String(jid).startsWith('wa:')&&await whatsappMenu.enabled(String(jid).slice(3))){const controls=orders.map((o,i)=>(i+1)+'️⃣ Pedido #'+o.id+(o.phone?' • +'+o.phone:''));await whatsappMenu.explicit(String(jid).slice(3),'📱 Selecione seu número\n\n'+controls.join('\n')+'\n0️⃣ Voltar');}
+  if(String(jid).startsWith('wa:')&&await whatsappMenu.enabled(String(jid).slice(3))){const controls=orders.map(orderLine);await whatsappMenu.explicit(String(jid).slice(3),'📱 Selecione seu número\n\n'+controls.join('\n')+'\n0️⃣ Voltar');}
 }
 async function heroShowOrder(jid,id){
   await heroPedidosInit();
@@ -4012,21 +4045,25 @@ async function heroShowOrder(jid,id){
 async function heroSmsV1(method,path,payload=undefined){
   const key=await heroSmsChave();
   if(!key)throw new Error('Chave Hero SMS não configurada.');
-  const response=await axios({method,url:'https://hero-sms.com/api/v1'+path,
-    headers:{Authorization:'ApiKey '+key},data:payload,timeout:18000,
-    validateStatus:()=>true});
-  if(response.status<200||response.status>=300){
-    const reason=response.status>=500||/^\s*</.test(String(response.data))?'Serviço temporariamente indisponível.':response.status===422&&response.data?.errors
-      ? JSON.stringify(response.data.errors)
-      : heroProtocol.providerErrorSummary(response.data);
-    const error=new Error('Hero SMS recusou a operação (HTTP '+response.status+'): '+reason.slice(0,600));
-    error.httpStatus=response.status;
-    error.providerBody=response.data;
-    error.code=String(response.data?.title||'HERO_HTTP_'+response.status);
-    throw error;
-  }
-  if(/\/finish$/.test(path)&&response.status!==204){const error=new Error('Finalização sem a confirmação HTTP 204 documentada; conferir na Hero.');error.code='HERO_FINISH_UNCONFIRMED';throw error;}
-  return response.data;
+  const filtered=method==='GET'&&path.startsWith('/activations/offers/sms?');
+  const request=async()=>{
+    const response=await axios({method,url:'https://hero-sms.com/api/v1'+path,
+      headers:{Authorization:'ApiKey '+key},data:payload,timeout:filtered?9000:18000,
+      validateStatus:()=>true});
+    if(response.status<200||response.status>=300){
+      const reason=response.status>=500||/^\s*</.test(String(response.data))?'Serviço temporariamente indisponível.':response.status===422&&response.data?.errors
+        ? JSON.stringify(response.data.errors)
+        : heroProtocol.providerErrorSummary(response.data);
+      const error=new Error('Hero SMS recusou a operação (HTTP '+response.status+'): '+reason.slice(0,600));
+      error.httpStatus=response.status;
+      error.providerBody=response.data;
+      error.code=String(response.data?.title||'HERO_HTTP_'+response.status);
+      throw error;
+    }
+    if(/\/finish$/.test(path)&&response.status!==204){const error=new Error('Finalização sem a confirmação HTTP 204 documentada; conferir na Hero.');error.code='HERO_FINISH_UNCONFIRMED';throw error;}
+    return response.data;
+  };
+  return filtered?heroWaFlow.readQuote(request):request();
 }
 async function heroReplaceOrder(jid,orderId){
   await heroPedidosInit();
@@ -7508,7 +7545,7 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null, a
       if(!order||order.status!=='number_received'||order.sms_code||order.sms_received||heroWaitSeconds(order)>0||(order.expires_at&&Date.parse(order.expires_at)<=Date.now())){await enviarTexto(from,'Esta ativação não permite cancelamento agora.');await whatsappMenu.cancellation(numeroNorm,cliente,'hero');return;}
       await salvarSessaoPedido(from,{etapa:'hero_pedido_confirmar',heroPedidoId:order.id});await enviarTexto(from,'Cancelar ativação #'+order.id+'?\n\n1️⃣ Confirmar cancelamento\n0️⃣ Voltar');return;
     }
-    if(premiumSelection.kind==='hero_country'){await heroSmsWaOferta(from,{country:premiumSelection.country,service:'wa'},cliente);return;}
+    if(premiumSelection.kind==='hero_country'){await heroSmsWaOferta(from,{country:premiumSelection.country,service:premiumSelection.service||'wa'},cliente,await carregarSessaoPedido(from)||{});return;}
     if(premiumSelection.kind==='history'){await whatsappMenu.history(numeroNorm,cliente,premiumSelection.type||null);return;}
     if(premiumSelection.kind==='order'){await whatsappMenu.order(numeroNorm,cliente,premiumSelection.id);return;}
     if(premiumSelection.kind==='account'){await salvarSessaoPedido(from,{etapa:'conta_menu'});await enviarMenuMinhaContaWhatsApp(from,cliente);return;}
@@ -8361,7 +8398,7 @@ ${descricao}`);}catch(_){}
     await heroSmsWaApps(from,String(opcao).slice(0,60));return;
   }
   if(sess?.etapa==='hero_apps'){
-    if(opcao==='0'||lower==='voltar'){await salvarSessaoPedido(from,{etapa:'hub_menu'});await enviarMenuWhatsApp(from,cliente,false,true);return;}
+    if(opcao==='0'||lower==='voltar'){await heroSmsWaMenu(from);return;}
     const idx=/^[1-9]\d*$/.test(opcao)?Number(opcao)-1:-1;const app=(sess.heroApps||[])[idx];if(app){await heroSmsWaPaises(from,app,'recommended',0,cliente);return;}
     await enviarTexto(from,'Escolha um aplicativo da lista ou digite 0 para voltar.');return;
   }
@@ -8370,7 +8407,7 @@ ${descricao}`);}catch(_){}
     if(opcao==='1'&&sess.heroSelecionado){
       if(heroWaQuoting.has(from))return;
       heroWaQuoting.add(from);
-      try{await heroSmsWaOferta(from,sess.heroSelecionado,cliente);}finally{heroWaQuoting.delete(from);}
+      try{await heroSmsWaOferta(from,sess.heroSelecionado,cliente,sess);}finally{heroWaQuoting.delete(from);}
       return;
     }
     await enviarTexto(from,'Digite 1 para consultar o preço de um número ou 0 para voltar.');return;
@@ -8393,14 +8430,21 @@ ${descricao}`);}catch(_){}
   }
   if(sess?.etapa==='hero_oferta'){
     if(opcao==='0'||lower==='voltar'){
-      if(sess.heroApp){await heroSmsWaPaises(from,sess.heroApp,sess.heroSort||'recommended',0,cliente);return;}
+      if(sess.heroApp){await heroSmsWaPaises(from,sess.heroApp,sess.heroSort||'recommended',sess.heroPagina||0,cliente,sess.heroCountryQuery||'');return;}
       await heroSmsWaMenu(from);return;
     }
+    if(sess.heroPixOnly&&opcao!=='2'){await enviarTexto(from,'2️⃣ Pagar com Pix\n0️⃣ Voltar aos países');return;}
     if(opcao==='1'||opcao==='2'){
       // Reuse the customer already identified and authorized by this handler.
       // A second phone/JID lookup can miss formatted numbers or select a duplicate.
       try{await heroCheckout(from,cliente,sess.heroOferta,opcao==='1'?'saldo':'pix');}
-      catch(e){await enviarTexto(from,heroReportCheckoutError(e));}return;
+      catch(e){
+        if(e.name==='HeroCheckoutError'&&['QUOTE_UNAVAILABLE','QUOTE_CHANGED'].includes(e.code)){
+          const {country,service}=sess.heroOferta;
+          await salvarSessaoPedido(from,{etapa:'hero_estimativa',heroSelecionado:{country,service},heroApp:service,heroSort:sess.heroSort,heroPagina:sess.heroPagina,heroCountryQuery:sess.heroCountryQuery});
+          await enviarTexto(from,'🔓 *CENTRALUNLOCKER*\n⚠️ '+(e.code==='QUOTE_CHANGED'?'Oferta alterada ou vencida.':'Preço indisponível agora.')+' Nenhuma cobrança foi feita.\n\n1️⃣ Consultar novo preço\n0️⃣ Voltar aos países');
+        }else await enviarTexto(from,heroReportCheckoutError(e));
+      }return;
     }
     await enviarTexto(from,'Digite 1 (saldo), 2 (Pix) ou 0 (voltar).');return;
   }
@@ -14548,7 +14592,11 @@ const whatsappMenu=createWhatsAppMenu({run,get,all,getConfig,setConfig,brl,html:
  loadSession:carregarSessaoPedido,saveSession:salvarSessaoPedido,
  defaultNames:Object.fromEntries(MENU_WHATSAPP_PADRAO.map(x=>[x.id,x.nome])),
  rawText:async(phone,text)=>{const c=await whatsappMenuConnection(phone);if(!c)return false;const to=await resolverJidWhatsAppEnvio(phone,c.socket);return c.socket.sendMessage(to,{text});},
- countries:async(phone)=>{const customer=await getRevendaByJidOrNumber('wa:'+phone),price=await heroPrecoCliente(customer?.id);return (await heroSmsVitrine('WhatsApp')).filter(r=>String(r.service).toLowerCase()==='wa').map(r=>({country:r.country,name:r.pais,description:brl(price)+' • Estoque: '+r.stock}));},
+ countries:async(phone,context)=>{const service=context.heroApp||'wa';
+   const rows=heroCountryPicker.searchCountries(await heroSmsVitrine('',{service}),context.heroCountryQuery||'');
+   const sort=context.heroSort;
+   const sorted=!sort||sort==='recommended'?heroCountryPicker.rankCountries(rows,await heroCommerce.ranks(service)):rows.sort((a,b)=>sort==='estoque'?b.stock-a.stock:sort==='preco_desc'?b.preco-a.preco:a.preco-b.preco);
+   return sorted.map(r=>({country:r.country,name:r.pais,description:'Estimativa • '+brl(r.preco)}));},
  openHeroOrders:heroWhatsListarPedidos,heroReady:heroPedidosInit,heroCanCancel:o=>heroWaitSeconds(o)<=0&&(!o.expires_at||Date.parse(o.expires_at)>Date.now()),
  delivery:async(phone,customer,order)=>{
   if(/^eSIM /i.test(order.servico_nome||'')){

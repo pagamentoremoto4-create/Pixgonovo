@@ -15,7 +15,7 @@ function renderOrderCard(order, waitSeconds=0, telegram=false) {
   if(remaining===0&&order.status==='number_received')statuses.number_received='Conferindo o encerramento e a devolução na carteira.';
   if(order.last_error==='HERO_WRONG_MAX_PRICE' && ['purchase_rejected','canceled'].includes(order.status)){
     lines.push('','❌ COMPRA NÃO CONCLUÍDA — PREÇO INCOMPATÍVEL',order.status==='canceled'?'Confira e confirme uma nova cotação antes de pagar.':'Conciliação pendente. Aguarde antes de tentar novamente.');
-  }else lines.push('',order.status==='canceled'&&order.last_error==='HERO_NO_NUMBERS'?'❌ COMPRA NÃO CONCLUÍDA — SEM NÚMEROS':statuses[order.status]||'⏳ Pedido em acompanhamento.');
+  }else if(order.status!=='sms_received')lines.push('',order.status==='canceled'&&order.last_error==='HERO_NO_NUMBERS'?'❌ COMPRA NÃO CONCLUÍDA — SEM NÚMEROS':statuses[order.status]||'⏳ Pedido em acompanhamento.');
   if(['uncertain','payment_reconciliation'].includes(order.status))lines.push('Confira este pedido com o administrador antes de tentar comprar ou pagar novamente.');
   if(order.status==='test_closed')lines.push('O encerramento do teste não altera o pagamento nem o saldo.');
   const messages=order.messages?.length?order.messages:(order.sms_code?[{code:order.sms_code}]:[]);
