@@ -258,7 +258,7 @@ function create(d){
    const opts=[...items].map(([sku,p])=>`<option value="${sku}">${h(p.name)} · ${money(p.price)} · ${p.n} un. ${sku.startsWith('premium')?' · mínimo '+(p.cost==null?'indisponível':money(floor(p))):''}</option>`).join('');
    const info=[['Entradas',s.joins||0],['Saídas',s.exits||0],['Publicações no grupo',s.posts],['Unidades concluídas',s.n],['Faturamento',money(cents(s.total))],['Margem bruta estimada',money(cents(s.margin||0))]];
    res.send(d.page('Grupo Oficial',`<style>.goGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:12px}.goGrid .card{margin:0}.goGrid b{font-size:1.3rem;display:block}.goPanel input[type=checkbox]{width:auto}.goPanel label{display:block;margin:10px 0}.goPanel small{display:block;line-height:1.6}.goPanel form{margin:0}.goPanel select{max-width:100%}</style>
-   <div class="goPanel"><h1>${subject}</h1><p>${groupState} · <a href="${invite}">Convite do grupo</a> · <a href="/admin/anuncios">Todas as campanhas</a></p>
+   <div class="goPanel"><h1>${subject}</h1><p>${groupState} · <a href="${invite}">Convite do grupo</a> · <a href="/admin/grupo-oficial/convites">📣 Divulgar grupo</a> · <a href="/admin/anuncios">Todas as campanhas</a></p>
    ${req.query.salvo?'<p role="status">Alteração salva. Confira a fila abaixo.</p>':''}
    <div class="goGrid">${info.map(([k,v])=>'<div class="card">'+k+'<b>'+v+'</b></div>').join('')}</div>
    <p>Desde a ativação. Vendas pelos links deste painel no WhatsApp e Telegram, para o mesmo produto em até 30 minutos. Margem em ${s.known} unidades Premium com custo disponível, antes de taxas. eSIM sem custo informado fica fora da margem.</p>
@@ -294,6 +294,6 @@ function create(d){
    await d.setConfig('go_vivo70_v1','1');
   }
  }
- return {alignVivo,mount,start,init,claim,quote,event,visit,mirror,tick,stats,change,config,catalog,enqueue};
+ return {target,alignVivo,mount,start,init,claim,quote,event,visit,mirror,tick,stats,change,config,catalog,enqueue};
 }
 module.exports={create};

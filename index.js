@@ -9757,6 +9757,7 @@ Exemplo:
       try { await tgBot.answerCallbackQuery(q.id, { text: 'Erro interno.' }); } catch (_) {}
     }
   });
+  groupInvite.start().catch(e=>console.error("GI_START_ERROR",e.code||e.name));
   integratedTelegram.start().catch(e=>console.log('BOT_ESIM_AUTO:',e.message));
   tgBot.on('message', async (msg) => {
     try { await processarMensagemTelegram(msg); }
@@ -14587,6 +14588,8 @@ const officialStore=require('./official-store').create({
  products:()=>premium.products(true),name:p=>premium.customerTitle(p),image:p=>premium.productImage(p),stock:p=>premium.stock(p)
 });
 officialStore.mount(app);
+const groupInvite=require("./group-invite").create({run,get,all,getConfig,setConfig,html:safeHtml,page,session:sessaoParaAnuncios,groups:listarGruposAnuncios,status:publicarStatusWhatsApp,wait:dormir,text:enviarTexto,target:officialStore.target,bot:()=>tgBot,second:integratedTelegram,conf:()=>communityHub.config()});
+groupInvite.mount(app);
 const communityHub=createHub({
  afterPublicAd:row=>officialStore.mirror(row),
  adAllowed:key=>adStock.queued(key),
