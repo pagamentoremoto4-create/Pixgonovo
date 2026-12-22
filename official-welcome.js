@@ -7,7 +7,7 @@ function jid(value) {
 function identities(p) {
   return (typeof p==='string' ? [p] : [p?.id,p?.jid,p?.lid,p?.phoneNumber]).map(jid).filter(Boolean);
 }
-function create({all,session,now=Date.now}) {
+function create({all,session,event:record,now=Date.now}) {
   const recent = new Map();
   const attached = new WeakSet();
   async function handle(socket,event) {
@@ -19,6 +19,7 @@ function create({all,session,now=Date.now}) {
     const groups = JSON.parse(rows[0].grupos_json);
     if (!Array.isArray(groups) || groups.length!==1 || groups[0]!==event.id) return;
     if (event.action==='remove') {
+      if(record)await record('remove',event.participants.length);
       for (const p of event.participants) for (const key of identities(p)) recent.delete(key);
       return;
     }
@@ -42,6 +43,7 @@ function create({all,session,now=Date.now}) {
       for (const key of keys) recent.set(key,time+60000);
     }
     if (!mentions.length) return;
+    if(record&&!await record('add',mentions.length))return;
     const text='👋 '+labels.join(', ')+'\n'+rows[0].mensagem;
     await socket.sendMessage(event.id,{text,mentions});
   }

@@ -116,7 +116,9 @@ module.exports=function createPremium(d){
  async function show(from,client,id,telegram=false){
   const p=await product(id);if(!p?.ativo||!p.present){await d.enviarTexto(from,'Produto indisponível.');return;}
   if(d.getConfig&&await d.getConfig(p.api_provider==='RENQIS'?'renqis_enabled':'ggsoma_enabled','0')!=='1')return d.enviarTexto(from,'Catálogo indisponível.');
-  const token=crypto.randomUUID();if(p.api_provider==='RENQIS')p._frozenPrice=await d.renqis.quote(client,p,from,token);await d.salvarSessaoPedido(from,{etapa:'premium_product',productId:p.id,token});const text=await card(p,client),available=stock(p)>0;
+  const token=crypto.randomUUID();if(p.api_provider==='RENQIS')p._frozenPrice=await d.renqis.quote(client,p,from,token);
+  else if(d.offers)p._frozenPrice=await d.offers.quote(client.id,'premium_'+p.id,token,await d.precoDaRevenda(client.id,p.id));
+  await d.salvarSessaoPedido(from,{etapa:'premium_product',productId:p.id,token});const text=await card(p,client),available=stock(p)>0;
   if(telegram){const image=productImage(p),buttons=[...(available?[[{text:'🛒 Confirmar compra',callback_data:`prem_buy_${p.id}_${token}`}],...(p.api_provider==='RENQIS'?[[{text:'💠 Pagar com Pix',callback_data:`prem_pix_${p.id}_${token}`}]]:[])]:[]),[{text:'⬅️ Voltar',callback_data:'menu_premium'}]],plain=text.replace(/\*/g,'');if(image&&plain.length<=1024)return d.bot().sendPhoto(d.tgId(from),fs.createReadStream(image),{caption:plain,reply_markup:{inline_keyboard:buttons}});if(image)await d.enviarImagem(from,image,'');const parts=require('./consultavip-tech').chunks(plain);let sent;for(let i=0;i<parts.length;i++)sent=await d.bot().sendMessage(d.tgId(from),parts[i],{reply_markup:{inline_keyboard:i===parts.length-1?buttons:[]}});return sent;}
   const image=productImage(p);if(d.visual&&await d.visual(from,text+(available?(p.api_provider==='RENQIS'?'\n\n1️⃣ Confirmar compra\n2️⃣ Pagar com Pix\n0️⃣ Voltar':'\n\n1️⃣ Comprar\n0️⃣ Voltar'):'\n\n⛔ Esgotado\n0️⃣ Voltar'),image))return;
   if(image)await d.enviarImagem(from,image,'');
@@ -126,7 +128,8 @@ module.exports=function createPremium(d){
   await d.apagarSessaoPedido(from);const p=await product(id);if(!p?.ativo||!p.present)return d.enviarTexto(from,'Produto indisponível.');
   try{await (p.api_provider==='RENQIS'?d.renqis:d.ggsoma).purchase(client,p,from,token);}catch(e){
    const error=String(e.message||e);if(error.includes('_CUSTOMER_BALANCE')){
-    const total=p.api_provider==='RENQIS'?await d.renqis.quotePrice(token,client.id,p.id):await d.precoDaRevenda(client.id,p.id);await d.salvarSessaoPedido(from,{etapa:'saldo_insuficiente_servico',servicoId:p.id,entradas:['Assinatura Premium'],totalPedido:total,ggsomaToken:token});
+    const regular=await d.precoDaRevenda(client.id,p.id);
+    const total=p.api_provider==='RENQIS'?await d.renqis.quotePrice(token,client.id,p.id):d.offers?await d.offers.claim(token,client.id,'premium_'+p.id,regular):regular;await d.salvarSessaoPedido(from,{etapa:'saldo_insuficiente_servico',servicoId:p.id,entradas:['Assinatura Premium'],totalPedido:total,ggsomaToken:token});
     await d.enviarTexto(from,d.textoSaldoInsuficiente(client,total,p.nome,['Assinatura Premium']));
    }else await d.enviarTexto(from,error,{telegramMarkup:{inline_keyboard:[[{text:'⬅️ Produtos',callback_data:'menu_premium'},{text:'🏠 Menu principal',callback_data:'menu_voltar'}]]}});
   }

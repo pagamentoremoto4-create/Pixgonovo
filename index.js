@@ -3108,6 +3108,7 @@ function page(title, body, options={}) {
 <div class="nav-block"><strong>Comunicação</strong>
 <a title="Mensagens" aria-label="Mensagens" href="/admin/mensagens">◉ <span>Mensagens</span></a>
 <a title="Personalizar ícones" href="/admin/icones-bot1">🎨 <span>Ícones do Bot 1</span></a>
+<a title="Grupo Oficial" aria-label="Grupo Oficial" href="/admin/grupo-oficial">📢 <span>Grupo Oficial</span></a>
 <a title="Anúncios automáticos" aria-label="Anúncios automáticos" href="/admin/anuncios">◈ <span>Anúncios automáticos</span></a>
 <a title="Central de Avisos" aria-label="Central de Avisos" href="/admin/central-avisos">🔔 <span>Central de Avisos</span></a>
 <a title="Destinatários de avisos" aria-label="Destinatários de avisos" href="/admin/destinatarios-avisos">♢ <span>Destinatários de avisos</span></a>
@@ -4869,7 +4870,7 @@ const esim38Restock=require('./esim-restock').createEsimRestock({
  stockRows:opcoesDddEsim,connected:()=>!!tgBot,send:(id,text,options,plan)=>cuFX.run('estoque',async()=>publicidadeEsim.reposicao(tgBot,id,text,options,plan,options.parse_mode?[]:await opcoesDddEsim(plan))),
  validateGroup:async id=>{if(!tgBot)throw Error('Telegram desconectado.');const chat=await tgBot.getChat(id);if(!['group','supergroup','channel'].includes(chat.type))throw Error('Selecione um grupo ou canal de avisos.');}
 });
-const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({cancel:apagarSessaoPedido,run,get,all,bulk:esim38Bulk,restock:esim38Restock,
+const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({storefront:()=>officialStore,cancel:apagarSessaoPedido,run,get,all,bulk:esim38Bulk,restock:esim38Restock,
  prepare:async()=>{await esimAfterSales.init();await esimOffers.init();},
  save:salvarSessaoPedido,load:carregarSessaoPedido,price:precoEsimDaRevenda,
  offers:voltarOfertasEsim,available:contarEsimPorDdd,manual:esimPodeManual,postpaid:async c=>await modalidadeEsimRevenda(c)==='POS_PAGO',
@@ -7468,7 +7469,7 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null, a
     }
   }
 
-  if (autoAtivadoPorGrupo && !/^\/?pagar(?:\s|$)/i.test(textoOriginal)) {
+  if (autoAtivadoPorGrupo && !/^Oferta [a-f0-9]{20}$/i.test(textoOriginal) && !/^\/?pagar(?:\s|$)/i.test(textoOriginal)) {
     await apagarSessaoPedido(from);
     await salvarSessaoPedido(from, { etapa: 'hub_menu' });
     await enviarTexto(from, `👋 Olá, *${String(cliente.nome || 'Cliente').trim()}*!\n\nSeu acesso foi liberado automaticamente.\n\nSelecione uma das opções do menu:`);
@@ -7527,7 +7528,13 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null, a
     await iniciarFluxoPagamento(from,{valor_pix:valor,tipo_pix:'SALDO'},cliente,async(m)=>enviarTexto(from,m),true);return;
   }
 
-  const saleAlias=await waSaleLinks.resolve(textoOriginal);
+  const offerLink=textoOriginal.match(/^Oferta ([a-f0-9]{20})$/i);
+  let groupPurchase=null;
+  if(offerLink){
+    try{groupPurchase=parsePurchasePhrase(purchasePhrase(await officialStore.visit(offerLink[1].toLowerCase(),cliente.id)))}
+    catch{await enviarTexto(from,'Oferta encerrada ou indisponível. Digite menu para consultar o catálogo.');return}
+  }
+  const saleAlias=groupPurchase||await waSaleLinks.resolve(textoOriginal);
   if(saleAlias?.type==='sms'){
     await apagarSessaoPedido(from);
     await heroSmsWaOferta(from,{country:saleAlias.country,service:saleAlias.service},cliente);
@@ -7551,7 +7558,7 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null, a
     const servico=await get('SELECT * FROM servicos_catalogo WHERE id=? AND ativo=1',[compraCurta.id]);
     if(!servico){await enviarTexto(from,'⚠️ Este serviço não está disponível no momento.');return;}
     await apagarSessaoPedido(from);
-    if(['GGSOMA','PREMIUM'].includes(String(servico.api_provider||'').toUpperCase()))await premium.show(from,cliente,servico.id);
+    if(['GGSOMA','RENQIS','PREMIUM'].includes(String(servico.api_provider||'').toUpperCase()))await premium.show(from,cliente,servico.id);
     else if(compraCurta.type==='premium'){await enviarTexto(from,'⚠️ Esta oferta não está disponível no momento.');}
     else await iniciarServicoWhatsApp(from,cliente,servico);
     return;
@@ -9127,6 +9134,11 @@ async function iniciarTelegram() {
   await consultaVipCampaign.init();
   await consultaVipAdverts.init();
   if(await getConfig('consultavip44_pix_all','0')!=='1'){let visual={};try{visual=JSON.parse(await getConfig('whatsapp_menu_visual_v1','{}'));}catch(_){}await setConfig('whatsapp_menu_visual_v1',JSON.stringify({...visual,pixMode:'all'}));await setConfig('consultavip44_pix_all','1');}
+  try{
+    await officialStore.init();
+    await officialStore.alignVivo();
+    officialStore.start();
+  }catch(e){console.error('GRUPO_OFICIAL_INIT',e.code||'indisponível')}
   communityHub.start();
   iniciarWorkerAnuncios();
   if (!TelegramBot) {
@@ -11104,6 +11116,10 @@ async function finalizarGeracaoPix(chave, sess, cliente, enviarMensagem, codigoM
   const preferenciaV257 = await gatewayPagamentoCliente(cliente);
   const gateway = preferenciaV257.gateway;
   if (!gateway) { await enviarMensagem('⚠️ A forma de pagamento configurada para sua conta está indisponível. Contate o suporte.'); return false; }
+    if(sess.ggsomaToken&&sess.servicoId){
+    try{await officialStore.claim(sess.ggsomaToken,cliente.id,'premium_'+sess.servicoId,sess.totalPedido)}
+    catch{await enviarMensagem('Oferta indisponível. Abra o produto novamente antes de pagar.');return false}
+  }
   if(sess.bulk38)await esim38Flow.preparePix(chave,sess,cliente);
   const ehTelegram = String(chave).startsWith('tg:') || String(chave).startsWith('cvtg:');
   const progressPix=!ehTelegram?await whatsappMenu.pixBegin?.(String(chave).replace(/^wa:/,'')):null;
@@ -12500,7 +12516,7 @@ async function funcoesSessaoServicos() {
   };
 }
 
-const boasVindasOficiais=require('./official-welcome').create({all,session:sessaoParaAnuncios});
+const boasVindasOficiais=require('./official-welcome').create({all,session:sessaoParaAnuncios,event:(kind,n)=>officialStore.event(kind,n)});
 async function sessaoParaAnuncios() {
   // V87: usa primeiro qualquer sessão cadastrada com “Anúncios em Grupos”.
   const multi = await obterSessaoGruposConectada();
@@ -14565,7 +14581,14 @@ const whatsAppUiTest=createWhatsAppUiTest({run,get,all,html:safeHtml,qrBuffer:co
 });
 whatsAppUiTest.mount(app,page);
 const customerBilling=createCustomerBilling({run,get,all,filename:DB_PATH,legacyMode:modalidadeServicoRevenda,esimMode:modalidadeEsimRevenda,html:safeHtml,brl});
+const officialStore=require('./official-store').create({
+ run,get,all,getConfig,setConfig,html:safeHtml,page,session:sessaoParaAnuncios,bot:()=>tgBot,
+ links:communityPurchaseLinks,payload:communityCampaignPayload,allowed:key=>adStock.queued(key),
+ products:()=>premium.products(true),name:p=>premium.customerTitle(p),image:p=>premium.productImage(p),stock:p=>premium.stock(p)
+});
+officialStore.mount(app);
 const communityHub=createHub({
+ afterPublicAd:row=>officialStore.mirror(row),
  adAllowed:key=>adStock.queued(key),
  smsPublicOffer:async r=>(await heroCommerce.list(r.service)).find(x=>String(x.country)===String(r.country)),
  officialChannel:require('./official-channel').id,run,get,all,adminId:ADMIN_TELEGRAM_ID,bot:()=>cuFX.hub(tgBot),
@@ -14654,6 +14677,11 @@ async function communityServiceCard(chatId,from,cliente,serviceId,message){
 async function communityResume(msg,payload){
  const id=msg.from.id;if(!await communityHub.access(id,payload||'menu'))return;
  await communityHub.takeIntent(id);
+ if(/^go_[a-f0-9]{20}$/.test(payload)){
+  const {cliente}=await cadastrarClienteTelegram(msg.from);
+  try{payload=await officialStore.visit(payload.slice(3),cliente.id)}
+  catch{return tgBot.sendMessage(id,'Oferta encerrada ou indisponível. Use /start para consultar o catálogo.')}
+ }
  if(['estoque','servicos','assinaturas','hero'].includes(payload)||/^sms_[a-z0-9]{1,16}$/.test(payload)){
   const {cliente}=await cadastrarClienteTelegram(msg.from),from=tgJid(id);
   if(payload==='estoque')return mostrarCategoriasEsim(from,cliente);
@@ -14676,9 +14704,9 @@ async function communityResume(msg,payload){
  const {cliente}=await cadastrarClienteTelegram(msg.from);return enviarMenuTelegram(id,cliente);
 }
 
-const ggsoma = require('./ggsoma')({run,get,all,DB_PATH,onPresentationOrder:async(orderId,jid,presentation)=>{if(presentation&&String(jid).startsWith('wa:'))await whatsappMenu.pixLinkOrder?.(String(jid).slice(3),orderId,presentation.gateway,presentation.paymentId);},billingMode:(customer,service)=>customerBilling.catalogMode(customer,{...service,api_provider:'GGSOMA'}),getConfig,setConfig,axios,DATA_DIR,addColumnIfMissing,precoDaRevenda,safeHtml,page,clienteAuth,clientePage,finalizarPedido,cancelarPedidoComEstorno,enviarParaCanaisCliente,listWhatsAppGroups:consultaListarGruposWhatsApp,getWhatsAppSalesNumber:async()=>{const s=await sessaoParaAnuncios();return normalizarNumeroWhatsApp(s?.numero||whatsappNumeroConectado||'');},sendWhatsAppGroup:async(grupo,texto,imagePath='')=>{const sock=await consultaObterSocketWhatsApp(grupo);if(!sock)throw new Error('Nenhuma sessão WhatsApp conectada possui o grupo selecionado.');if(imagePath&&fs.existsSync(imagePath))return sock.sendMessage(grupo,{image:fs.readFileSync(imagePath),caption:String(texto)});return sock.sendMessage(grupo,{text:String(texto)});}});
+const ggsoma = require('./ggsoma')({offers:officialStore,run,get,all,DB_PATH,onPresentationOrder:async(orderId,jid,presentation)=>{if(presentation&&String(jid).startsWith('wa:'))await whatsappMenu.pixLinkOrder?.(String(jid).slice(3),orderId,presentation.gateway,presentation.paymentId);},billingMode:(customer,service)=>customerBilling.catalogMode(customer,{...service,api_provider:'GGSOMA'}),getConfig,setConfig,axios,DATA_DIR,addColumnIfMissing,precoDaRevenda,safeHtml,page,clienteAuth,clientePage,finalizarPedido,cancelarPedidoComEstorno,enviarParaCanaisCliente,listWhatsAppGroups:consultaListarGruposWhatsApp,getWhatsAppSalesNumber:async()=>{const s=await sessaoParaAnuncios();return normalizarNumeroWhatsApp(s?.numero||whatsappNumeroConectado||'');},sendWhatsAppGroup:async(grupo,texto,imagePath='')=>{const sock=await consultaObterSocketWhatsApp(grupo);if(!sock)throw new Error('Nenhuma sessão WhatsApp conectada possui o grupo selecionado.');if(imagePath&&fs.existsSync(imagePath))return sock.sendMessage(grupo,{image:fs.readFileSync(imagePath),caption:String(texto)});return sock.sendMessage(grupo,{text:String(texto)});}});
 ggsoma.routes(app);
-const renqis = require('./renqis')({run,get,all,DB_PATH,onPresentationOrder:async(orderId,jid,presentation)=>{if(presentation&&String(jid).startsWith('wa:'))await whatsappMenu.pixLinkOrder?.(String(jid).slice(3),orderId,presentation.gateway,presentation.paymentId);},billingMode:(customer,service)=>customerBilling.catalogMode(customer,{...service,api_provider:'RENQIS'}),getConfig,setConfig,axios,DATA_DIR,addColumnIfMissing,precoDaRevenda,safeHtml,page,clienteAuth,clientePage,finalizarPedido,cancelarPedidoComEstorno,enviarParaCanaisCliente,listWhatsAppGroups:consultaListarGruposWhatsApp,getWhatsAppSalesNumber:async()=>{const s=await sessaoParaAnuncios();return normalizarNumeroWhatsApp(s?.numero||whatsappNumeroConectado||'');},sendWhatsAppGroup:async(grupo,texto,imagePath='')=>{const sock=await consultaObterSocketWhatsApp(grupo);if(!sock)throw new Error('Nenhuma sessão WhatsApp conectada possui o grupo selecionado.');if(imagePath&&fs.existsSync(imagePath))return sock.sendMessage(grupo,{image:fs.readFileSync(imagePath),caption:String(texto)});return sock.sendMessage(grupo,{text:String(texto)});}});
+const renqis = require('./renqis')({offers:officialStore,run,get,all,DB_PATH,onPresentationOrder:async(orderId,jid,presentation)=>{if(presentation&&String(jid).startsWith('wa:'))await whatsappMenu.pixLinkOrder?.(String(jid).slice(3),orderId,presentation.gateway,presentation.paymentId);},billingMode:(customer,service)=>customerBilling.catalogMode(customer,{...service,api_provider:'RENQIS'}),getConfig,setConfig,axios,DATA_DIR,addColumnIfMissing,precoDaRevenda,safeHtml,page,clienteAuth,clientePage,finalizarPedido,cancelarPedidoComEstorno,enviarParaCanaisCliente,listWhatsAppGroups:consultaListarGruposWhatsApp,getWhatsAppSalesNumber:async()=>{const s=await sessaoParaAnuncios();return normalizarNumeroWhatsApp(s?.numero||whatsappNumeroConectado||'');},sendWhatsAppGroup:async(grupo,texto,imagePath='')=>{const sock=await consultaObterSocketWhatsApp(grupo);if(!sock)throw new Error('Nenhuma sessão WhatsApp conectada possui o grupo selecionado.');if(imagePath&&fs.existsSync(imagePath))return sock.sendMessage(grupo,{image:fs.readFileSync(imagePath),caption:String(texto)});return sock.sendMessage(grupo,{text:String(texto)});}});
 renqis.routes(app);
 require('./premium-catalog-read').create({all,getConfig,adapters:{RENQIS:renqis,GGSOMA:ggsoma}}).routes(app);
 
@@ -14701,7 +14729,7 @@ app.post('/api/shared-ggsoma/order', async (req,res)=>{
   try { const out=await ggsoma.sharedOrder(req.body?.slug,req.body?.external_order_id); res.json({ok:true,...out}); }
   catch(e){const code=e.code||e.message||'TEMPORARY';const definite=['OUT_OF_STOCK','INSUFFICIENT_BALANCE','PRODUCT_NOT_FOUND','PRODUCT_NOT_ALLOWED','PRODUCT_UNAVAILABLE','UNSUPPORTED_DELIVERY_TYPE','INVALID_QUANTITY','VALIDATION_ERROR','GGSOMA_DISABLED'].includes(code);res.status(definite?409:503).json({ok:false,error:code,request_id:e.requestId||''});}
 });
-const premium = require('./premium')({run,get,all,axios,ggsoma,renqis,getConfig,setConfig,page,safeHtml,startPayment:iniciarFluxoPagamento,visual:async(from,text,imagePath)=>{if(!String(from).startsWith('wa:'))return false;try{return (await whatsappMenu.text(String(from).slice(3),text,{imagePath})).handled;}catch(_){return false;}},precoDaRevenda,brl,enviarTexto,enviarImagem,salvarSessaoPedido,carregarSessaoPedido,apagarSessaoPedido,textoSaldoInsuficiente,bot:()=>tgBot,adminId:()=>ADMIN_TELEGRAM_ID,tgId:tgIdFromJid,voltarWhatsApp:async(from,cliente)=>{await salvarSessaoPedido(from,{etapa:'hub_menu'});await enviarMenuWhatsApp(from,cliente,false,true);}});
+const premium = require('./premium')({offers:officialStore,run,get,all,axios,ggsoma,renqis,getConfig,setConfig,page,safeHtml,startPayment:iniciarFluxoPagamento,visual:async(from,text,imagePath)=>{if(!String(from).startsWith('wa:'))return false;try{return (await whatsappMenu.text(String(from).slice(3),text,{imagePath})).handled;}catch(_){return false;}},precoDaRevenda,brl,enviarTexto,enviarImagem,salvarSessaoPedido,carregarSessaoPedido,apagarSessaoPedido,textoSaldoInsuficiente,bot:()=>tgBot,adminId:()=>ADMIN_TELEGRAM_ID,tgId:tgIdFromJid,voltarWhatsApp:async(from,cliente)=>{await salvarSessaoPedido(from,{etapa:'hub_menu'});await enviarMenuWhatsApp(from,cliente,false,true);}});
 premium.routes(app);
 
 
@@ -15653,7 +15681,7 @@ app.get('/admin/anuncios', async (req, res) => {
     return `<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:start"><h2>${Number(c.favorito)?'📌 ':''}${safeHtml(c.nome)}</h2><span class="pill">${estado}</span></div>${img}<p>${safeHtml(String(c.mensagem||'')).replace(/\n/g,'<br>')}</p><p><b>${canais}</b>${(c.compra_tipo||c.produto_id||c.servico_id_compra)?`<br><span class="pill">🛒 COMPRA DIRETA → ${safeHtml(c.compra_tipo==='CONSULTAVIP'?'ConsultaVIP':c.compra_tipo==='PREMIUM'?'Assinatura Premium':c.compra_tipo==='SERVICO'?'Serviço':c.compra_tipo==='ESIM'?'Produto/eSIM':c.servico_id_compra?'Serviço':'Produto/eSIM')}</span>`:''}</p><p class="muted">Modo: ${safeHtml(modo)}${Number(c.destino_grupos_whatsapp)?` · ⏱️ ${Math.max(1,Number(c.intervalo_grupos_minutos||5))} min entre grupos`:''}${modo==='RECORRENTE'?` · 🔄 repete ${Math.max(1,Number(c.recorrencia_horas||24))}h após terminar a rodada`:''}${Number(c.destino_grupos_whatsapp)&&Number(c.grupo_indice_atual||0)>0?` · 📍 próximo grupo ${Number(c.grupo_indice_atual)+1}`:''}${c.proximo_envio?` · Próximo: ${dateBR(c.proximo_envio)}`:''}<br>Último: ${dateBR(c.ultimo_envio)} · ✅ ${Number(c.ultima_enviadas||0)} · ❌ ${Number(c.ultima_falhas||0)}<br>${safeHtml(c.ultima_detalhes||'')}</p><div class="actions"><a class="btn" href="/admin/anuncios/${c.id}/editar">✏️ Editar</a><form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/agora"><button class="btn green" onclick="return confirm('Enviar agora para os canais selecionados?')">▶️ Enviar agora</button></form>${['AGENDADO','RECORRENTE'].includes(modo)?`<form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/toggle"><button class="btn orange">${c.pausa_estoque?'Manter pausado':Number(c.ativo)?'⏸️ Pausar':'▶️ Ativar'}</button></form>`:''}<form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/duplicar"><button class="btn">📋 Duplicar</button></form><form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/favorito"><button class="btn">${Number(c.favorito)?'☆ Desafixar':'📌 Fixar'}</button></form><form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/apagar"><button class="btn red" onclick="return confirm('Apagar este anúncio?')">🗑️ Apagar</button></form></div></div>`;
   }).join('')||'<div class="card"><p class="muted">Nenhum anúncio cadastrado.</p></div>';
   const hist=historico.map(h=>`<tr><td>${dateBR(h.criado_em)}</td><td>${safeHtml(h.nome||'-')}</td><td>${safeHtml(h.canais||'-')}</td><td>${h.enviadas||0}/${h.total||0}</td><td>${h.falhas||0}</td><td>${safeHtml(h.status||'-')}</td></tr>`).join('')||'<tr><td colspan="6">Sem envios registrados.</td></tr>';
-  const body=`<div class="topbar"><div><h1>📣 Central de Anúncios</h1><p><a class="btn" href="/admin/anuncios/canal-oficial">📢 Convites ao canal oficial · Telegram</a></p><p><a class="btn green" href="/admin/consultavip/anuncios">🔎 ConsultaVIP • 5 fotos, textos e destinos</a></p><p class="muted">Crie uma vez e escolha os canais. Ordem fixa quando houver mais de um: 1º WhatsApp Status → 2º Telegram → 3º WhatsApp Grupos.</p></div></div>${erroGrupos?`<div class="card"><p style="color:#f59e0b">⚠️ Grupos: ${safeHtml(erroGrupos)}</p></div>`:''}<div class="card"><h2>➕ Criar anúncio</h2><form method="post" enctype="multipart/form-data" action="/admin/anuncios"><label>Nome</label><input name="nome" required maxlength="120" placeholder="Ex.: Promoção eSIM"><label>Mensagem</label><textarea name="mensagem" rows="8" maxlength="4000" required></textarea>${abasFotosAnuncio()}<h3>Destinos</h3><div class="grid"><label><input type="checkbox" name="community_tg_ads" value="1"> 📣 Canal Telegram adicional</label><p>Central de Avisos e Canal Oficial recebem os anúncios automaticamente.</p><br><label><input type="checkbox" name="community_wa_ads" value="1"> 📣 Canal WhatsApp de anúncios</label><br><a href="/admin/comunidade">Configurar canais e vendas</a><label><input type="checkbox" name="canal_grupos" value="1"> 👥 WhatsApp Grupos</label><label><input type="checkbox" name="canal_status" value="1"> 🟢 WhatsApp Status</label><label><input type="checkbox" name="canal_telegram" value="1"> ✈️ Telegram</label></div><div class="card" style="margin-top:12px"><h3>🛒 Compra direta por canal</h3><label>O que este anúncio vende?</label><select name="compra_destino">${compraOpts}</select><p class="muted">Opcional. Telegram abre o destino dentro do Telegram; WhatsApp recebe o link direto correspondente. ConsultaVIP usa o 2º bot no Telegram e o ConsultaVIP privado no WhatsApp.</p></div><div id="grupoBox" class="card" style="margin-top:12px"><h3>👥 Programação dos grupos</h3><label><input type="checkbox" id="todosGrupos" onchange="document.querySelectorAll('[name=grupos]').forEach(x=>x.checked=this.checked)"> Selecionar todos os grupos</label><div style="max-height:260px;overflow:auto">${checks}</div><label>⏱️ Minutos entre um grupo e outro</label><input type="number" name="intervalo_grupos_minutos" min="1" max="1440" value="5" required><p class="muted">Ex.: 5 = envia no primeiro grupo, espera 5 minutos e envia no próximo.</p></div><h3>Quando enviar</h3><select name="modo_envio" id="modoEnvio"><option value="RASCUNHO">Salvar como rascunho</option><option value="AGORA">Enviar agora</option><option value="AGENDADO">Agendar data e hora</option><option value="RECORRENTE">Recorrente</option></select><div id="agendaBox" style="display:none"><label>Data e hora</label><input type="datetime-local" name="data_agendada"></div><div id="recBox" style="display:none"><label>🔄 Repetir a campanha a cada quantas horas?</label><input type="number" name="recorrencia_horas" min="1" max="8760" value="6"><p class="muted">A contagem começa depois que terminar de enviar para todos os grupos selecionados.</p></div><br><button type="button" class="btn" id="previewBtn">👁️ Pré-visualizar</button> <button class="btn green">💾 Salvar anúncio</button><div id="previewAd" class="card" style="display:none;margin-top:12px"></div></form></div><h2>📌 Anúncios criados</h2><div class="grid">${cards}</div><h2>🕘 Histórico de envios</h2><div class="card" style="overflow:auto"><table><tr><th>Data</th><th>Anúncio</th><th>Canais</th><th>Enviados</th><th>Falhas</th><th>Status</th></tr>${hist}</table></div><script>(()=>{const m=document.getElementById('modoEnvio'),a=document.getElementById('agendaBox'),r=document.getElementById('recBox');function u(){a.style.display=m.value==='AGENDADO'?'block':'none';r.style.display=m.value==='RECORRENTE'?'block':'none'}m.addEventListener('change',u);u();document.getElementById('previewBtn').addEventListener('click',()=>{const f=m.closest('form'),p=document.getElementById('previewAd');const canais=[f.canal_grupos.checked?'👥 Grupos':'',f.canal_status.checked?'🟢 Status':'',f.canal_telegram.checked?'✈️ Telegram':''].filter(Boolean).join(' • ');p.innerHTML='<h3>'+((f.nome.value||'Sem nome').replace(/[<>]/g,''))+'</h3><p>'+((f.mensagem.value||'').replace(/[<>]/g,'').replace(/\\n/g,'<br>'))+'</p><p><b>'+canais+'</b></p>';p.style.display='block'});})();</script>${SCRIPT_ABAS_FOTOS_ANUNCIO}`;
+  const body=`<div class="topbar"><div><h1>📣 Central de Anúncios</h1><a class="btn" href="/admin/grupo-oficial">📢 Grupo Oficial</a><p><a class="btn" href="/admin/anuncios/canal-oficial">📢 Convites ao canal oficial · Telegram</a></p><p><a class="btn green" href="/admin/consultavip/anuncios">🔎 ConsultaVIP • 5 fotos, textos e destinos</a></p><p class="muted">Crie uma vez e escolha os canais. Ordem fixa quando houver mais de um: 1º WhatsApp Status → 2º Telegram → 3º WhatsApp Grupos.</p></div></div>${erroGrupos?`<div class="card"><p style="color:#f59e0b">⚠️ Grupos: ${safeHtml(erroGrupos)}</p></div>`:''}<div class="card"><h2>➕ Criar anúncio</h2><form method="post" enctype="multipart/form-data" action="/admin/anuncios"><label>Nome</label><input name="nome" required maxlength="120" placeholder="Ex.: Promoção eSIM"><label>Mensagem</label><textarea name="mensagem" rows="8" maxlength="4000" required></textarea>${abasFotosAnuncio()}<h3>Destinos</h3><div class="grid"><label><input type="checkbox" name="community_tg_ads" value="1"> 📣 Canal Telegram adicional</label><p>Central de Avisos e Canal Oficial recebem os anúncios automaticamente.</p><br><label><input type="checkbox" name="community_wa_ads" value="1"> 📣 Canal WhatsApp de anúncios</label><br><a href="/admin/comunidade">Configurar canais e vendas</a><label><input type="checkbox" name="canal_grupos" value="1"> 👥 WhatsApp Grupos</label><label><input type="checkbox" name="canal_status" value="1"> 🟢 WhatsApp Status</label><label><input type="checkbox" name="canal_telegram" value="1"> ✈️ Telegram</label></div><div class="card" style="margin-top:12px"><h3>🛒 Compra direta por canal</h3><label>O que este anúncio vende?</label><select name="compra_destino">${compraOpts}</select><p class="muted">Opcional. Telegram abre o destino dentro do Telegram; WhatsApp recebe o link direto correspondente. ConsultaVIP usa o 2º bot no Telegram e o ConsultaVIP privado no WhatsApp.</p></div><div id="grupoBox" class="card" style="margin-top:12px"><h3>👥 Programação dos grupos</h3><label><input type="checkbox" id="todosGrupos" onchange="document.querySelectorAll('[name=grupos]').forEach(x=>x.checked=this.checked)"> Selecionar todos os grupos</label><div style="max-height:260px;overflow:auto">${checks}</div><label>⏱️ Minutos entre um grupo e outro</label><input type="number" name="intervalo_grupos_minutos" min="1" max="1440" value="5" required><p class="muted">Ex.: 5 = envia no primeiro grupo, espera 5 minutos e envia no próximo.</p></div><h3>Quando enviar</h3><select name="modo_envio" id="modoEnvio"><option value="RASCUNHO">Salvar como rascunho</option><option value="AGORA">Enviar agora</option><option value="AGENDADO">Agendar data e hora</option><option value="RECORRENTE">Recorrente</option></select><div id="agendaBox" style="display:none"><label>Data e hora</label><input type="datetime-local" name="data_agendada"></div><div id="recBox" style="display:none"><label>🔄 Repetir a campanha a cada quantas horas?</label><input type="number" name="recorrencia_horas" min="1" max="8760" value="6"><p class="muted">A contagem começa depois que terminar de enviar para todos os grupos selecionados.</p></div><br><button type="button" class="btn" id="previewBtn">👁️ Pré-visualizar</button> <button class="btn green">💾 Salvar anúncio</button><div id="previewAd" class="card" style="display:none;margin-top:12px"></div></form></div><h2>📌 Anúncios criados</h2><div class="grid">${cards}</div><h2>🕘 Histórico de envios</h2><div class="card" style="overflow:auto"><table><tr><th>Data</th><th>Anúncio</th><th>Canais</th><th>Enviados</th><th>Falhas</th><th>Status</th></tr>${hist}</table></div><script>(()=>{const m=document.getElementById('modoEnvio'),a=document.getElementById('agendaBox'),r=document.getElementById('recBox');function u(){a.style.display=m.value==='AGENDADO'?'block':'none';r.style.display=m.value==='RECORRENTE'?'block':'none'}m.addEventListener('change',u);u();document.getElementById('previewBtn').addEventListener('click',()=>{const f=m.closest('form'),p=document.getElementById('previewAd');const canais=[f.canal_grupos.checked?'👥 Grupos':'',f.canal_status.checked?'🟢 Status':'',f.canal_telegram.checked?'✈️ Telegram':''].filter(Boolean).join(' • ');p.innerHTML='<h3>'+((f.nome.value||'Sem nome').replace(/[<>]/g,''))+'</h3><p>'+((f.mensagem.value||'').replace(/[<>]/g,'').replace(/\\n/g,'<br>'))+'</p><p><b>'+canais+'</b></p>';p.style.display='block'});})();</script>${SCRIPT_ABAS_FOTOS_ANUNCIO}`;
   res.send(page('Central de Anúncios',body));
 });
 

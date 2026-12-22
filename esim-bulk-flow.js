@@ -4,6 +4,10 @@ const {safeQty:validQuantity}=require('./esim-bulk');
 const safeQty=n=>validQuantity(n,Number.MAX_SAFE_INTEGER);
 const money=n=>Number(n).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
+ async function offerPrice(customer,id,qty=1,token){
+  const regular=await d.price(customer,id);
+  return d.storefront?d.storefront().quote(customer,'esim_'+id,token,regular,Number(qty)):regular;
+ }
  async function show(jid,text,buttons,messageId){return d.show(jid,text,buttons,messageId);}
  async function begin(jid,customer,plan,ddd='',withBanner=false,quantity=null,name=''){
   const fresh=await d.get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[plan.id]);if(!fresh)throw Error('Plano indisponível.');
@@ -33,7 +37,7 @@ function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
     return confirm(jid,c,state,Number(action),undefined,name);
    const warning=action==='back'?'':action==='invalid'?'Escolha 1, 2, 3, 4 ou 0.\n\n':'Quantidade indisponível. Estoque: '+max+'.\n\n';
    await d.save(jid,state);
-   const price=banner?'💰 Unidade: '+money(await d.price(c.id,p.id))+'\n':'';
+   const price=banner?'💰 Unidade: '+money(await offerPrice(c.id,p.id))+'\n':'';
    return d.show(jid,warning+`📱 ${p.nome_plano}\n📍 DDD: ${s.ddd||'Aleatório'}\n${price}\nQuantos eSIMs deseja comprar?\n\n1️⃣ 1 unidade\n2️⃣ 2 unidades\n3️⃣ 3 unidades\n4️⃣ Outra quantidade\n0️⃣ Voltar`,[],messageId,banner);
   }
   let q=Number(s.quantidade)||1, note='';
@@ -50,7 +54,7 @@ function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
    note=tg?(q<1?'Mínimo de 1 unidade.\n':'Limite disponível: '+max+'.\n'):'Quantidade ajustada ao limite disponível.\n';
    q=Math.max(1,Math.min(max,q));
   }
-  const unit=Number(await d.price(c.id,p.id)), total=Math.round(unit*100)*q/100;
+  const unit=Number(await offerPrice(c.id,p.id,q)), total=Math.round(unit*100)*q/100;
   const state={...s,manual,etapa:'esim38_quantity',plano:{...p,preco_revenda:unit},quantidade:q,totalPedido:total};
   delete state.quantityMessageId;
   if(s.etapa==='esim38_confirm')state.esim38Key='bulk38:'+crypto.randomUUID();
@@ -69,7 +73,7 @@ function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
   }
 
  }
- async function confirm(jid,customer,s,quantity,messageId,name=''){if(!safeQty(quantity))throw Error('Informe uma quantidade inteira positiva.');const p=await d.get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[s.plano?.id]);if(!p)throw Error('Plano indisponível.');const unit=await d.price(customer.id,p.id),total=Math.round(Number(unit)*100)*Number(quantity)/100;
+ async function confirm(jid,customer,s,quantity,messageId,name=''){if(!safeQty(quantity))throw Error('Informe uma quantidade inteira positiva.');const p=await d.get('SELECT * FROM esim_planos WHERE id=? AND ativo=1',[s.plano?.id]);if(!p)throw Error('Plano indisponível.');const unit=await offerPrice(customer.id,p.id,quantity,s.esim38Key),total=Math.round(Number(unit)*100)*Number(quantity)/100;
   const available=await d.available(p,s.ddd);if(available<quantity && !(s.manual && await d.manual(p,s.ddd)))return select(jid,customer,s,'back',messageId);
   const rev=await d.get('SELECT * FROM revendas WHERE id=?',[customer.id]),postpaid=await d.postpaid(rev),saldo=Number(rev.saldo||0),can=postpaid||saldo>=total;
   const state={...s,...(jid.startsWith('wa:')?{waPaymentMode:postpaid?'postpaid':can?'wallet':'pix'}:{}),etapa:'esim38_confirm',plano:{...p,preco_revenda:Number(unit)},quantidade:Number(quantity),totalPedido:total};await d.save(jid,state);
@@ -81,7 +85,11 @@ function createEsimBulkFlow(d){const locks=new Set();let ticking=false;
  async function pay(jid,c,s,kind){if(locks.has(jid))return;locks.add(jid);try{
   if(s.etapa!=='esim38_confirm')throw Error('Escolha novamente a quantidade.');
   if(await d.available(s.plano,s.ddd)<s.quantidade && !(s.manual && await d.manual(s.plano,s.ddd)))return select(jid,c,s,'back');
-  const price=Math.round(Number(await d.price(c.id,s.plano.id))*100),old=Math.round(s.plano.preco_revenda*100);if(price!==old){await confirm(jid,c,{...s,esim38Key:'bulk38:'+crypto.randomUUID()},s.quantidade);return;}
+  const price=Math.round(Number(await offerPrice(c.id,s.plano.id,s.quantidade))*100),old=Math.round(s.plano.preco_revenda*100);if(price!==old){await confirm(jid,c,{...s,esim38Key:'bulk38:'+crypto.randomUUID()},s.quantidade);return;}
+  if(d.storefront){
+   const locked=await d.storefront().claim(s.esim38Key,c.id,'esim_'+s.plano.id,await d.price(c.id,s.plano.id),Number(s.quantidade));
+   if(Math.round(locked*100)!==old)return confirm(jid,c,{...s,esim38Key:'bulk38:'+crypto.randomUUID()},s.quantidade);
+  }
   if(kind==='pix'){return d.pix(jid,{...s,bulk38:true,tipo_pix:'SERVICO',tipo_compra:'ESIM',valor_pix:s.totalPedido,saldo_usado:0},c);}
   await d.bulk.reserve(args(s,c,jid));const result=await deliverCheckout(c.id,jid,{...s,bulk38:true},null);if(result===false)throw Error('Entrega em acompanhamento. Confira Meus eSIMs antes de comprar novamente.');return result;
  }finally{locks.delete(jid);}}

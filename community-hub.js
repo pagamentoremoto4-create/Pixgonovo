@@ -205,7 +205,9 @@ function createHub(d){
  }else if(c[row.slot]!==row.destination&&!(deleting&&row.ref))continue;
  if(deleting&&!row.ref){if(row.state!=='uncertain')await d.run("UPDATE community_outbox SET state='removed',error=NULL WHERE id=?",[row.id]);continue;}
  const claim=await d.run("UPDATE community_outbox SET state='sending',attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND state IN ('pending','retry') AND fingerprint=?",[row.id,row.fingerprint]);if(!claim.changes)continue;
- try{const ref=await send(row);await d.run("UPDATE community_outbox SET ref=?,sent_fingerprint=?,state=CASE WHEN fingerprint=? THEN ? ELSE 'pending' END,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",[JSON.stringify(ref),row.fingerprint,row.fingerprint,deleting?'removed':'sent',row.id]);}
+ try{const ref=await send(row);await d.run("UPDATE community_outbox SET ref=?,sent_fingerprint=?,state=CASE WHEN fingerprint=? THEN ? ELSE 'pending' END,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",[JSON.stringify(ref),row.fingerprint,row.fingerprint,deleting?'removed':'sent',row.id]);
+ if(!deleting&&row.slot==='tg_public'&&d.afterPublicAd)try{await d.afterPublicAd(row)}catch{console.warn('Anúncio do grupo não enfileirado')}
+ }
  catch(e){const code=Number(e.response?.body?.error_code||e.response?.statusCode)||0;let state=e.beforeSend?'retry':code===429?'retry':code>=400&&code<500?'failed':deleting?'retry':'uncertain';if(/message is not modified/i.test(e.message)){state='sent';}
  if(state==='retry'){
   const seconds=Math.max(30,Number(e.response?.body?.parameters?.retry_after)||0,Math.min(900,2**Math.min(10,row.attempts)));

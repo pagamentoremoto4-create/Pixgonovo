@@ -209,7 +209,8 @@ module.exports = function createGgsoma(d) {
     if(!active)throw new Error('Produto indisponível.');
     const old=await get('SELECT id,revenda_id FROM pedidos WHERE ggsoma_checkout_token=?',[token]);
     if(old){if(old.revenda_id!==client.id)throw new Error('Pedido inválido.');if(presentation&&d.onPresentationOrder)await d.onPresentationOrder(old.id,destination,presentation);await execute(old.id);return old.id;}
-    const price=await d.precoDaRevenda(client.id,service.id);
+    const regular=await d.precoDaRevenda(client.id,service.id);
+    const price=d.offers?await d.offers.claim(token,client.id,'premium_'+service.id,regular):regular;
     if(!Number.isFinite(Number(price))||price<=0)throw new Error('Preço do produto inválido.');
     const billingMode=d.billingMode?await d.billingMode(client.id,service):'PRE_PAGO';
     await run(`INSERT OR IGNORE INTO pedidos(tipo,revenda_id,revenda_nome,revenda_jid,servico_id,servico_nome,entrada_valor,tipo_entrada,entrada_label,valor,status,cobrado,ggsoma_checkout_token,billing_mode) VALUES('REVENDA',?,?,?,?,?,'Compra digital','TEXTO','Compra',?,'PENDENTE',?,?,?)`,[client.id,client.nome,destination,service.id,service.nome,price,billingMode==='POS_PAGO'?0:1,token,billingMode]);

@@ -87,7 +87,8 @@ module.exports = function createRenqis(d) {
     const pending=await get("SELECT p.id FROM pedidos p JOIN renqis_orders o ON o.pedido_id=p.id WHERE p.revenda_id=? AND p.servico_id=? AND p.status IN ('PENDENTE','EM PROCESSO') AND o.state NOT IN ('FAILED','COMPLETED') LIMIT 1",[client.id,service.id]);if(pending)throw Error('Pedido #'+pending.id+' em verificação. Confira seus pedidos antes de comprar novamente.');
     const detail=(await request('get','/catalog/products/'+encodeURIComponent(service.api_service_id||service.slug))).data;
     const row=await get('SELECT * FROM renqis_products WHERE catalogo_id=?',[service.id]);if(!row?.present||row.blocked_auto||!detail.stock.inStock)throw Error('Produto indisponível.');
-    const price=await salePrice(detail,row);await run('UPDATE servicos_catalogo SET preco_padrao=? WHERE id=?',[price,service.id]);
+    const regular=await salePrice(detail,row);await run('UPDATE servicos_catalogo SET preco_padrao=? WHERE id=?',[regular,service.id]);
+    const price=d.offers?await d.offers.quote(client.id,'premium_'+service.id,token,regular,1,Math.round((await salePrice(detail,null)-26)*100)):regular;
     await run('INSERT OR IGNORE INTO renqis_quotes(token,customer_id,service_id,jid,price,created_at) VALUES(?,?,?,?,?,?)',[token,client.id,service.id,destination,price,Date.now()]);return price;
   }
   async function quotePrice(token,customerId,serviceId){const q=await get('SELECT * FROM renqis_quotes WHERE token=?',[token]);if(!q||q.customer_id!==customerId||q.service_id!==serviceId||Date.now()-q.created_at>120000)throw Error('Confirmação inválida.');return q.price;}
@@ -217,6 +218,7 @@ module.exports = function createRenqis(d) {
     const q=await get('SELECT * FROM renqis_quotes WHERE token=?',[token]);
     if(!q||q.customer_id!==client.id||q.service_id!==service.id||q.jid!==destination||(!presentation&&Date.now()-q.created_at>120000))throw Error('Oferta expirada. Abra o produto novamente.');
     const price=Number(q.price);
+    if(d.offers&&!presentation)await d.offers.claim(token,client.id,'premium_'+service.id,price);
     if(presentation){const pay=await get('SELECT * FROM pix_pedidos WHERE payment_id=? AND gateway=?',[presentation.paymentId,presentation.gateway]);let ctx={};try{ctx=JSON.parse(pay?.contexto_json||'{}')}catch(_){}if(!pay||pay.status!=='completed'||pay.revenda_id!==client.id||(pay.cliente_jid||pay.revenda_jid)!==destination||ctx.ggsomaToken!==token||Number(ctx.servicoId)!==service.id||Math.abs(Number(ctx.totalPedido)-price)>.001)throw Error('Pagamento incompatível com esta oferta.');}
     if(!Number.isFinite(Number(price))||price<=0)throw new Error('Preço do produto inválido.');
     const billingMode=d.billingMode?await d.billingMode(client.id,service):'PRE_PAGO';
