@@ -1,4 +1,5 @@
 'use strict';
+const {choosePrice}=require('./hero-offer-price');
 const sqlite3=require('sqlite3');
 function heroValidCountry(value){return /^\d{1,3}$/.test(String(value))&&Number(value)>=0&&Number(value)<=999;}
 const countryMetadata=require('./hero-country-metadata.json');
@@ -18,7 +19,8 @@ function parseSmsOffers(response){
   if(!heroValidCountry(id)||rawCost==null||rawCost===''||rawStock==null||rawStock==='')throw new Error('Oferta incompleta; catálogo anterior preservado.');
   const cost=Number(rawCost),stock=Number(rawStock);
   if(!Number.isFinite(cost)||cost<0||!Number.isSafeInteger(stock)||stock<0)throw new Error('Preço ou estoque da oferta inválido.');
-  result.push({country:String(Number(id)),service:'wa',cost,stock});
+  const selected=choosePrice(offer);
+  result.push({country:String(Number(id)),service:'wa',cost:selected??cost,stock:selected==null?0:stock});
  }
  return result;
 }

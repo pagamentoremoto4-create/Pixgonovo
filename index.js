@@ -3546,7 +3546,10 @@ function heroSmsBuscaTermo(termo){
   return [t,...(alias[t]||[])].filter(Boolean);
 }
 const {createHeroCommerce,FEATURED:HERO_FEATURED,validService:heroValidService}=require('./hero-sms-commerce');
-const heroCommerce=createHeroCommerce({run,get,all,filename:DB_PATH,config:getConfig,api:(...args)=>heroSmsV1(...args)});
+const heroOfferPrice=require('./hero-offer-price');
+const heroCommerce=createHeroCommerce({run,get,all,filename:DB_PATH,config:getConfig,api:(...args)=>heroSmsV1(...args),
+ rejectedPrices:async()=>{await heroPedidosInit();return heroOfferPrice.rejectedPrices(all);}
+});
 const {createEsimFulfillment,config:esimDeliveryConfig,notice:esimDeliveryNotice}=require('./esim-fulfillment');
 const {createEsimOffers,snapshot:esimOfferSnapshot,details:esimOfferDetails,fields:esimOfferFields,fromOrder:esimOfferFromOrder}=require('./esim-offers');
 const esimOffers=createEsimOffers({run,get,all});
@@ -18234,6 +18237,13 @@ async function heroSyncCountriesHandler(req,res){
 }
 app.post('/admin/herosms/importar',heroSyncCountriesHandler);
 app.post('/admin/herosms/paises/sincronizar',heroSyncCountriesHandler);
+// Read-only cross-check of recent price refusals against the wallet ledger.
+setTimeout(async()=>{
+ try{
+   await heroPedidosInit();
+   for(const row of await heroOfferPrice.auditRejections(all))console.log('HERO_PRICE_AUDIT',JSON.stringify(row));
+ }catch(e){console.warn('HERO_PRICE_AUDIT_FAILED',e.code||'UNAVAILABLE');}
+},15000).unref?.();
 async function heroSyncCommerce(){
  if(heroSyncCommerce.running)throw Error('Uma sincronização já está em andamento. Aguarde.');heroSyncCommerce.running=true;
  try{await heroCatalogInit();await heroCountriesInit();await heroCommerce.init();
