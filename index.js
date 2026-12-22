@@ -3621,15 +3621,47 @@ async function heroSmsWaPaises(from,app,sort='recommended',pagina=0,cliente=null
  rows=heroCountryPicker.searchCountries(rows,query);
  if(sort==='recommended')rows=heroCountryPicker.rankCountries(rows,await heroCommerce.ranks?.(service)||[]);else rows.sort((a,b)=>sort==='estoque'?b.stock-a.stock:sort==='preco_desc'?b.preco-a.preco:a.preco-b.preco);
  const pages=Math.max(1,Math.ceil(rows.length/10));pagina=Math.max(0,Math.min(Number(pagina)||0,pages-1));const shown=rows.slice(pagina*10,pagina*10+10);
- await salvarSessaoPedido(from,{etapa:'hero_paises',heroApp:service,heroSort:sort,heroCountryQuery:query,heroPagina:pagina,heroPaises:shown.map(x=>({country:x.country,service:x.service}))});
+ await salvarSessaoPedido(from,{etapa:'hero_paises',heroApp:service,heroSort:sort,heroCountryQuery:query,heroPagina:pagina,heroPaises:shown.map(x=>({country:x.country,service:x.service,pais:x.pais,preco:x.preco}))});
  await enviarTexto(from,'📲 *'+(rows[0]?.nome||app)+' — ESCOLHA O PAÍS*\n'+(query?'🔎 Busca: '+String(query).slice(0,60):pagina===0?'⭐ Até 10 países recomendados':'🌎 Outros países')+'\n\n'+shown.map((r,i)=>(i+1)+'. '+r.pais+' • '+brl(r.preco)+' • Estoque: '+r.stock).join('\n')+(shown.length?'':query?'Nenhum país encontrado com estoque para esta busca.':'Nenhum país habilitado com estoque.')+'\n\nPágina '+(pagina+1)+'/'+pages+'\nDigite buscar Portugal ou buscar +351.\nPróxima/anterior para ver todos.\n0️⃣ Voltar aos aplicativos');
+}
+const heroWaQuoting=new Set();
+async function heroWaSelect(from,sess,cliente,input){
+ const rows=sess.heroPaises||[];
+ const text=heroCountryPicker.normalize(input);
+ const match=text.match(/^(?:(?:gera|gerar|quero|me da|comprar)\s+)?(um|uma|dois|duas|tres|quatro|cinco|[1-9]\d?)\s+numeros?\s+(?:(?:do|da|de|dos|das)\s+)?([a-z ]+?)(?: ai| por favor)?[.!]?$/);
+ let key=/^[1-9]\d*$/.test(text)?rows[Number(text)-1]:null;
+ let count=1;
+ if(match){
+   count=Number(match[1])||({um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,cinco:5})[match[1]];
+   const hits=heroCountryPicker.searchCountries(rows,match[2]);
+   if(hits.length===1)key=hits[0];
+ }
+ if(!key)return false;
+ if(heroWaQuoting.has(from))return true;
+ heroWaQuoting.add(from);
+ try{
+   if(!key.preco){
+     const row=(await heroSmsVitrine('',{service:sess.heroApp})).find(r=>String(r.country)===String(key.country)&&r.service===key.service);
+     if(row)key=row;
+   }
+   const unit=Math.round(Number(key.preco)*100),total=unit*count;
+   const saldo=cliente?.id?Number((await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]))?.saldo):NaN;
+   const low=saldo*100+0.001<total&&await customerBilling.heroMode(cliente.id)!=='POS_PAGO';
+   if((count>1||low)&&unit>0){
+     await salvarSessaoPedido(from,{...sess,etapa:'hero_estimativa',heroSelecionado:{country:key.country,service:key.service}});
+     await enviarTexto(from,'📲 '+key.pais+'\nEstimativa para '+count+' × '+brl(unit/100)+' = '+brl(total/100)+(Number.isFinite(saldo)?'\nSaldo: '+brl(saldo):'')+(low?'\n⚠️ Saldo insuficiente para o total. Você pode pagar com Pix.':'')+'\nA compra é feita um número por vez.\n1️⃣ Consultar preço atualizado de 1 número\n0️⃣ Voltar aos países');
+   }else if(count>1)await enviarTexto(from,'Preço indisponível. Digite 0 e abra a lista novamente.');
+   else await heroSmsWaOferta(from,{country:key.country,service:key.service},cliente);
+ }catch(e){await enviarTexto(from,'⚠️ Não foi possível consultar a oferta. Tente novamente em instantes.');}
+ finally{heroWaQuoting.delete(from);}
+ return true;
 }
 async function heroSmsWaOferta(from,key,cliente=null){
  try{const fresh=await heroCommerce.live(key),country=heroCountryLabel(key.country,(await get('SELECT name FROM hero_sms_country_names WHERE id=?',[key.country]))?.name);
  const oferta={country:fresh.country,service:fresh.service,quote:fresh.quote};
  await salvarSessaoPedido(from,{etapa:'hero_oferta',heroOferta:oferta,heroApp:fresh.service});
  await enviarTexto(from,'🛒 *CONFIRMAR COMPRA*\n📲 '+fresh.nome+'\n🌎 '+country+(String(key.country)==='73'?'\n📍 DDD aleatório':'')+'\n💰 Valor: '+brl(fresh.quote.price)+'\nOferta válida por 2 minutos; preço conferido antes de cobrar.\n\n1️⃣ Pagar com saldo\n2️⃣ Pagar com Pix\n0️⃣ Voltar');
- }catch(e){await enviarTexto(from,'⚠️ '+e.message);}
+ }catch(e){await enviarTexto(from,/desativado ou sem estoque/i.test(e.message)?'⚠️ País desativado ou sem estoque.':'⚠️ Serviço temporariamente indisponível. Tente novamente em instantes ou digite 0 para voltar.');}
 }
 async function heroTelegramApps(chatId,message,from,cliente){await heroCountriesInit();const apps=await heroCommerce.apps('',true);await salvarSessaoPedido(from,{etapa:'hero_tg_menu',heroApps:apps.map(a=>a.code)});const kb=apps.map(a=>[tgBtn(a.name,'hero_sms_select_'+a.code,'primary')]);kb.push([tgBtn('🔎 Outros aplicativos','hero_sms_search','primary')],[tgBtn('📦 Meus números e códigos','hero_sms_orders','primary')],[tgBtn('Voltar','menu_voltar','danger')]);return atualizarCardTelegram(chatId,message,'📲 NÚMEROS PARA RECEBER SMS\n💳 Seu saldo: '+brl((await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]))?.saldo||0),kb);}
 async function heroTelegramPaises(chatId,message,from,cliente,pagina=0,sort='recommended',app=null,query=''){
@@ -3688,6 +3720,10 @@ async function heroCheckout(jid,cliente,key,method){
   try {
   await heroPedidosInit();
   if(!cliente?.id)throw checkoutError('CUSTOMER_NOT_FOUND','Não foi possível identificar seu cadastro. Digite menu para iniciar novamente.');
+  if(method==='saldo'&&Number(key?.quote?.price)>0&&await customerBilling.heroMode(cliente.id)!=='POS_PAGO'){
+    const balance=await get('SELECT saldo FROM revendas WHERE id=?',[cliente.id]);
+    if(Number(balance?.saldo)<Number(key.quote.price))throw checkoutError('INSUFFICIENT_BALANCE','Saldo insuficiente. Escolha Pix ou adicione saldo.');
+  }
   const offer=(await heroSmsVitrine('',key)).find(x=>String(x.country)===String(key.country)&&String(x.service)===String(key.service));
   if(!offer||!offer.stock)throw checkoutError('OUT_OF_STOCK','Essa oferta está sem estoque. Volte ao menu para escolher novamente.');
   if(!heroValidCountry(offer.country))throw checkoutError('COUNTRY_NOT_ALLOWED','País da oferta inválido.');
@@ -8322,6 +8358,16 @@ ${descricao}`);}catch(_){}
     const idx=/^[1-9]\d*$/.test(opcao)?Number(opcao)-1:-1;const app=(sess.heroApps||[])[idx];if(app){await heroSmsWaPaises(from,app,'recommended',0,cliente);return;}
     await enviarTexto(from,'Escolha um aplicativo da lista ou digite 0 para voltar.');return;
   }
+  if(sess?.etapa==='hero_estimativa'){
+    if(opcao==='0'||lower==='voltar'){await heroSmsWaPaises(from,sess.heroApp,sess.heroSort,sess.heroPagina,cliente,sess.heroCountryQuery||'');return;}
+    if(opcao==='1'&&sess.heroSelecionado){
+      if(heroWaQuoting.has(from))return;
+      heroWaQuoting.add(from);
+      try{await heroSmsWaOferta(from,sess.heroSelecionado,cliente);}finally{heroWaQuoting.delete(from);}
+      return;
+    }
+    await enviarTexto(from,'Digite 1 para consultar o preço de um número ou 0 para voltar.');return;
+  }
   if(sess?.etapa==='hero_paises'){
     if(opcao==='0'||lower==='voltar'){await heroSmsWaMenu(from);return;}
     if(!sess.heroApp){await heroSmsWaMenu(from);return;}
@@ -8330,7 +8376,8 @@ ${descricao}`);}catch(_){}
     if(/^buscar\s+/i.test(textoOriginal)&&!/^buscar pa[ií]s$/i.test(textoOriginal)){await heroSmsWaPaises(from,sess.heroApp,'recommended',0,cliente,textoOriginal.replace(/^buscar\s+/i,'').slice(0,60));return;}
     if(lower==='buscar país'||lower==='buscar pais'){await salvarSessaoPedido(from,{...sess,etapa:'hero_pais_busca'});await enviarTexto(from,'🌎 Digite o nome do país.\n0️⃣ Voltar');return;}
     if(['barato','caro','quantidade'].includes(lower)){await heroSmsWaPaises(from,sess.heroApp,{barato:'preco_asc',caro:'preco_desc',quantidade:'estoque'}[lower],0,cliente);return;}
-    const idx=/^[1-9]\d*$/.test(opcao)?Number(opcao)-1:-1;const key=(sess.heroPaises||[])[idx];if(key){await heroSmsWaOferta(from,key,cliente);return;}
+    if(await heroWaSelect(from,sess,cliente,textoOriginal))return;
+
     await enviarTexto(from,'Escolha um país da lista ou digite 0 para voltar.');return;
   }
   if(sess?.etapa==='hero_pais_busca'){
