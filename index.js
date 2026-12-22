@@ -4015,7 +4015,7 @@ async function heroSmsV1(method,path,payload=undefined){
     headers:{Authorization:'ApiKey '+key},data:payload,timeout:18000,
     validateStatus:()=>true});
   if(response.status<200||response.status>=300){
-    const reason=response.status===422&&response.data?.errors
+    const reason=response.status>=500||/^\s*</.test(String(response.data))?'Serviço temporariamente indisponível.':response.status===422&&response.data?.errors
       ? JSON.stringify(response.data.errors)
       : heroProtocol.providerErrorSummary(response.data);
     const error=new Error('Hero SMS recusou a operação (HTTP '+response.status+'): '+reason.slice(0,600));
@@ -17986,13 +17986,26 @@ async function heroSmsApi(acao,parametros={}){
   url.searchParams.set('api_key',chave);url.searchParams.set('action',acao);
   for(const [k,v] of Object.entries(parametros))if(v!==undefined&&v!==null)url.searchParams.set(k,String(v));
   let resp;
-  try{resp=await axios.get(url.toString(),{timeout:18000,responseType:'text'});}
-  catch(error){
-    const summary=heroProtocol.providerErrorSummary(error.response?.data);
-    const safe=new Error('Hero SMS '+acao+' (HTTP '+(error.response?.status||'rede')+'): '+(summary||'Resposta indisponível'));
-    safe.code=String(error.response?.status?'HERO_HTTP_'+error.response.status:'HERO_NETWORK_ERROR');
-    safe.response=error.response?.status?{status:error.response.status}:undefined;
-    throw safe;
+  for(let attempt=0;attempt<2;attempt++){
+    try{
+      resp=await axios.get(url.toString(),{timeout:acao==='getBalance'?8000:18000,responseType:'text'});
+      if(/^\s*</.test(String(resp.data)))throw new Error('Resposta inválida');
+      break;
+    }catch(error){
+      const status=error.response?.status;
+      const transient=!status||[502,503,504].includes(status);
+      if(acao==='getBalance'&&attempt===0&&transient&&!error.response?.headers?.['retry-after']){
+        await new Promise(resolve=>setTimeout(resolve,1000));
+        continue;
+      }
+      const message=transient?'Serviço temporariamente indisponível. Tente novamente em instantes.':
+        status===429?'Limite de consultas atingido. Aguarde antes de tentar novamente.':
+        'Solicitação recusada pelo fornecedor.';
+      const safe=new Error('Hero SMS '+acao+(status?' (HTTP '+status+')':'')+': '+message);
+      safe.code=status?'HERO_HTTP_'+status:'HERO_NETWORK_ERROR';
+      safe.response=status?{status}:undefined;
+      throw safe;
+    }
   }
   const data=heroProtocol.compatibilityText(resp.data);
   if(!data||/^(BAD_KEY|ERROR_SQL|NO_API_KEY|BAD_ACTION)/i.test(data))throw new Error('Hero SMS recusou a solicitação. Verifique a chave API.');
