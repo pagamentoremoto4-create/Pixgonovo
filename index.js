@@ -12062,6 +12062,7 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
     retryStore.attach(socketAtual);
     sessao.socket = socketAtual;
     console.log(`🧩 V151 ${sessao.nome}: socket único #${socketGeneration} iniciado em modo ${sessao.connectionMode}.`);
+    boasVindasOficiais.attach(socketAtual);
     socketAtual.ev.on('creds.update', async () => {
       if (sessao.socket !== socketAtual || sessao.socketGeneration !== socketGeneration) return;
       try {
@@ -12416,6 +12417,7 @@ async function iniciarWhatsAppExtra(key, opcoes = {}) {
       mediaCache:createMediaUploadCache(), markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false, connectTimeoutMs: 30000, defaultQueryTimeoutMs: 30000, keepAliveIntervalMs: 20000 });
     retryStore.attach(socketAtual);
     sessao.socket = socketAtual;
+    boasVindasOficiais.attach(socketAtual);
     socketAtual.ev.on('creds.update', async () => { if(sessao.socket!==socketAtual)return; try { await v237SalvarCredenciaisWA(sessao.sessionDir, saveCreds, sessao.label); } catch (e) { console.log(`⚠️ V150 SAVE CREDS ${sessao.label}:`, e.message); } });
     socketAtual.ev.on('connection.update', async update => {
       const { connection, lastDisconnect, qr } = update || {};
@@ -12498,6 +12500,7 @@ async function funcoesSessaoServicos() {
   };
 }
 
+const boasVindasOficiais=require('./official-welcome').create({all,session:sessaoParaAnuncios});
 async function sessaoParaAnuncios() {
   // V87: usa primeiro qualquer sessão cadastrada com “Anúncios em Grupos”.
   const multi = await obterSessaoGruposConectada();
@@ -12737,6 +12740,7 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
     whatsappSocket = socketAtual;
     console.log('✅ Conexão criada; aguardando QR Code ou restauração da sessão');
 
+    boasVindasOficiais.attach(socketAtual);
     socketAtual.ev.on('creds.update', async () => { if(whatsappSocket!==socketAtual)return; try { await v237SalvarCredenciaisWA(WHATSAPP_SESSION_DIR, saveCreds, 'Bot de Serviços'); if (state?.creds?.registered) console.log('🔐 V150 Bot de Serviços: credenciais registradas e salvas.'); } catch (e) { console.log('⚠️ V150 SAVE CREDS BOT:', e.message); } });
     socketAtual.ev.on('connection.update', async update => {
       try {
@@ -15640,6 +15644,7 @@ app.get('/admin/anuncios', async (req, res) => {
   const consultaVipCampaignId=Number(await getConfig('consultavip44_campaign_id','0'));
   const cards=campanhas.map(c=>{
     if(Number(c.id)===consultaVipCampaignId)return `<div class="card"><h2>🔎 ConsultaVIP • 5 fotos e textos</h2><p>${Number(c.ativo)?'Ativa':'Pausada'} • Escolha Status, clientes Telegram, central de avisos e grupos WhatsApp.</p><a class="btn green" href="/admin/consultavip/anuncios">Configurar campanha ConsultaVIP</a></div>`;
+    if(c.nome===require('./official-welcome').title && c.modo_envio==='RASCUNHO' && !Number(c.ativo))return `<div class="card"><h2>👋 Boas-vindas do Grupo Oficial</h2><p>Envio por entrada, com menção automática. Mantenha o nome e somente o Grupo Oficial selecionado. Renomeie para desativar.</p><p style="white-space:pre-line">${safeHtml(c.mensagem)}</p><a class="btn" href="/admin/anuncios/${Number(c.id)}/editar">Editar mensagem</a></div>`;
     const canais=[Number(c.community_tg_ads)?'📣 Canal Telegram':'',Number(c.community_wa_ads)?'📣 Canal WhatsApp':'',Number(c.destino_grupos_whatsapp)?'👥 Grupos':'',Number(c.destino_status_whatsapp)?'🟢 Status':'',Number(c.destino_telegram_central)?'✈️ Telegram':''].filter(Boolean).join(' • ')||'Nenhum canal';
     const modo=String(c.modo_envio||'RASCUNHO').toUpperCase();
     const estado=Number(c.ativo)?(modo==='RECORRENTE'?'🟢 ATIVO':'🕒 AGENDADO'):'⏸️ PAUSADO/RASCUNHO';
