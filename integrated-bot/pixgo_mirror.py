@@ -96,6 +96,25 @@ class Mirror:
         item=json.loads(r['body'])
         return item.get('stock') if item.get('stock') is not None else 1
 
+    def ad_key(self,product):
+        if not product or product['fonte']!='pixgo_mirror':return None
+        with self.s.db() as c:
+            row=c.execute('SELECT body FROM mirror_catalog WHERE product_id=?',(product['id'],)).fetchone()
+        if not row:return None
+        item=json.loads(row['body'])
+        key=item['key']
+        if key.startswith('esim:') or (key.startswith('servico:') and item.get('stock') is not None):
+            return key
+        return None
+
+    def ad_stock(self,product):
+        key=self.ad_key(product)
+        if not key:return self.stock(product)
+        try:
+            return max(0,int(self.request('GET','ad-stock',params={'key':key})['stock']))
+        except (RuntimeError,ValueError,TypeError,KeyError):
+            return 0
+
     def section(self,p):
         key=p['key'];cat=str(p.get('category','')).upper()
         if key.startswith('esim:'):return 'ESIM GLOBAL' if any(t in str(p.get('subcategory','')).upper() for t in ('GLOBAL','INTERNACIONAL')) else 'COMPRA ESIM'
@@ -329,7 +348,8 @@ def attach(store):
     original_stock=store.qtd_estoque_para_produto
     original_campaign_stock=store.status_estoque_campanha
     store.qtd_estoque_para_produto=lambda p:(mirror.stock(p) or 0) if p and p['fonte']=='pixgo_mirror' else original_stock(p)
-    store.status_estoque_campanha=lambda p:mirror.stock(p) if p and p['fonte']=='pixgo_mirror' else None
+    store.estoque_obrigatorio=mirror.ad_key
+    store.status_estoque_campanha=lambda p:mirror.ad_stock(p) if p and p['fonte']=='pixgo_mirror' else None
     store.get_saldo=mirror.balance
     store.menu_cliente=lambda uid=None:mirror.markup(uid)
     original_send_ad=store.enviar_anuncio_produto

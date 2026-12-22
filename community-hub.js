@@ -189,6 +189,10 @@ function createHub(d){
  const m=await sock.sendMessage(row.destination,body.image?{image:fs.readFileSync(body.image),caption:text}:{text});if(!m?.key)throw Error('WhatsApp não retornou a referência da mensagem.');return {key:m.key};}
  // Hold old unsent Telegram sales until collect validates completion and rebuilds the body.
  async function flush(){const c=await config();for(const row of await d.all("SELECT * FROM community_outbox WHERE state IN ('pending','retry') AND (slot NOT IN ('tg_sales','tg_official') OR ref IS NOT NULL OR event_key LIKE 'ad:%' OR json_extract(body,'$.noticeVersion')=3 OR json_extract(body,'$.action')='delete') AND id NOT IN (SELECT id FROM community_retry WHERE due>?) ORDER BY attempts,id LIMIT 30",[Date.now()])){
+ if(row.event_key.startsWith('ad:') && d.adAllowed && !(await d.adAllowed(row.event_key))){
+   await d.run("UPDATE community_outbox SET state='removed',error='Anúncio sem estoque confirmado' WHERE id=? AND state IN ('pending','retry')",[row.id]);
+   continue;
+ }
  const deleting=JSON.parse(row.body).action==='delete';
  if(row.slot!=='tg_official'&&!(row.slot==='tg_sales'&&d.officialChannel&&c.officialSales)&&!c.enabled&&!row.event_key.startsWith('ad:')&&!row.ref&&!deleting)continue;
  if(row.slot==='tg_official'){

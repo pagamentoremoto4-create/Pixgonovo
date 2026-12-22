@@ -14,6 +14,16 @@ class MirrorTests(unittest.TestCase):
   self.calls=[];self.catalog=[dict(key='esim:7',name='TIM PRE',category='COMPRA ESIM',price=25,stock=8,callback='esim_7')]
   def req(method,path,body=None,params=None):self.calls.append((path,body));return dict(ok=True,products=self.catalog,balance=12,sales=[])
   self.m.request=req
+ def test_campaign_live_stock(self):
+  self.catalog.extend([dict(key='servico:8',name='Combo',category='Premium',price=25,stock=8),
+                       dict(key='servico:9',name='Manual',category='Serviços',price=25,stock=None)])
+  self.m.sync()
+  with store.db() as c:products=c.execute("SELECT * FROM produtos WHERE fonte='pixgo_mirror' ORDER BY id").fetchall()
+  self.m.request=lambda *args,**kwargs:dict(stock=0)
+  self.assertEqual(self.m.ad_stock(products[0]),0)
+  self.assertEqual(self.m.ad_stock(products[1]),0)
+  self.assertIsNone(self.m.ad_key(products[2]))
+  self.assertEqual(self.m.ad_stock(products[2]),1)
  def tearDown(self):store.DB,store.bot=self.old;self.tmp.cleanup()
  def call(self,data='mx_product_2',uid=101):return SimpleNamespace(from_user=SimpleNamespace(id=uid,first_name='Adriano',username=''),id='callback1',data=data,message=SimpleNamespace(message_id=7,chat=SimpleNamespace(id=uid,type='private')))
  def test_catalog_idempotence_and_wallet_isolation(self):

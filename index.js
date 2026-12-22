@@ -2660,6 +2660,7 @@ async function initDB() {
   await addColumnIfMissing('campanhas_anuncios', 'destino_clientes', 'INTEGER DEFAULT 1');
   await addColumnIfMissing('campanhas_anuncios', 'destino_grupo', 'INTEGER DEFAULT 0');
   await addColumnIfMissing('campanhas_anuncios', 'variar_texto', 'INTEGER DEFAULT 1');
+  await addColumnIfMissing('campanhas_anuncios','pausa_estoque','INTEGER NOT NULL DEFAULT 0');
   await addColumnIfMissing('campanhas_anuncios', 'parar_sem_estoque', 'INTEGER DEFAULT 1');
   await addColumnIfMissing('campanhas_anuncios', 'ciclos_enviados', 'INTEGER DEFAULT 0');
   // V108: Central única de anúncios (Grupos + Status + Telegram)
@@ -5138,6 +5139,13 @@ function caminhoImagemCampanha(imagemRel) {
   return path.join(PUBLIC_DIR, rel);
 }
 
+const adStock = require('./campaign-stock')({
+  get,all,run,getConfig,type:tipoCompraCampanha,product:id=>premium.product(id),
+  providers:{
+    GGSOMA:{readProduct:s=>ggsoma.readProduct(s),readCatalog:()=>ggsoma.readCatalog()},
+    RENQIS:{readProduct:s=>renqis.readProduct(s),readCatalog:()=>renqis.readCatalog()}
+  }
+});
 async function estoqueDisponivelCampanha(produtoId) {
   if (!produtoId) return null;
   const p = await get('SELECT id,nome_plano FROM esim_planos WHERE id=?', [produtoId]);
@@ -5154,6 +5162,7 @@ function mensagemCampanhaVariada(campanha) {
 }
 async function enviarCampanhaAnuncio(...args){return cuFX.run('anuncio',()=>cuOriginal_enviarCampanhaAnuncio(...args))}
 async function cuOriginal_enviarCampanhaAnuncio(campanha) {
+  await adStock.guard(campanha);
   const clientes = await all(`SELECT id,nome,whatsapp,jid,telegram_id FROM revendas WHERE status='ATIVA' ORDER BY id ASC`);
   const imagemPath = await imagemCampanhaCentralEnvio(campanha);
   const base = mensagemCampanhaVariada(campanha);
@@ -5171,6 +5180,7 @@ async function cuOriginal_enviarCampanhaAnuncio(campanha) {
         if (numero) {
           total++;
           const caption=ad?await textoCampanhaPorCanal(ad,'whatsapp'):texto;
+          await adStock.guard(campanha);
           const ok = imagemPath && fs.existsSync(imagemPath)
             ? await enviarImagemWhatsApp(numero, imagemPath, caption)
             : await enviarWhatsAppTexto(numero, caption);
@@ -5182,11 +5192,12 @@ async function cuOriginal_enviarCampanhaAnuncio(campanha) {
         total++;
         let ok = false;
         try {
+          await adStock.guard(campanha);
           const opts = await opcoesCompraTelegram(campanha);
           if (imagemPath && fs.existsSync(imagemPath)) await tgBot.sendPhoto(String(cliente.telegram_id), fs.createReadStream(imagemPath), { caption: texto, ...opts });
           else await tgBot.sendMessage(String(cliente.telegram_id), texto, opts);
           ok = true;
-        } catch (e) { console.log('⚠️ CAMPANHA TG:', e.message); }
+        } catch (e) {if(e.stockBlocked)throw e; console.log('⚠️ CAMPANHA TG:', e.message); }
         if (ok) enviadas++; else falhas++;
         await pausa(350);
       }
@@ -5198,11 +5209,12 @@ async function cuOriginal_enviarCampanhaAnuncio(campanha) {
     if (grupoId) {
       total++;
       try {
+        await adStock.guard(campanha);
         const opts = await opcoesCompraTelegram(campanha);
         if (imagemPath && fs.existsSync(imagemPath)) await tgBot.sendPhoto(String(grupoId), fs.createReadStream(imagemPath), { caption: texto, ...opts });
         else await tgBot.sendMessage(String(grupoId), texto, opts);
         enviadas++;
-      } catch (e) { falhas++; console.log('⚠️ CAMPANHA GRUPO/CANAL:', e.message); }
+      } catch (e) {if(e.stockBlocked)throw e; falhas++; console.log('⚠️ CAMPANHA GRUPO/CANAL:', e.message); }
     } else { total++; falhas++; }
   }
   await avancarFotoCampanha(campanha,enviadas);
@@ -5327,7 +5339,7 @@ async function textoCampanhaPorCanal(campanha,canal){
     if(tipo==='PREMIUM'&&ref){
       const p=await premium.product(ref);
       if(p?.ativo&&p.present){
-        const titulo=premium.customerTitle(p),qtd=premium.stock(p),preco=Number(p.preco_padrao||0);
+        const titulo=premium.customerTitle(p),qtd=campanha.liveStock??premium.stock(p),preco=Number(p.preco_padrao||0);
         texto+=`\n\n⭐ *${titulo}*\n💰 *${brl(preco)}*\n📦 *${qtd} ${qtd===1?'disponível':'disponíveis'}*`;
       }
     }
@@ -5347,11 +5359,12 @@ async function cuOriginal_enviarTelegramCentral(campanha, texto, imagemPath) {
   for(const r of clientes){
     total++;
     try{
+      await adStock.guard(campanha);
       const opts = await opcoesCompraTelegram(campanha);
       if(imagemPath) await announcementMedia.telegram(tgBot,String(r.telegram_id),imagemPath,{caption:texto,...opts});
       else await tgBot.sendMessage(String(r.telegram_id),texto,opts);
       enviadas++;
-    }catch(e){falhas++;console.log('⚠️ V108 TELEGRAM ANÚNCIO:',e.message);}
+    }catch(e){if(e.stockBlocked)throw e;falhas++;console.log('⚠️ V108 TELEGRAM ANÚNCIO:',e.message);}
     await dormir(250);
   }
   return {total,enviadas,falhas};
@@ -5363,6 +5376,7 @@ async function cuOriginal_enviarUmGrupoCentral(campanha, grupoId, texto, imagemP
   if(!sessao?.socket||!sessao.conectado) throw new Error('Nenhum WhatsApp habilitado para Anúncios em Grupos está conectado.');
   const imagemBuffer=imagemPath?fs.readFileSync(imagemPath):null;
   const fingerprint=crypto.createHash('sha256').update(texto).update(imagemBuffer||'').digest('hex');
+  await adStock.guard(campanha);
   await announcementGuard('wa:'+campanha.id+':'+String(grupoId)+':'+fingerprint,()=>announcementMedia.whatsapp(sessao.socket,String(grupoId),imagemBuffer?{image:imagemBuffer,caption:texto}:{text:texto}));
   return true;
 }
@@ -5371,12 +5385,12 @@ async function enviarExtrasRodadaCentral(campanha,texto,imagemPath){
   let total=0,enviadas=0,falhas=0; const detalhes=[];
   // V115: ordem fixa de cada rodada: 1) WhatsApp Status 2) Telegram 3) Grupos.
   if(Number(campanha.destino_status_whatsapp||0)===1){
-    try{const textoWa=await textoCampanhaPorCanal(campanha,'whatsapp');const r=await publicarStatusWhatsApp({texto:textoWa,imagemBuffer:imagemPath?fs.readFileSync(imagemPath):null});total+=r.enviados+r.falhas;enviadas+=r.enviados;falhas+=r.falhas;detalhes.push(`Status ${r.enviados} sessão(ões), audiência ${r.audiencia}`)}
-    catch(e){falhas++;detalhes.push(`Status: ${e.message}`)}
+    try{const textoWa=await textoCampanhaPorCanal(campanha,'whatsapp');const r=await publicarStatusWhatsApp({campanha,texto:textoWa,imagemBuffer:imagemPath?fs.readFileSync(imagemPath):null});total+=r.enviados+r.falhas;enviadas+=r.enviados;falhas+=r.falhas;detalhes.push(`Status ${r.enviados} sessão(ões), audiência ${r.audiencia}`)}
+    catch(e){if(e.stockBlocked)throw e;falhas++;detalhes.push(`Status: ${e.message}`)}
   }
   if(Number(campanha.destino_telegram_central||0)===1){
     try{const r=await enviarTelegramCentral(campanha,texto,imagemPath);total+=r.total;enviadas+=r.enviadas;falhas+=r.falhas;detalhes.push(`Telegram ${r.enviadas}/${r.total}`)}
-    catch(e){falhas++;detalhes.push(`Telegram: ${e.message}`)}
+    catch(e){if(e.stockBlocked)throw e;falhas++;detalhes.push(`Telegram: ${e.message}`)}
   }
 
   {const r=await communityHub.ads(campanha,await textoCampanhaPorCanal(campanha,'telegram'),imagemPath);detalhes.push(...r.detalhes);}
@@ -5399,12 +5413,13 @@ async function enviarGruposCentral(campanha,texto,imagemPath){
     try{
       if(i && ['ESIM','LEGACY_ESIM'].includes(tipoCompraCampanha(campanha)))texto=await textoCampanhaPorCanal(campanha,'whatsapp');
       await announcementMedia.whatsapp(sessao.socket,grupos[i],imagemBuffer?{image:imagemBuffer,caption:texto}:{text:texto}); enviadas++; }
-    catch(e){falhas++;console.log('❌ V112 GRUPO:',grupos[i],e.message);}
+    catch(e){if(e.stockBlocked)throw e;falhas++;console.log('❌ V112 GRUPO:',grupos[i],e.message);}
     if(i<grupos.length-1) await dormir(intervaloMinutos*60*1000);
   }
   return {total:grupos.length,enviadas,falhas};
 }
 async function enviarAnuncioCentral(campanha){
+  await adStock.guard(campanha);
   await consultaVipCampaign.decorate(campanha);
   await consultaVipAdverts.decorate(campanha);
   if(!campanha.proximo_envio&&!campanha.community_round)campanha={...campanha,community_round:campanha.ultimo_envio||'manual'};
@@ -5420,16 +5435,16 @@ async function enviarAnuncioCentral(campanha){
   }else{
   // V115: ordem fixa também no envio manual/imediato.
   if(Number(campanha.destino_status_whatsapp||0)===1){
-    try{const textoWa=await textoCampanhaPorCanal(campanha,'whatsapp');const r=await publicarStatusWhatsApp({texto:textoWa,imagemBuffer:imagemPath?fs.readFileSync(imagemPath):null});total+=r.enviados+r.falhas;enviadas+=r.enviados;falhas+=r.falhas;detalhes.push(`Status ${r.enviados} sessão(ões), audiência ${r.audiencia}`)}
-    catch(e){falhas++;detalhes.push(`Status: ${e.message}`)}
+    try{const textoWa=await textoCampanhaPorCanal(campanha,'whatsapp');const r=await publicarStatusWhatsApp({campanha,texto:textoWa,imagemBuffer:imagemPath?fs.readFileSync(imagemPath):null});total+=r.enviados+r.falhas;enviadas+=r.enviados;falhas+=r.falhas;detalhes.push(`Status ${r.enviados} sessão(ões), audiência ${r.audiencia}`)}
+    catch(e){if(e.stockBlocked)throw e;falhas++;detalhes.push(`Status: ${e.message}`)}
   }
   if(Number(campanha.destino_telegram_central||0)===1){
     try{const r=await enviarTelegramCentral(campanha,texto,imagemPath);total+=r.total;enviadas+=r.enviadas;falhas+=r.falhas;detalhes.push(`Telegram ${r.enviadas}/${r.total}`)}
-    catch(e){falhas++;detalhes.push(`Telegram: ${e.message}`)}
+    catch(e){if(e.stockBlocked)throw e;falhas++;detalhes.push(`Telegram: ${e.message}`)}
   }
   if(Number(campanha.destino_grupos_whatsapp||0)===1){
     try{const r=await enviarGruposCentral(campanha,texto,imagemPath);total+=r.total;enviadas+=r.enviadas;falhas+=r.falhas;detalhes.push(`Grupos ${r.enviadas}/${r.total}`)}
-    catch(e){falhas++;detalhes.push(`Grupos: ${e.message}`)}
+    catch(e){if(e.stockBlocked)throw e;falhas++;detalhes.push(`Grupos: ${e.message}`)}
   }
 
   {const r=await communityHub.ads(campanha,await textoCampanhaPorCanal(campanha,'telegram'),imagemPath);detalhes.push(...r.detalhes);}
@@ -5459,6 +5474,7 @@ async function processarAnunciosAutomaticos() {
   if (anunciosWorkerExecutando) return;
   anunciosWorkerExecutando = true;
   try {
+    await adStock.sweep().catch(e=>console.error('AD_STOCK audit failed',e.message));
     const campanhas = await all(`SELECT * FROM campanhas_anuncios
       WHERE ativo=1 AND proximo_envio IS NOT NULL AND datetime(proximo_envio) <= datetime('now')
       ORDER BY id ASC`);
@@ -5468,6 +5484,7 @@ async function processarAnunciosAutomaticos() {
       if(anunciosCentraisEmEnvio.has(campanha.id)) continue;
       anunciosCentraisEmEnvio.add(campanha.id);
       try {
+        await adStock.guard(campanha);
         const modo=String(campanha.modo_envio||'').toUpperCase();
         const texto=String(campanha.mensagem||'').trim();
         const imagemPath=await imagemCampanhaCentralEnvio(campanha);
@@ -5502,7 +5519,7 @@ async function processarAnunciosAutomaticos() {
           try{
             await enviarUmGrupoCentral(campanha,grupoId,texto,imagemPath);
             rodadaEnviadas++;
-          }catch(e){
+          }catch(e){if(e.stockBlocked)throw e;
             rodadaFalhas++;
             console.log('❌ V113 GRUPO:',grupoId,e.message);
           }
@@ -5546,6 +5563,7 @@ async function processarAnunciosAutomaticos() {
           await run(`UPDATE campanhas_anuncios SET ativo=0,ultimo_envio=CURRENT_TIMESTAMP,proximo_envio=NULL,total_envios=total_envios+1,ciclos_enviados=ciclos_enviados+1,ultima_enviadas=?,ultima_falhas=?,ultima_detalhes=?,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,[resultado.enviadas,resultado.falhas,resultado.detalhes,campanha.id]);
         }
       } catch (e) {
+        if(e.stockBlocked)continue;
         console.log('❌ V113 ANÚNCIO AUTOMÁTICO:', campanha.id, e.message);
         const horas=String(campanha.modo_envio||'').toUpperCase()==='RECORRENTE'?Math.max(1,Number(campanha.recorrencia_horas||24)):1;
         await run(`UPDATE campanhas_anuncios SET proximo_envio=datetime('now',?),ultima_falhas=ultima_falhas+1,ultima_detalhes=?,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,['+'+horas+' hours',String(e.message).slice(0,500),campanha.id]);
@@ -8836,15 +8854,15 @@ async function verCampanhaTG(chatId,id){
   const estoque=await estoqueDisponivelCampanha(c.produto_id);
   const destinos=[]; if(Number(c.destino_clientes??1))destinos.push('clientes privados'); if(Number(c.destino_grupo||0))destinos.push('grupo/canal');
   const canais=[]; if(Number(c.enviar_whatsapp||0))canais.push('WhatsApp'); if(Number(c.enviar_telegram||0))canais.push('Telegram');
-  const legenda=`📣 *CAMPANHA AUTOMÁTICA*\n\n📦 ${c.nome_plano||c.nome}\n📥 Estoque: ${estoque??'-'}\n⏱ Intervalo: ${c.intervalo_horas||2} hora(s)\n📍 Destino: ${destinos.join(' + ')||'nenhum'}\n📲 Canal: ${canais.join(' + ')||'nenhum'}\n🔄 Alternar texto: ${Number(c.variar_texto??1)?'sim':'não'}\n⛔ Parar sem estoque: ${Number(c.parar_sem_estoque??1)?'sim':'não'}\n📊 Status: ${c.ativo?'🟢 Ativa':'⏸️ Pausada'}\n📨 Ciclos enviados: ${c.ciclos_enviados||c.total_envios||0}\n🕒 Próximo: ${c.proximo_envio||'aguardando ativação'}`;
+  const legenda=`📣 *CAMPANHA AUTOMÁTICA*\n\n📦 ${c.nome_plano||c.nome}\n📥 Estoque: ${estoque??'-'}\n⏱ Intervalo: ${c.intervalo_horas||2} hora(s)\n📍 Destino: ${destinos.join(' + ')||'nenhum'}\n📲 Canal: ${canais.join(' + ')||'nenhum'}\n🔄 Alternar texto: ${Number(c.variar_texto??1)?'sim':'não'}\n⛔ Pausa por estoque obrigatória para eSIM e Premium\n📊 Status: ${c.ativo?'🟢 Ativa':'⏸️ Pausada'}\n📨 Ciclos enviados: ${c.ciclos_enviados||c.total_envios||0}\n🕒 Próximo: ${c.proximo_envio||'aguardando ativação'}`;
   const kb={inline_keyboard:[
     [{text:`${Number(c.destino_clientes??1)?'✅':'⬜'} 👥 Clientes`,callback_data:`admcamp_clientes_${id}`},{text:`${Number(c.destino_grupo||0)?'✅':'⬜'} 📡 Grupo/Canal`,callback_data:`admcamp_grupot_${id}`}],
     [{text:`${Number(c.enviar_whatsapp||0)?'✅':'⬜'} WhatsApp`,callback_data:`admcamp_wa_${id}`},{text:`${Number(c.enviar_telegram||0)?'✅':'⬜'} Telegram`,callback_data:`admcamp_tg_${id}`}],
     [{text:'⏱ 1h',callback_data:`admcamp_h_1_${id}`},{text:'⏱ 2h',callback_data:`admcamp_h_2_${id}`}],
     [{text:'⏱ 4h',callback_data:`admcamp_h_4_${id}`}],
     [{text:'⏱ 12h',callback_data:`admcamp_h_12_${id}`},{text:'⏱ 24h',callback_data:`admcamp_h_24_${id}`}],
-    [{text:`${Number(c.variar_texto??1)?'✅':'⬜'} 🔄 Alternar texto`,callback_data:`admcamp_var_${id}`},{text:`${Number(c.parar_sem_estoque??1)?'✅':'⬜'} ⛔ Parar zerado`,callback_data:`admcamp_stop_${id}`}],
-    [{text:c.ativo?'⏸️ Pausar':'▶️ Ativar',callback_data:`admcamp_toggle_${id}`}],
+    [{text:`${Number(c.variar_texto??1)?'✅':'⬜'} 🔄 Alternar texto`,callback_data:`admcamp_var_${id}`}],
+    [{text:c.pausa_estoque?'Manter pausado':c.ativo?'⏸️ Pausar':'▶️ Ativar',callback_data:`admcamp_toggle_${id}`}],
     [{text:'📤 Anunciar agora',callback_data:`admcamp_agora_${id}`}],
     [{text:'⬅️ Lista de campanhas',callback_data:'admin_campanhas'}]
   ]};
@@ -9202,7 +9220,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         if(data==='admcamp_grupo'){adminSessao.set(adminKey,{etapa:'camp_grupo'});await tgBot.sendMessage(chatId,'📡 Envie o ID do grupo/canal (ex.: -1001234567890 ou @canal). O bot precisa ser administrador no canal.');return;}
         m=data.match(/^admcamp_(clientes|grupot|var|stop|wa|tg)_(\d+)$/); if(m){const col={clientes:'destino_clientes',grupot:'destino_grupo',var:'variar_texto',stop:'parar_sem_estoque',wa:'enviar_whatsapp',tg:'enviar_telegram'}[m[1]],id=Number(m[2]);const c=await get(`SELECT ${col} valor FROM campanhas_anuncios WHERE id=?`,[id]);await run(`UPDATE campanhas_anuncios SET ${col}=? WHERE id=?`,[Number(c?.valor||0)?0:1,id]);return verCampanhaTG(chatId,id);}
         m=data.match(/^admcamp_h_(1|2|4|12|24)_(\d+)$/); if(m){const h=Number(m[1]),id=Number(m[2]);await run(`UPDATE campanhas_anuncios SET intervalo_horas=?,proximo_envio=CASE WHEN ativo=1 THEN datetime('now',?) ELSE proximo_envio END WHERE id=?`,[h,`+${h} hours`,id]);return verCampanhaTG(chatId,id);}
-        m=data.match(/^admcamp_agora_(\d+)$/); if(m){const c=await get('SELECT * FROM campanhas_anuncios WHERE id=?',[Number(m[1])]);if(!c)return tgBot.sendMessage(chatId,'❌ Campanha não encontrada.');const est=await estoqueDisponivelCampanha(c.produto_id);if(est!==null&&est<=0&&Number(c.parar_sem_estoque??1))return tgBot.sendMessage(chatId,'⛔ Estoque zerado. A campanha não foi enviada.');await tgBot.sendMessage(chatId,'⏳ Enviando campanha...');const r=await enviarCampanhaAnuncio(c);await run('UPDATE campanhas_anuncios SET ultimo_envio=CURRENT_TIMESTAMP,total_envios=total_envios+1,ciclos_enviados=ciclos_enviados+1,ultima_enviadas=?,ultima_falhas=? WHERE id=?',[r.enviadas,r.falhas,c.id]);await tgBot.sendMessage(chatId,`✅ Envio concluído: ${r.enviadas}/${r.total}. Falhas: ${r.falhas}.`);return;}
+        m=data.match(/^admcamp_agora_(\d+)$/); if(m){const c=await get('SELECT * FROM campanhas_anuncios WHERE id=?',[Number(m[1])]);if(!c)return tgBot.sendMessage(chatId,'❌ Campanha não encontrada.');try{await adStock.guard(c)}catch{return tgBot.sendMessage(chatId,'⛔ Estoque não confirmado. A campanha não foi enviada.');}await tgBot.sendMessage(chatId,'⏳ Enviando campanha...');const r=await enviarCampanhaAnuncio(c);await run('UPDATE campanhas_anuncios SET ultimo_envio=CURRENT_TIMESTAMP,total_envios=total_envios+1,ciclos_enviados=ciclos_enviados+1,ultima_enviadas=?,ultima_falhas=? WHERE id=?',[r.enviadas,r.falhas,c.id]);await tgBot.sendMessage(chatId,`✅ Envio concluído: ${r.enviadas}/${r.total}. Falhas: ${r.falhas}.`);return;}
         if(data==='admin_layout_tg'){await menuLayoutTelegramAdmin(chatId);return;}
         let lm=data.match(/^admlay_cat_(home|esim|servicos|premium)$/);if(lm){await editarVisualCategoria(chatId,lm[1]);return;}
         if(data==='admlay_home'){await editarVisualCategoria(chatId,'home');return;}
@@ -9266,7 +9284,7 @@ Digite /menu para solicitar serviços pelo Telegram.`);
         z=data.match(/^admban_del_(\d+)$/);if(z){await run('DELETE FROM banners_catalogo WHERE id=?',[Number(z[1])]);return menuBannersTG(chatId);}
         z=data.match(/^admban_send_(\d+)$/);if(z){const b=await get('SELECT * FROM banners_catalogo WHERE id=?',[Number(z[1])]);await tgBot.sendMessage(chatId,'⏳ Enviando banner...');const r=await transmitirTodosTG(b.legenda||b.nome,b.imagem);return tgBot.sendMessage(chatId,`✅ Enviadas: ${r.enviadas}. Falhas: ${r.falhas}.`);}
         z=data.match(/^admcamp_ver_(\d+)$/);if(z){await verCampanhaTG(chatId,Number(z[1]));return;}
-        z=data.match(/^admcamp_toggle_(\d+)$/);if(z){const c=await get('SELECT * FROM campanhas_anuncios WHERE id=?',[Number(z[1])]);if(!c?.ativo&&!Number(c?.destino_clientes??1)&&!Number(c?.destino_grupo||0))return tgBot.sendMessage(chatId,'❌ Selecione pelo menos um destino: Clientes ou Grupo/Canal.');if(!c?.ativo&&!Number(c?.enviar_whatsapp||0)&&!Number(c?.enviar_telegram||0))return tgBot.sendMessage(chatId,'❌ Selecione pelo menos um canal: WhatsApp ou Telegram.');await run('UPDATE campanhas_anuncios SET ativo=?,proximo_envio=CASE WHEN ?=1 THEN CURRENT_TIMESTAMP ELSE proximo_envio END WHERE id=?',[c?.ativo?0:1,c?.ativo?0:1,Number(z[1])]);return verCampanhaTG(chatId,Number(z[1]));}
+        z=data.match(/^admcamp_toggle_(\d+)$/);if(z){const c=await get('SELECT * FROM campanhas_anuncios WHERE id=?',[Number(z[1])]);if(!c?.ativo&&!Number(c?.destino_clientes??1)&&!Number(c?.destino_grupo||0))return tgBot.sendMessage(chatId,'❌ Selecione pelo menos um destino: Clientes ou Grupo/Canal.');if(!c?.ativo&&!Number(c?.enviar_whatsapp||0)&&!Number(c?.enviar_telegram||0))return tgBot.sendMessage(chatId,'❌ Selecione pelo menos um canal: WhatsApp ou Telegram.');await run('UPDATE campanhas_anuncios SET pausa_estoque=0,ativo=?,proximo_envio=CASE WHEN ?=1 THEN CURRENT_TIMESTAMP ELSE proximo_envio END WHERE id=?',[(c?.ativo||c?.pausa_estoque)?0:1,(c?.ativo||c?.pausa_estoque)?0:1,Number(z[1])]);return verCampanhaTG(chatId,Number(z[1]));}
         z=data.match(/^admcamp_int_(\d+)$/);if(z){adminSessao.set(adminKey,{etapa:'camp_intervalo',id:Number(z[1])});await tgBot.sendMessage(chatId,'Digite o intervalo em horas (ex.: 2):');return;}
         z=data.match(/^admcamp_del_(\d+)$/);if(z){await run('DELETE FROM campanhas_anuncios WHERE id=?',[Number(z[1])]);return enviarMenuCampanhasTelegram(chatId);}
         await responderBotaoAdminTelegram(chatId, data);
@@ -12278,7 +12296,7 @@ async function destinatariosStatusConhecidos() {
   return Array.from(jids);
 }
 
-async function publicarStatusWhatsApp({ texto='', imagemBuffer=null }) {
+async function publicarStatusWhatsApp({ campanha=null, texto='', imagemBuffer=null }) {
   if(imagemBuffer)imagemBuffer=await announcementMedia.prepare(imagemBuffer);
   const sessoes = await obterSessoesStatusConectadas();
   if (!sessoes.length) throw new Error('Nenhum WhatsApp com a função Anúncios no Status está conectado.');
@@ -12286,6 +12304,7 @@ async function publicarStatusWhatsApp({ texto='', imagemBuffer=null }) {
   if (!statusJidList.length) throw new Error('Não há clientes com WhatsApp cadastrado para compor a audiência do Status.');
   let enviados=0, falhas=0;
   for (const sessao of sessoes) {
+    if(campanha)await adStock.guard(campanha);
     try {
       const conteudo = imagemBuffer ? { image: imagemBuffer, caption: String(texto || '') } : { text: String(texto || '') };
       await sessao.socket.sendMessage('status@broadcast', conteudo, { broadcast: true, statusJidList });
@@ -14439,7 +14458,7 @@ function consultaLoginStatus(){
 app.use('/admin', basicAuth);
 const menuEditor=require('./menu-editor')({admin:ADMIN_TELEGRAM_ID,bot:()=>tgBot,getConfig,setConfig})
 menuEditor.mount(app,page)
-integratedTelegram=createIntegratedTelegram({run,get,all,filename:DB_PATH,dataDir:DATA_DIR,codeDir:__dirname,port:PORT,TelegramBot,primaryToken:TELEGRAM_BOT_TOKEN,getConfig,setConfig,encrypt:dhruEncrypt,decrypt:dhruDecrypt,publicUrl:()=>BASE_URL||process.env.RENDER_EXTERNAL_URL||'',ensureCustomer:mirrorEnsureCustomer,catalog:mirrorCatalog,sales:mirrorSales,message:processarMensagemTelegram,decorateMessage:(chat,text)=>telegramClickMenu.decorate(chat,text),subscribe:mirrorSubscribe,open:mirrorOpenProduct});
+integratedTelegram=createIntegratedTelegram({run,get,all,filename:DB_PATH,dataDir:DATA_DIR,codeDir:__dirname,port:PORT,TelegramBot,primaryToken:TELEGRAM_BOT_TOKEN,getConfig,setConfig,encrypt:dhruEncrypt,decrypt:dhruDecrypt,publicUrl:()=>BASE_URL||process.env.RENDER_EXTERNAL_URL||'',ensureCustomer:mirrorEnsureCustomer,catalog:mirrorCatalog,adStock:key=>adStock.mirror(key),sales:mirrorSales,message:processarMensagemTelegram,decorateMessage:(chat,text)=>telegramClickMenu.decorate(chat,text),subscribe:mirrorSubscribe,open:mirrorOpenProduct});
 integratedTelegram.mountApi(app);
 const mirrorUploadDir=path.join(DATA_DIR,'integrated-imports');fs.mkdirSync(mirrorUploadDir,{recursive:true});
 mountIntegratedAdmin(app,{run,get,all,page,getConfig,basicAuth,upload:multer({dest:mirrorUploadDir,limits:{fileSize:32*1024*1024}}),importStock:mirrorImportStock},integratedTelegram);
@@ -14496,6 +14515,7 @@ const whatsAppUiTest=createWhatsAppUiTest({run,get,all,html:safeHtml,qrBuffer:co
 whatsAppUiTest.mount(app,page);
 const customerBilling=createCustomerBilling({run,get,all,filename:DB_PATH,legacyMode:modalidadeServicoRevenda,esimMode:modalidadeEsimRevenda,html:safeHtml,brl});
 const communityHub=createHub({
+ adAllowed:key=>adStock.queued(key),
  smsPublicOffer:async r=>(await heroCommerce.list(r.service)).find(x=>String(x.country)===String(r.country)),
  officialChannel:require('./official-channel').id,run,get,all,adminId:ADMIN_TELEGRAM_ID,bot:()=>cuFX.hub(tgBot),
  socket:async()=> (await sessaoParaAnuncios())?.socket||null,groups:listarGruposAnuncios,
@@ -15578,7 +15598,7 @@ app.get('/admin/anuncios', async (req, res) => {
     const estado=Number(c.ativo)?(modo==='RECORRENTE'?'🟢 ATIVO':'🕒 AGENDADO'):'⏸️ PAUSADO/RASCUNHO';
     const foto=fotoAtualCampanha(c),quantidadeFotos=fotosCampanhaCentral(c).length;
     const img=foto?`<img src="/admin/anuncios/${c.id}/imagem/${foto.numero}" alt="Foto ${foto.numero} do anúncio" style="width:100%;max-width:280px;max-height:190px;object-fit:cover;border-radius:14px;margin:8px 0"><p class="muted">${quantidadeFotos} foto(s) · próxima: foto ${foto.numero}</p>`:'';
-    return `<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:start"><h2>${Number(c.favorito)?'📌 ':''}${safeHtml(c.nome)}</h2><span class="pill">${estado}</span></div>${img}<p>${safeHtml(String(c.mensagem||'')).replace(/\n/g,'<br>')}</p><p><b>${canais}</b>${(c.compra_tipo||c.produto_id||c.servico_id_compra)?`<br><span class="pill">🛒 COMPRA DIRETA → ${safeHtml(c.compra_tipo==='CONSULTAVIP'?'ConsultaVIP':c.compra_tipo==='PREMIUM'?'Assinatura Premium':c.compra_tipo==='SERVICO'?'Serviço':c.compra_tipo==='ESIM'?'Produto/eSIM':c.servico_id_compra?'Serviço':'Produto/eSIM')}</span>`:''}</p><p class="muted">Modo: ${safeHtml(modo)}${Number(c.destino_grupos_whatsapp)?` · ⏱️ ${Math.max(1,Number(c.intervalo_grupos_minutos||5))} min entre grupos`:''}${modo==='RECORRENTE'?` · 🔄 repete ${Math.max(1,Number(c.recorrencia_horas||24))}h após terminar a rodada`:''}${Number(c.destino_grupos_whatsapp)&&Number(c.grupo_indice_atual||0)>0?` · 📍 próximo grupo ${Number(c.grupo_indice_atual)+1}`:''}${c.proximo_envio?` · Próximo: ${dateBR(c.proximo_envio)}`:''}<br>Último: ${dateBR(c.ultimo_envio)} · ✅ ${Number(c.ultima_enviadas||0)} · ❌ ${Number(c.ultima_falhas||0)}<br>${safeHtml(c.ultima_detalhes||'')}</p><div class="actions"><a class="btn" href="/admin/anuncios/${c.id}/editar">✏️ Editar</a><form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/agora"><button class="btn green" onclick="return confirm('Enviar agora para os canais selecionados?')">▶️ Enviar agora</button></form>${['AGENDADO','RECORRENTE'].includes(modo)?`<form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/toggle"><button class="btn orange">${Number(c.ativo)?'⏸️ Pausar':'▶️ Ativar'}</button></form>`:''}<form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/duplicar"><button class="btn">📋 Duplicar</button></form><form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/favorito"><button class="btn">${Number(c.favorito)?'☆ Desafixar':'📌 Fixar'}</button></form><form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/apagar"><button class="btn red" onclick="return confirm('Apagar este anúncio?')">🗑️ Apagar</button></form></div></div>`;
+    return `<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:start"><h2>${Number(c.favorito)?'📌 ':''}${safeHtml(c.nome)}</h2><span class="pill">${estado}</span></div>${img}<p>${safeHtml(String(c.mensagem||'')).replace(/\n/g,'<br>')}</p><p><b>${canais}</b>${(c.compra_tipo||c.produto_id||c.servico_id_compra)?`<br><span class="pill">🛒 COMPRA DIRETA → ${safeHtml(c.compra_tipo==='CONSULTAVIP'?'ConsultaVIP':c.compra_tipo==='PREMIUM'?'Assinatura Premium':c.compra_tipo==='SERVICO'?'Serviço':c.compra_tipo==='ESIM'?'Produto/eSIM':c.servico_id_compra?'Serviço':'Produto/eSIM')}</span>`:''}</p><p class="muted">Modo: ${safeHtml(modo)}${Number(c.destino_grupos_whatsapp)?` · ⏱️ ${Math.max(1,Number(c.intervalo_grupos_minutos||5))} min entre grupos`:''}${modo==='RECORRENTE'?` · 🔄 repete ${Math.max(1,Number(c.recorrencia_horas||24))}h após terminar a rodada`:''}${Number(c.destino_grupos_whatsapp)&&Number(c.grupo_indice_atual||0)>0?` · 📍 próximo grupo ${Number(c.grupo_indice_atual)+1}`:''}${c.proximo_envio?` · Próximo: ${dateBR(c.proximo_envio)}`:''}<br>Último: ${dateBR(c.ultimo_envio)} · ✅ ${Number(c.ultima_enviadas||0)} · ❌ ${Number(c.ultima_falhas||0)}<br>${safeHtml(c.ultima_detalhes||'')}</p><div class="actions"><a class="btn" href="/admin/anuncios/${c.id}/editar">✏️ Editar</a><form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/agora"><button class="btn green" onclick="return confirm('Enviar agora para os canais selecionados?')">▶️ Enviar agora</button></form>${['AGENDADO','RECORRENTE'].includes(modo)?`<form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/toggle"><button class="btn orange">${c.pausa_estoque?'Manter pausado':Number(c.ativo)?'⏸️ Pausar':'▶️ Ativar'}</button></form>`:''}<form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/duplicar"><button class="btn">📋 Duplicar</button></form><form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/favorito"><button class="btn">${Number(c.favorito)?'☆ Desafixar':'📌 Fixar'}</button></form><form class="forms-inline" method="post" action="/admin/anuncios/${c.id}/apagar"><button class="btn red" onclick="return confirm('Apagar este anúncio?')">🗑️ Apagar</button></form></div></div>`;
   }).join('')||'<div class="card"><p class="muted">Nenhum anúncio cadastrado.</p></div>';
   const hist=historico.map(h=>`<tr><td>${dateBR(h.criado_em)}</td><td>${safeHtml(h.nome||'-')}</td><td>${safeHtml(h.canais||'-')}</td><td>${h.enviadas||0}/${h.total||0}</td><td>${h.falhas||0}</td><td>${safeHtml(h.status||'-')}</td></tr>`).join('')||'<tr><td colspan="6">Sem envios registrados.</td></tr>';
   const body=`<div class="topbar"><div><h1>📣 Central de Anúncios</h1><p><a class="btn" href="/admin/anuncios/canal-oficial">📢 Convites ao canal oficial · Telegram</a></p><p><a class="btn green" href="/admin/consultavip/anuncios">🔎 ConsultaVIP • 5 fotos, textos e destinos</a></p><p class="muted">Crie uma vez e escolha os canais. Ordem fixa quando houver mais de um: 1º WhatsApp Status → 2º Telegram → 3º WhatsApp Grupos.</p></div></div>${erroGrupos?`<div class="card"><p style="color:#f59e0b">⚠️ Grupos: ${safeHtml(erroGrupos)}</p></div>`:''}<div class="card"><h2>➕ Criar anúncio</h2><form method="post" enctype="multipart/form-data" action="/admin/anuncios"><label>Nome</label><input name="nome" required maxlength="120" placeholder="Ex.: Promoção eSIM"><label>Mensagem</label><textarea name="mensagem" rows="8" maxlength="4000" required></textarea>${abasFotosAnuncio()}<h3>Destinos</h3><div class="grid"><label><input type="checkbox" name="community_tg_ads" value="1"> 📣 Canal Telegram adicional</label><p>Central de Avisos e Canal Oficial recebem os anúncios automaticamente.</p><br><label><input type="checkbox" name="community_wa_ads" value="1"> 📣 Canal WhatsApp de anúncios</label><br><a href="/admin/comunidade">Configurar canais e vendas</a><label><input type="checkbox" name="canal_grupos" value="1"> 👥 WhatsApp Grupos</label><label><input type="checkbox" name="canal_status" value="1"> 🟢 WhatsApp Status</label><label><input type="checkbox" name="canal_telegram" value="1"> ✈️ Telegram</label></div><div class="card" style="margin-top:12px"><h3>🛒 Compra direta por canal</h3><label>O que este anúncio vende?</label><select name="compra_destino">${compraOpts}</select><p class="muted">Opcional. Telegram abre o destino dentro do Telegram; WhatsApp recebe o link direto correspondente. ConsultaVIP usa o 2º bot no Telegram e o ConsultaVIP privado no WhatsApp.</p></div><div id="grupoBox" class="card" style="margin-top:12px"><h3>👥 Programação dos grupos</h3><label><input type="checkbox" id="todosGrupos" onchange="document.querySelectorAll('[name=grupos]').forEach(x=>x.checked=this.checked)"> Selecionar todos os grupos</label><div style="max-height:260px;overflow:auto">${checks}</div><label>⏱️ Minutos entre um grupo e outro</label><input type="number" name="intervalo_grupos_minutos" min="1" max="1440" value="5" required><p class="muted">Ex.: 5 = envia no primeiro grupo, espera 5 minutos e envia no próximo.</p></div><h3>Quando enviar</h3><select name="modo_envio" id="modoEnvio"><option value="RASCUNHO">Salvar como rascunho</option><option value="AGORA">Enviar agora</option><option value="AGENDADO">Agendar data e hora</option><option value="RECORRENTE">Recorrente</option></select><div id="agendaBox" style="display:none"><label>Data e hora</label><input type="datetime-local" name="data_agendada"></div><div id="recBox" style="display:none"><label>🔄 Repetir a campanha a cada quantas horas?</label><input type="number" name="recorrencia_horas" min="1" max="8760" value="6"><p class="muted">A contagem começa depois que terminar de enviar para todos os grupos selecionados.</p></div><br><button type="button" class="btn" id="previewBtn">👁️ Pré-visualizar</button> <button class="btn green">💾 Salvar anúncio</button><div id="previewAd" class="card" style="display:none;margin-top:12px"></div></form></div><h2>📌 Anúncios criados</h2><div class="grid">${cards}</div><h2>🕘 Histórico de envios</h2><div class="card" style="overflow:auto"><table><tr><th>Data</th><th>Anúncio</th><th>Canais</th><th>Enviados</th><th>Falhas</th><th>Status</th></tr>${hist}</table></div><script>(()=>{const m=document.getElementById('modoEnvio'),a=document.getElementById('agendaBox'),r=document.getElementById('recBox');function u(){a.style.display=m.value==='AGENDADO'?'block':'none';r.style.display=m.value==='RECORRENTE'?'block':'none'}m.addEventListener('change',u);u();document.getElementById('previewBtn').addEventListener('click',()=>{const f=m.closest('form'),p=document.getElementById('previewAd');const canais=[f.canal_grupos.checked?'👥 Grupos':'',f.canal_status.checked?'🟢 Status':'',f.canal_telegram.checked?'✈️ Telegram':''].filter(Boolean).join(' • ');p.innerHTML='<h3>'+((f.nome.value||'Sem nome').replace(/[<>]/g,''))+'</h3><p>'+((f.mensagem.value||'').replace(/[<>]/g,'').replace(/\\n/g,'<br>'))+'</p><p><b>'+canais+'</b></p>';p.style.display='block'});})();</script>${SCRIPT_ABAS_FOTOS_ANUNCIO}`;
@@ -15656,12 +15676,12 @@ app.post('/admin/anuncios/:id/editar',uploadFotosAnuncio,async(req,res)=>{
   const intervaloGruposMinutos=Math.max(1,Math.min(1440,Number(req.body.intervalo_grupos_minutos||5)));
   const intervaloSegundos=intervaloGruposMinutos*60;
   let prox=null,ativo=0;if(modo==='AGENDADO'){const d=new Date(req.body.data_agendada||'');prox=!Number.isNaN(d.getTime())?d.toISOString():c.proximo_envio;ativo=prox?1:0;}if(modo==='RECORRENTE'){prox=c.proximo_envio||new Date(Date.now()+60000).toISOString();ativo=1;}
-  await run(`UPDATE campanhas_anuncios SET nome=?,mensagem=?,imagem=?,imagem_2=?,imagem_3=?,imagem_4=?,imagem_5=?,foto_indice_atual=?,produto_id=?,servico_id_compra=?,compra_tipo=?,compra_ref=?,destino_grupos_whatsapp=?,destino_status_whatsapp=?,destino_telegram_central=?,grupos_json=?,intervalo_min=?,intervalo_max=?,intervalo_grupos_minutos=?,modo_envio=?,recorrencia_horas=?,ativo=?,proximo_envio=?,grupo_indice_atual=0,rodada_enviadas=0,rodada_falhas=0,rodada_extras_enviados=0,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,[String(req.body.nome||'').trim(),String(req.body.mensagem||'').trim(),...fotos,mudouFoto?0:Number(c.foto_indice_atual||0),produtoId,servicoId,compraTipo,compraRef,req.body.canal_grupos?1:0,req.body.canal_status?1:0,req.body.canal_telegram?1:0,JSON.stringify(grupos),intervaloSegundos,intervaloSegundos,intervaloGruposMinutos,modo,rec,ativo,prox,c.id]);
+  await run(`UPDATE campanhas_anuncios SET pausa_estoque=0,nome=?,mensagem=?,imagem=?,imagem_2=?,imagem_3=?,imagem_4=?,imagem_5=?,foto_indice_atual=?,produto_id=?,servico_id_compra=?,compra_tipo=?,compra_ref=?,destino_grupos_whatsapp=?,destino_status_whatsapp=?,destino_telegram_central=?,grupos_json=?,intervalo_min=?,intervalo_max=?,intervalo_grupos_minutos=?,modo_envio=?,recorrencia_horas=?,ativo=?,proximo_envio=?,grupo_indice_atual=0,rodada_enviadas=0,rodada_falhas=0,rodada_extras_enviados=0,atualizado_em=CURRENT_TIMESTAMP WHERE id=?`,[String(req.body.nome||'').trim(),String(req.body.mensagem||'').trim(),...fotos,mudouFoto?0:Number(c.foto_indice_atual||0),produtoId,servicoId,compraTipo,compraRef,req.body.canal_grupos?1:0,req.body.canal_status?1:0,req.body.canal_telegram?1:0,JSON.stringify(grupos),intervaloSegundos,intervaloSegundos,intervaloGruposMinutos,modo,rec,ativo,prox,c.id]);
   await run('UPDATE campanhas_anuncios SET community_tg_ads=?,community_wa_ads=? WHERE id=?',[req.body.community_tg_ads?1:0,req.body.community_wa_ads?1:0,c.id]);
   for(const antigo of new Set(antigos.filter((f,indice)=>f && f!==fotos[indice]))) await apagarFotoAnuncioSemUso(antigo);
   res.redirect('/admin/anuncios');
 });
-app.post('/admin/anuncios/:id/toggle',async(req,res)=>{const c=await get('SELECT * FROM campanhas_anuncios WHERE id=?',[req.params.id]);if(c){const novo=Number(c.ativo)?0:1;let prox=c.proximo_envio;if(novo&&!prox)prox=new Date(Date.now()+60000).toISOString();await run('UPDATE campanhas_anuncios SET ativo=?,proximo_envio=?,grupo_indice_atual=CASE WHEN ?=1 THEN 0 ELSE grupo_indice_atual END,rodada_enviadas=CASE WHEN ?=1 THEN 0 ELSE rodada_enviadas END,rodada_falhas=CASE WHEN ?=1 THEN 0 ELSE rodada_falhas END,rodada_extras_enviados=CASE WHEN ?=1 THEN 0 ELSE rodada_extras_enviados END,atualizado_em=CURRENT_TIMESTAMP WHERE id=?',[novo,prox,novo,novo,novo,novo,c.id]);}res.redirect('/admin/anuncios');});
+app.post('/admin/anuncios/:id/toggle',async(req,res)=>{const c=await get('SELECT * FROM campanhas_anuncios WHERE id=?',[req.params.id]);if(c){const novo=Number(c.ativo)||c.pausa_estoque?0:1;let prox=c.proximo_envio;if(novo&&!prox)prox=new Date(Date.now()+60000).toISOString();await run('UPDATE campanhas_anuncios SET pausa_estoque=0,ativo=?,proximo_envio=?,grupo_indice_atual=CASE WHEN ?=1 THEN 0 ELSE grupo_indice_atual END,rodada_enviadas=CASE WHEN ?=1 THEN 0 ELSE rodada_enviadas END,rodada_falhas=CASE WHEN ?=1 THEN 0 ELSE rodada_falhas END,rodada_extras_enviados=CASE WHEN ?=1 THEN 0 ELSE rodada_extras_enviados END,atualizado_em=CURRENT_TIMESTAMP WHERE id=?',[novo,prox,novo,novo,novo,novo,c.id]);}res.redirect('/admin/anuncios');});
 app.post('/admin/anuncios/:id/agora',async(req,res)=>{
   const c=await get('SELECT * FROM campanhas_anuncios WHERE id=?',[req.params.id]);
   if(!c)return res.redirect('/admin/anuncios');

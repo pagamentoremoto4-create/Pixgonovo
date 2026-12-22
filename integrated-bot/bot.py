@@ -3009,6 +3009,9 @@ def enviar_anuncio_destino(chat_id, produto, texto, kb):
         bot.send_message(chat_id, texto, parse_mode="Markdown", reply_markup=kb)
 
 
+def estoque_obrigatorio(produto):
+    return False
+
 def enviar_anuncio_produto(produto_id):
     conn = db()
     produto = conn.execute("SELECT * FROM produtos WHERE id=? AND ativo=1", (produto_id,)).fetchone()
@@ -3016,8 +3019,15 @@ def enviar_anuncio_produto(produto_id):
     conn.close()
     if not produto:
         return False, "Produto não encontrado ou inativo"
-    qtd = estoque_disponivel_produto(produto_id)
-    if produto['entrega_tipo'] == 'automatico' and qtd <= 0:
+    obrigatorio = estoque_obrigatorio(produto)
+    def saldo():
+        n = status_estoque_campanha(produto) or 0
+        if n <= 0:
+            with db() as c:
+                c.execute("UPDATE campanhas_anuncio SET ativo=0, pausada_por_estoque=1 WHERE ativo=1 AND produto_id=?", (produto_id,))
+        return n
+    qtd = saldo() if obrigatorio else estoque_disponivel_produto(produto_id)
+    if (obrigatorio or produto['entrega_tipo'] == 'automatico') and qtd <= 0:
         return False, "Estoque zerado"
 
     enviados_anteriores = int(camp['enviados'] or 0) if camp else 0
@@ -3044,6 +3054,7 @@ def enviar_anuncio_produto(produto_id):
         conn = db(); users = conn.execute("SELECT user_id FROM usuarios").fetchall(); conn.close()
         for u in users:
             try:
+                if obrigatorio and saldo() <= 0:return False, 'Estoque indisponível'
                 enviar_anuncio_destino(u['user_id'], produto, texto, kb)
                 ok += 1
                 time.sleep(0.04)
@@ -3220,7 +3231,7 @@ def anuncios_automaticos_worker():
                 pausada_auto = bool(camp['pausada_por_estoque'])
                 ativa = bool(camp['ativo'])
 
-                if qtd_status <= 0 and bool(camp['parar_sem_estoque']):
+                if qtd_status <= 0 and (estoque_obrigatorio(produto) or bool(camp['parar_sem_estoque'])):
                     if ativa:
                         conn=db(); conn.execute(
                             "UPDATE campanhas_anuncio SET ativo=0, pausada_por_estoque=1 WHERE produto_id=?", (pid,)
