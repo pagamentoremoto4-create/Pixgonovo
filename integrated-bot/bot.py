@@ -2974,6 +2974,10 @@ def texto_anuncio_produto(produto, qtd, variante=0):
         "✅ Compra rápida e entrega pelo próprio bot!",
         "📲 Abra o bot e receba seu eSIM automaticamente!",
     ]
+    if str(estoque_obrigatorio(produto)).startswith('servico:'):
+        titulos[1] = "🚀 *ASSINATURA PREMIUM*"
+        titulos[3] = "⭐ *OFERTA PREMIUM*"
+        chamadas[3] = "📲 Abra o bot para comprar!"
     idx = int(variante or 0) % len(titulos)
     partes = [titulos[idx], "━━━━━━━━━━━━━━", f"📦 *{produto['nome']}*"]
     if descricao:
@@ -3021,12 +3025,14 @@ def enviar_anuncio_produto(produto_id):
         return False, "Produto não encontrado ou inativo"
     obrigatorio = estoque_obrigatorio(produto)
     def saldo():
-        n = status_estoque_campanha(produto) or 0
+        n = status_estoque_campanha(produto)
+        if n is None:return None
         if n <= 0:
             with db() as c:
                 c.execute("UPDATE campanhas_anuncio SET ativo=0, pausada_por_estoque=1 WHERE ativo=1 AND produto_id=?", (produto_id,))
         return n
     qtd = saldo() if obrigatorio else estoque_disponivel_produto(produto_id)
+    if obrigatorio and qtd is None:return False, 'Estoque não confirmado. Envio adiado.'
     if (obrigatorio or produto['entrega_tipo'] == 'automatico') and qtd <= 0:
         return False, "Estoque zerado"
 
@@ -3054,7 +3060,7 @@ def enviar_anuncio_produto(produto_id):
         conn = db(); users = conn.execute("SELECT user_id FROM usuarios").fetchall(); conn.close()
         for u in users:
             try:
-                if obrigatorio and saldo() <= 0:return False, 'Estoque indisponível'
+                if obrigatorio and not saldo():return ok > 0, f'{ok} envio(s). Rodada interrompida por indisponibilidade.'
                 enviar_anuncio_destino(u['user_id'], produto, texto, kb)
                 ok += 1
                 time.sleep(0.04)
@@ -3119,6 +3125,8 @@ def detalhe_anuncio_auto(chat_id, produto_id):
            types.InlineKeyboardButton("⏱ 24h", callback_data=f"autoad_int24_{produto_id}"))
     kb.add(types.InlineKeyboardButton(('✅ ' if variar else '')+'🔄 Alternar texto', callback_data=f"autoad_variar_{produto_id}"),
            types.InlineKeyboardButton(('✅ ' if parar else '')+'⛔ Parar zerado', callback_data=f"autoad_parar_{produto_id}"))
+    if camp and camp['pausada_por_estoque']:
+        kb.add(types.InlineKeyboardButton("Manter pausado", callback_data=f"autoad_pausar_{produto_id}"))
     if ativo: kb.add(types.InlineKeyboardButton("⏸ Pausar", callback_data=f"autoad_pausar_{produto_id}"))
     else: kb.add(types.InlineKeyboardButton("▶️ Ativar", callback_data=f"autoad_ativar_{produto_id}"))
     kb.add(types.InlineKeyboardButton("📷 Adicionar / trocar foto",callback_data=f"autoad_foto_{produto_id}"),types.InlineKeyboardButton("📝 Editar legenda",callback_data=f"autoad_legenda_{produto_id}"))
@@ -3201,6 +3209,17 @@ def configurar_destino_anuncios(msg):
     menu_anuncios_auto(msg.chat.id)
 
 
+def estoque_estavel(contagens, pid, quantidade, pausada):
+    if not pausada or not quantidade or quantidade < 0:
+        contagens.pop(pid, None)
+        return False
+    contagens[pid] = contagens.get(pid, 0) + 1
+    if contagens[pid] < 3:
+        return False
+    contagens.pop(pid)
+    return True
+
+
 def anuncios_automaticos_worker():
     """Mantém campanhas sincronizadas com estoque local/compartilhado.
 
@@ -3209,6 +3228,7 @@ def anuncios_automaticos_worker():
     - estoque voltou => reativa apenas se a pausa foi automática;
     - timeout/erro/restart da fonte compartilhada => não altera o estado.
     """
+    contagens = {}
     while True:
         try:
             agora = datetime.now()
@@ -3224,6 +3244,8 @@ def anuncios_automaticos_worker():
                     continue
 
                 qtd_status = status_estoque_campanha(produto)
+                obrigatorio = estoque_obrigatorio(produto)
+                estavel = estoque_estavel(contagens, pid, qtd_status, obrigatorio and camp['pausada_por_estoque'])
                 # Fonte compartilhada temporariamente indisponível: preserva exatamente o estado atual.
                 if qtd_status is None:
                     continue
@@ -3231,11 +3253,14 @@ def anuncios_automaticos_worker():
                 pausada_auto = bool(camp['pausada_por_estoque'])
                 ativa = bool(camp['ativo'])
 
-                if qtd_status <= 0 and (estoque_obrigatorio(produto) or bool(camp['parar_sem_estoque'])):
+                if qtd_status <= 0 and (obrigatorio or bool(camp['parar_sem_estoque'])):
                     if ativa:
-                        conn=db(); conn.execute(
-                            "UPDATE campanhas_anuncio SET ativo=0, pausada_por_estoque=1 WHERE produto_id=?", (pid,)
-                        ); conn.commit(); conn.close()
+                        with db() as conn:
+                            changed = conn.execute(
+                                "UPDATE campanhas_anuncio SET ativo=0, pausada_por_estoque=1 WHERE produto_id=? AND ativo=1", (pid,)
+                            ).rowcount
+                        if not changed:continue
+                        print('AD_STOCK mirror paused', pid, flush=True)
                         try:
                             bot.send_message(ADMIN_ID, f"⛔ Campanha do produto #{pid} pausada automaticamente porque o estoque zerou.")
                         except Exception:
@@ -3243,11 +3268,14 @@ def anuncios_automaticos_worker():
                     continue
 
                 if qtd_status > 0 and pausada_auto:
-                    proximo = agora.strftime('%Y-%m-%d %H:%M:%S')
-                    conn=db(); conn.execute(
-                        "UPDATE campanhas_anuncio SET ativo=1, pausada_por_estoque=0, proximo_envio=? WHERE produto_id=?",
-                        (proximo, pid)
-                    ); conn.commit(); conn.close()
+                    if obrigatorio and not estavel:continue
+                    with db() as conn:
+                        changed = conn.execute(
+                            "UPDATE campanhas_anuncio SET ativo=1, pausada_por_estoque=0 WHERE produto_id=? AND ativo=0 AND pausada_por_estoque=1",
+                            (pid,)
+                        ).rowcount
+                    if not changed:continue
+                    print('AD_STOCK mirror resumed', pid, flush=True)
                     ativa = True
                     try:
                         bot.send_message(ADMIN_ID, f"✅ Campanha do produto #{pid} reativada automaticamente: estoque disponível novamente ({qtd_status}).")

@@ -113,7 +113,7 @@ class Mirror:
         try:
             return max(0,int(self.request('GET','ad-stock',params={'key':key})['stock']))
         except (RuntimeError,ValueError,TypeError,KeyError):
-            return 0
+            return None
 
     def section(self,p):
         key=p['key'];cat=str(p.get('category','')).upper()

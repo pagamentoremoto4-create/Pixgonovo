@@ -24,6 +24,27 @@ class MirrorTests(unittest.TestCase):
   self.assertEqual(self.m.ad_stock(products[1]),0)
   self.assertIsNone(self.m.ad_key(products[2]))
   self.assertEqual(self.m.ad_stock(products[2]),1)
+ def test_ad_unknown_and_stable_restock(self):
+  self.m.sync()
+  with store.db() as c:product=c.execute("SELECT * FROM produtos WHERE fonte='pixgo_mirror'").fetchone()
+  self.m.request=lambda *args,**kwargs:dict(stock=None)
+  self.assertIsNone(self.m.ad_stock(product))
+  counts={}
+  self.assertEqual([store.estoque_estavel(counts,293,n,True) for n in [1,2,None,3,0,3,3,3]],
+                   [False]*7+[True])
+  self.assertFalse(store.estoque_estavel(counts,293,5,False))
+ def test_recovery_preserves_future_send(self):
+  self.m.sync()
+  with store.db() as c:
+   pid=c.execute("SELECT id FROM produtos WHERE fonte='pixgo_mirror'").fetchone()[0]
+   c.execute("INSERT INTO campanhas_anuncio(produto_id,ativo,pausada_por_estoque,proximo_envio) VALUES(?,0,1,'2099-01-01 00:00:00')",(pid,))
+  with patch.object(store,'estoque_obrigatorio',return_value='esim:7'), patch.object(store,'status_estoque_campanha',side_effect=[2,None,2,2,2]), patch.object(store.bot,'send_message') as notify, patch.object(store,'enviar_anuncio_produto') as send, patch.object(store.time,'sleep',side_effect=[None]*4+[KeyboardInterrupt]):
+   with self.assertRaises(KeyboardInterrupt):store.anuncios_automaticos_worker()
+   send.assert_not_called()
+   notify.assert_called_once()
+  with store.db() as c:
+   row=c.execute('SELECT ativo,pausada_por_estoque,proximo_envio FROM campanhas_anuncio WHERE produto_id=?',(pid,)).fetchone()
+   self.assertEqual(tuple(row),(1,0,'2099-01-01 00:00:00'))
  def tearDown(self):store.DB,store.bot=self.old;self.tmp.cleanup()
  def call(self,data='mx_product_2',uid=101):return SimpleNamespace(from_user=SimpleNamespace(id=uid,first_name='Adriano',username=''),id='callback1',data=data,message=SimpleNamespace(message_id=7,chat=SimpleNamespace(id=uid,type='private')))
  def test_catalog_idempotence_and_wallet_isolation(self):

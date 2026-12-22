@@ -47,15 +47,36 @@ module.exports = function campaignStock({get,all,run,type,product,providers,getC
     } catch { return unknown; }
   }
 
+  // Only consecutive successful sweeps count. A failed lookup blocks delivery
+  // without changing campaign state or manufacturing a restock.
+  const confirmations = new Map();
   async function check(c,catalogs) {
     c = await classify(c);
     if (!managed(c)) return null;
-    const why = await reason(c,catalogs);
+    const key = JSON.stringify(args(c));
+    let why;
+    try {
+      why = await reason(c,catalogs);
+      if (!why && catalogs && c.pausa_estoque && (c.premiumService || type(c)==='PREMIUM')) {
+        why = await reason(c);
+      }
+    } catch (error) {
+      confirmations.delete(key);
+      throw error;
+    }
+    if (why || !c.pausa_estoque) confirmations.delete(key);
+    if (why===unknown) return why;
     if (why) {
       const result = await run(`UPDATE campanhas_anuncios SET ativo=0,pausa_estoque=1,ultima_detalhes=?,
         atualizado_em=CURRENT_TIMESTAMP WHERE ativo=1 AND `+binding,[why,...args(c)]);
       if (result.changes) console.log('AD_STOCK paused',c.id,why);
     } else if (catalogs && c.pausa_estoque) {
+      const count = (confirmations.get(key)||0)+1;
+      if (count<3) {
+        confirmations.set(key,count);
+        return 'Aguardando confirmação de estoque';
+      }
+      confirmations.delete(key);
       const result = await run(`UPDATE campanhas_anuncios SET ativo=1,pausa_estoque=0,ultima_detalhes='Estoque confirmado',
         atualizado_em=CURRENT_TIMESTAMP WHERE ativo=0 AND pausa_estoque=1 AND `+binding,args(c));
       if (result.changes) console.log('AD_STOCK resumed',c.id);
@@ -104,7 +125,9 @@ module.exports = function campaignStock({get,all,run,type,product,providers,getC
     const match = /^(esim|servico):(\d+)$/.exec(key);
     if (!match) throw Error('Produto inválido');
     const c = {compra_tipo:match[1]==='esim'?'ESIM':'PREMIUM',compra_ref:Number(match[2])};
-    return await reason(c) ? 0 : c.liveStock;
+    const why = await reason(c);
+    if (why===unknown) return null;
+    return why ? 0 : c.liveStock;
   }
   return {guard,queued,sweep,mirror};
 };

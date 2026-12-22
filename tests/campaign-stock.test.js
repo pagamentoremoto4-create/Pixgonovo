@@ -38,6 +38,10 @@ test('initial sweep, reservations, manual service, both providers, legacy and ma
   await f.run('UPDATE campanhas_anuncios SET pausa_estoque=0 WHERE id=2');
   f.set({count:2,inStock:true});
   await f.service.sweep();
+  assert.deepEqual(await f.active(),[4]);
+  await f.service.sweep();
+  assert.deepEqual(await f.active(),[4]);
+  await f.service.sweep();
   assert.deepEqual(await f.active(),[1,4,5,6]);
   assert.equal(await f.service.mirror('esim:1'),1);
   assert.equal(await f.service.mirror('servico:5'),2);
@@ -54,7 +58,28 @@ test('recheck during delivery and outbox, malformed data and API failure',async 
   f.set({});
   await assert.rejects(f.service.guard(await f.c(5)),{stockBlocked:true});
   f.api.readProduct=async()=>{throw Error('timeout')};
-  assert.equal(await f.service.mirror('servico:6'),0);
+  assert.equal(await f.service.mirror('servico:6'),null);
   await f.service.guard(await f.c(4));
   assert.equal((await f.c(4)).ativo,1);
+});
+
+test('API timeouts block delivery without a false pause and reset recovery',async t=>{
+  const f=fixture(t);
+  const read=f.api.readProduct;
+  f.api.readProduct=async()=>{throw Error('timeout')};
+  await assert.rejects(f.service.guard(await f.c(6)),{stockBlocked:true});
+  assert.equal((await f.c(6)).ativo,1);
+  await f.service.sweep();
+  f.set({count:5,inStock:true});
+  f.api.readProduct=read;
+  await f.service.sweep();
+  await f.service.sweep();
+  f.api.readProduct=async()=>({stock:{count:0,inStock:false}});
+  await f.service.sweep();
+  f.api.readProduct=read;
+  await f.service.sweep();
+  await f.service.sweep();
+  assert.equal((await f.c(6)).ativo,0);
+  await f.service.sweep();
+  assert.equal((await f.c(6)).ativo,1);
 });
