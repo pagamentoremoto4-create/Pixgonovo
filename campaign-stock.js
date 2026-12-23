@@ -116,7 +116,7 @@ module.exports = function campaignStock({get,all,run,type,product,providers,getC
         if (why) blocked++;
         if (why===unknown) unconfirmed++;
       }
-      catch (error) { errors++; console.error('AD_STOCK error',c.id,error.message); }
+      catch (error) { errors++; require('./jarvis-eventos.cjs').registrar(error.code==='SQLITE_BUSY'?'sqlite':'estoque'); console.error('AD_STOCK error',c.id,error.message); }
     }
     if (first || errors) console.log('AD_STOCK audit',JSON.stringify({checked,premium,esim:checked-premium,blocked,unconfirmed,errors}));
     first = false;

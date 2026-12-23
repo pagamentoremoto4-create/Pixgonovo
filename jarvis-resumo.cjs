@@ -5,6 +5,7 @@ module.exports=async function resumo(req,res,get){
   const supplied=crypto.createHash('sha256').update(req.get('Authorization')||'').digest()
   if(!crypto.timingSafeEqual(digest,supplied))return res.sendStatus(403)
   const p=req.query.periodo
+  if(p==='eventos')return res.json(require('./jarvis-eventos.cjs').resumo())
   if(!['hoje','ontem','mes','todos'].includes(p))return res.sendStatus(400)
   const day="date('now','-3 hours')"
   const start=p==='mes'?"date('now','-3 hours','start of month')":p==='ontem'?"date('now','-3 hours','-1 day')":day
