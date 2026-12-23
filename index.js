@@ -82,6 +82,7 @@ const MISTICPAY_API = 'https://api.misticpay.com/api';
 // Tudo que precisa sobreviver a restart/deploy do Render fica no Persistent Disk.
 // Configure DATA_DIR=/data no Render e crie o Disk com mount path /data.
 const DATA_DIR = process.env.DATA_DIR || (fs.existsSync('/data') ? '/data' : __dirname);
+require('./jarvis-metrics.cjs').install(app,DATA_DIR)
 const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'database.db');
 const trafficDiagnostics=createTrafficDiagnostics({dir:DATA_DIR});
 if(process.env.TRAFFIC_DIAGNOSTICS!=='0')trafficDiagnostics.install();

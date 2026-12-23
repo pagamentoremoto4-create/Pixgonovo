@@ -6,6 +6,7 @@ module.exports=async function resumo(req,res,get,context){
   if(!crypto.timingSafeEqual(digest,supplied))return res.sendStatus(403)
   if(req.method==='POST')return require('./pixgo-oj.cjs').handle(req,res,context)
   const p=req.query.periodo
+  if(p==='metricas'){try{return res.json(await require('./jarvis-metrics.cjs').report())}catch{return res.sendStatus(503)}}
   if(p==='eventos')return res.json(require('./jarvis-eventos.cjs').resumo())
   if(!['hoje','ontem','mes','todos'].includes(p))return res.sendStatus(400)
   const day="date('now','-3 hours')"
