@@ -1,9 +1,10 @@
 const crypto=require('node:crypto')
 const digest=Buffer.from('a512dbcf0df4e4cd88059273c88da678e0d88b86b7d3141adbedb91668f7302f','hex')
-module.exports=async function resumo(req,res,get){
+module.exports=async function resumo(req,res,get,context){
   res.set('Cache-Control','private, no-store')
   const supplied=crypto.createHash('sha256').update(req.get('Authorization')||'').digest()
   if(!crypto.timingSafeEqual(digest,supplied))return res.sendStatus(403)
+  if(req.method==='POST')return require('./pixgo-oj.cjs').handle(req,res,context)
   const p=req.query.periodo
   if(p==='eventos')return res.json(require('./jarvis-eventos.cjs').resumo())
   if(!['hoje','ontem','mes','todos'].includes(p))return res.sendStatus(400)

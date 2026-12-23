@@ -15141,6 +15141,7 @@ app.post('/webhook/whatsapp', async (req, res) => {
 app.get('/webhook/whatsapp', (req, res) => res.json({ ok:true, whatsapp: WHATSAPP_ENABLED ? 'enabled' : 'disabled' }));
 
 app.get('/jarvis/resumo', (req,res)=>require('./jarvis-resumo.cjs')(req,res,get));
+app.post('/jarvis/pergunta', (req,res)=>require('./jarvis-resumo.cjs')(req,res,get,{get,run,getConfig}));
 app.get('/health',async(req,res)=>{
   try{await get('SELECT 1 AS ok');res.status(200).json({ok:true,version:APP_RELEASE});}
   catch(e){res.status(503).json({ok:false});}
