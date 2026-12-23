@@ -14570,6 +14570,7 @@ function consultaLoginStatus(){
 }
 
 // Todas as rotas administrativas, inclusive os dados internos e downloads, exigem login.
+require('./esim-intake')(app,{all,get,dir:ESIM_DIR,decode:prepararQrEsimParaEstoque,reader:esimDddReader40,menu:esimMenu,tick:()=>esim38Flow.tick()});
 app.use('/admin', basicAuth);
 const menuEditor=require('./menu-editor')({admin:ADMIN_TELEGRAM_ID,bot:()=>tgBot,getConfig,setConfig})
 menuEditor.mount(app,page)
