@@ -7,7 +7,7 @@ const LABELS={consultas:'Consultas VIP',servicos:'Serviços e desbloqueios',hero
 const NATIVE=/^cu_menu_([a-f0-9]{32})_(\d{1,3})$/;
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 function contextHash(session){if(!session)return hash('null');const copy={...session};delete copy.heroListReference;return hash(JSON.stringify(copy));}
-function replyId(message){let m=message||{};for(let i=0;i<4;i++){const inner=m.deviceSentMessage?.message||m.ephemeralMessage?.message||m.viewOnceMessage?.message||m.viewOnceMessageV2?.message||m.viewOnceMessageV2Extension?.message;if(!inner)break;m=inner;}const ids=[m.buttonsResponseMessage?.selectedButtonId,m.listResponseMessage?.singleSelectReply?.selectedRowId,m.templateButtonReplyMessage?.selectedId];try{const raw=m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson;if(typeof raw==='string'&&raw.length<=8000){const p=JSON.parse(raw);ids.push(p.id,p.row_id,p.selected_id,p.button_id);}}catch(_){}return ids.find(x=>typeof x==='string'&&NATIVE.test(x))||'';}
+function replyId(message){let m=message||{};for(let i=0;i<4;i++){const inner=m.deviceSentMessage?.message||m.ephemeralMessage?.message||m.viewOnceMessage?.message||m.viewOnceMessageV2?.message||m.viewOnceMessageV2Extension?.message;if(!inner)break;m=inner;}const ids=[m.buttonsResponseMessage?.selectedButtonId,m.listResponseMessage?.singleSelectReply?.selectedRowId,m.templateButtonReplyMessage?.selectedId];try{const raw=m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson;if(typeof raw==='string'&&raw.length<=8000){const p=JSON.parse(raw);ids.push(p.id,p.row_id,p.selected_id,p.button_id);}}catch(_){}return ids.find(x=>typeof x==='string'&&(NATIVE.test(x)||/^pix_check_[a-zA-Z0-9_-]{1,50}$/.test(x)))||'';}
 const clean=s=>String(s||'').replace(/\*/g,'').trim();
 const fold=s=>clean(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function parseTextMenu(text){const lines=String(text||'').split('\n'),options=[],lead=[];let current=null;for(const line of lines){const m=line.match(/^\s*(?:[^\p{L}\p{N}]{0,8})?(\d{1,3})(?:\uFE0F?\u20E3|[.)])\s*(.+)$/u);if(m){current={command:m[1],title:clean(m[2]),description:''};options.push(current);}else if(!options.length)lead.push(line);else if(current&&line.trim()&&!/^(?:0|Digite|Escolha|Selecione|💬|🔎 Digite)/i.test(line.trim()))current.description=(current.description+' '+clean(line)).trim().slice(0,180);}return {body:lead.join('\n').trim(),options:options.filter((x,i,a)=>a.findIndex(y=>y.command===x.command)===i)};}
@@ -133,7 +133,9 @@ function createWhatsAppMenu(d){let ready,lastCleanup=0;const now=d.now||Date.now
 
  const pixCards=require('./whatsapp-pix-card').createPixCard({
   ...d,now,enabled:pixEnabled,settings,init,diagnostic,
-  sendNative:(phone,body,code,imageBuffer)=>native(phone,body,()=>[{name:'cta_copy',buttonParamsJson:JSON.stringify({display_text:'📋 Copiar Pix',copy_code:code})}],{imageBuffer,footer:'A confirmação do pagamento é automática.'})
+  sendNative:(phone,body,code,imageBuffer,_edit,paymentId)=>native(phone,body,()=>[{name:'cta_copy',buttonParamsJson:JSON.stringify({display_text:'📋 Copiar Pix',copy_code:code})},
+    ...(paymentId&&/^[a-zA-Z0-9_-]{1,50}$/.test(paymentId)?[{name:'quick_reply',buttonParamsJson:JSON.stringify({display_text:'🔎 Já paguei',id:'pix_check_'+paymentId})}]:[])
+  ],{imageBuffer,footer:'A confirmação do pagamento é automática.'})
  });
  async function consume({phone,text,sessionId}){
   cancelMenu(phone);

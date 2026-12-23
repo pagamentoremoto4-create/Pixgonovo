@@ -4910,7 +4910,7 @@ const esim38Restock=require('./esim-restock').createEsimRestock({
  stockRows:opcoesDddEsim,connected:()=>!!tgBot,send:(id,text,options,plan)=>cuFX.run('estoque',async()=>publicidadeEsim.reposicao(tgBot,id,text,options,plan,options.parse_mode?[]:await opcoesDddEsim(plan))),
  validateGroup:async id=>{if(!tgBot)throw Error('Telegram desconectado.');const chat=await tgBot.getChat(id);if(!['group','supergroup','channel'].includes(chat.type))throw Error('Selecione um grupo ou canal de avisos.');}
 });
-const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({storefront:()=>officialStore,cancel:apagarSessaoPedido,run,get,all,bulk:esim38Bulk,restock:esim38Restock,
+const esim38Flow=require('./esim-bulk-flow').createEsimBulkFlow({online:pixOnline,storefront:()=>officialStore,cancel:apagarSessaoPedido,run,get,all,bulk:esim38Bulk,restock:esim38Restock,
  prepare:async()=>{await esimAfterSales.init();await esimOffers.init();},
  save:salvarSessaoPedido,load:carregarSessaoPedido,price:precoEsimDaRevenda,
  offers:voltarOfertasEsim,available:contarEsimPorDdd,manual:esimPodeManual,postpaid:async c=>await modalidadeEsimRevenda(c)==='POS_PAGO',
@@ -7467,6 +7467,8 @@ async function processarMensagemWhatsApp({ numero, nome, texto, sessaoId=null, a
   const numeroNorm = normalizarNumeroWhatsApp(numero);
   if (!numeroNorm || !texto) return;
   waAI.cancel(numeroNorm);
+  const paidCheck=String(texto).trim().match(/^(?:j[aá] +paguei|pix_check_([a-z0-9_-]{1,50}))$/i);
+  if(paidCheck&&!aiText)return pixRecovery.check('wa:'+numeroNorm,paidCheck[1]);
   if(await heroDDDWhatsApp.handle(numeroNorm,texto))return;
   const visualInput=await whatsappMenu.consume({phone:numeroNorm,text:String(texto),sessionId:sessaoId});
   if(visualInput.handled)return;
@@ -9168,6 +9170,10 @@ async function iniciarTelegram() {
     catch(err){console.error('ESIM_RESTORE_CHIP rollback',err.message);}
   }
   if(!waStockCleanup39)waStockCleanup39=setInterval(()=>waStock39.prune().then(()=>waStockMedia39.prune()).catch(()=>console.log('WA_STOCK39_CLEANUP_PENDING')),600000).unref();
+  pixRecovery.start().catch(e=>{
+    console.error('PIX_RECOVERY_START_FAILED',e.code);
+    setTimeout(()=>pixRecovery.start().catch(()=>console.error('PIX_RECOVERY_RETRY_FAILED')),15000);
+  });
   if(!esim38WorkerTimer)esim38WorkerTimer=setInterval(()=>esim38Flow.tick().catch(e=>console.error('ESIM38_WORKER',e.code||e.message)),5000).unref();
   ESIM_OFFERS_READY=true;
   await communityHub.init();
@@ -9253,6 +9259,10 @@ Digite /menu para solicitar serviços pelo Telegram.`);
   });
   tgBot.on('callback_query', async (q) => {
     try {
+      if(/^pix_check_[a-zA-Z0-9_-]{1,50}$/.test(q.data||'') && q.message?.chat?.type==='private' && q.message.chat.id===q.from.id){
+        await tgBot.answerCallbackQuery(q.id).catch(()=>{});
+        return await pixRecovery.check('tg:'+q.from.id,q.data.slice(10));
+      }
       if(await canalOficialTelegram.stop(q,tgBot))return;
       if(await menuEditor.callback(q))return;
       if(await neonBot1.callback(q))return;
@@ -11229,6 +11239,7 @@ async function finalizarGeracaoPix(chave, sess, cliente, enviarMensagem, codigoM
         : (sess.tipo_pix === 'SALDO' ? 'Adicionar saldo' : 'Pagamento do pedido');
       const caption = `🏷️ CENTRALUNLOCKER\n💳 PAGAMENTO VIA PIX\n\n💰 VALOR: *${brl(valor)}*\n📦 ${detalhe}\n\n📷 Escaneie o QR Code ou toque em COPIAR PIX.\n⏳ Aguardando pagamento.`;
       const teclado = [[{ text: '📋 COPIAR PIX', copy_text: { text: codigoPix } }]];
+      if(paymentId && String(chave).startsWith('tg:') && /^[a-zA-Z0-9_-]{1,50}$/.test(paymentId))teclado.push([{text:'🔎 Já paguei',callback_data:'pix_check_'+paymentId}]);
       if (sess?.tipo_compra === 'ESIM') teclado.push([{ text: '⬅️ VOLTAR AO MENU', callback_data: 'menu_voltar' }]);
       await botDestino.sendPhoto(idDestino, qrBuffer, { caption, reply_markup: { inline_keyboard: teclado } });
       return true;
@@ -11238,7 +11249,7 @@ async function finalizarGeracaoPix(chave, sess, cliente, enviarMensagem, codigoM
     }
   }
 
-  await enviarMensagem(`🏷️ *CENTRALUNLOCKER*\n💳 *PAGAMENTO VIA PIX*\n\n💰 *VALOR: ${brl(valor)}*\n⏳ Aguardando pagamento.`);
+  await enviarMensagem(`🏷️ *CENTRALUNLOCKER*\n💳 *PAGAMENTO VIA PIX*\n\n💰 *VALOR: ${brl(valor)}*\n⏳ Aguardando pagamento.${ehTelegram?'':' Digite Já paguei para conferir.'}`);
 
   if (qrCode) {
     try {
@@ -11474,15 +11485,41 @@ async function depixDelayedElegivel(paymentId) {
   return criado >= DEPIX_DELAYED_INICIO_UTC;
 }
 
-const pagamentosEmVerificacao = new Set();
+const pagamentosEmVerificacao = new Map();
+const pixKey = p => (p.gateway||'pixgo')+':'+p.payment_id;
+async function pixOnline(jid){
+  if(String(jid).startsWith('tg:'))return !!tgBot;
+  if(String(jid).startsWith('cvtg:'))return !!consultaVipBot;
+  if(!String(jid).startsWith('wa:')||!['baileys','qrcode'].includes(WHATSAPP_PROVIDER))return true;
+  return !!((conectado && whatsappSocket) || (await obterSessaoBotConectada())?.socket);
+}
+async function dispatchEsim(p,ctx){
+  const jid=p.cliente_jid||p.revenda_jid;
+  const ok=await entregarEsimPagoDireto(p.revenda_id,jid,ctx,{paymentId:p.payment_id,gateway:p.gateway});
+  await run("UPDATE pix_pedidos SET status=? WHERE payment_id=? AND gateway=? AND status IN ('completed','delivery_pending')",
+    [ok===true?'delivered':ok==='manual_pending'?'manual_pending':'delivery_pending',p.payment_id,p.gateway]);
+}
+const pixRecovery=require('./pix-recovery').createRecovery({
+  run,get,all,verify:verificarPagamento,send:enviarTexto,online:pixOnline,deliver:dispatchEsim,
+  busy:p=>pagamentosEmVerificacao.has(pixKey(p)),
+  kick:p=>pagamentosEmVerificacao.get(pixKey(p))?.(),
+  alert:async text=>{
+    if(!tgBot||!ADMIN_TELEGRAM_ID)throw Error('Telegram offline');
+    await tgBot.sendMessage(ADMIN_TELEGRAM_ID,text);
+  }
+});
 
 async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagamento='SALDO', contextoJson=null, gateway='pixgo') {
   const chaveVerificacao = `${gateway}:${paymentId}`;
   if (pagamentosEmVerificacao.has(chaveVerificacao)) return;
-  pagamentosEmVerificacao.add(chaveVerificacao);
+  let checking=false, stopped=false;
 
   let tentativas = 0;
-  const finalizarVerificacao = () => pagamentosEmVerificacao.delete(chaveVerificacao);
+  const finalizarVerificacao = () => {
+    stopped=true;
+    clearInterval(interval);
+    if(!checking)pagamentosEmVerificacao.delete(chaveVerificacao);
+  };
   const executarConsultaPagamento = async () => {
     tentativas++;
     let status;
@@ -11499,20 +11536,24 @@ async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagam
         if(String(jid).startsWith('wa:'))await whatsappMenu.pixUpdate?.(String(jid).slice(3),gateway,String(paymentId));
         clearInterval(interval);finalizarVerificacao();
       }
-      if(tentativas>=40){clearInterval(interval);finalizarVerificacao();}
+      if(tentativas>=80){clearInterval(interval);finalizarVerificacao();}
       return;
     }
     if (status?.success && (status.data?.status === 'completed' ||
        (gateway==='depixpay' && status.data?.status === 'delayed' && await depixDelayedElegivel(paymentId)))) {
        if(gateway==='depixpay')console.log('✅ V250 DEPIX: pagamento confirmado para entrega:',String(paymentId).slice(0,24),status.data.status);
       if(gateway==='mercadopago'&&(String(status.data.payment_id)!==String(paymentId)||!Number.isFinite(Number(status.data.amount))||Math.abs(Number(status.data.amount)-Number(valorPix))>0.001)){console.error('PIX_MP_PROOF_MISMATCH',JSON.stringify({paymentId:String(paymentId)}));return;}
-      console.log('PIX_APPROVED',JSON.stringify({gateway,paymentId:String(paymentId),type:tipoPagamento}));
       clearInterval(interval);
       finalizarVerificacao();
       // Processa cada PIX apenas uma vez, mesmo que a consulta de status se repita.
-      const marcado = await run('UPDATE pix_pedidos SET status="completed" WHERE payment_id=? AND status IN ("pending","expired")', [paymentId]);
+      const marcado = await run(`UPDATE pix_pedidos SET status='completed' WHERE payment_id=? AND gateway=? AND status IN ('pending','expired')`, [paymentId,gateway]);
       if (!marcado?.changes) return;
-      const pixCardUpdated=String(jid).startsWith('wa:')?await whatsappMenu.pixUpdate?.(String(jid).slice(3),gateway,String(paymentId)):false;
+      console.log('PIX_APPROVED',JSON.stringify({gateway,paymentId:String(paymentId),type:tipoPagamento}));
+      let pixCardUpdated=false;
+      if(String(jid).startsWith('wa:')){
+        try { pixCardUpdated=await whatsappMenu.pixUpdate?.(String(jid).slice(3),gateway,String(paymentId)); }
+        catch { console.warn('PIX_CARD_UPDATE_FAILED'); }
+      }
 
       let novo = null;
       const tipoPagamentoUpper = String(tipoPagamento || '').toUpperCase();
@@ -11523,17 +11564,17 @@ async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagam
           await consultaAssinaturaConfirmarPagamento(paymentId, jid, valorPix, gateway, contextoJson);
         } catch (e) {
           console.log('❌ V211 ASSINATURA CONFIRMAR PAGAMENTO:', e.message);
-          await run('UPDATE pix_pedidos SET status="pending" WHERE payment_id=?',[paymentId]).catch(()=>{});
+          // Keep the reconciliation marker: the license may already have been extended.
           return;
         }
+        await pixRecovery.done(paymentId);
         return;
       }
        let contextoEsim=null;
        try { contextoEsim=typeof contextoJson==='string'?JSON.parse(contextoJson):contextoJson; } catch(_) {}
        if(pagamentoServico && String(contextoEsim?.tipoCompra||'').toUpperCase()==='ESIM') {
          // eSIM: a própria entrega confirma o pagamento; nenhuma mensagem extra de preparação.
-         const ok=await entregarEsimPagoDireto(revendaId,jid,contextoEsim,{paymentId,gateway});
-         await run('UPDATE pix_pedidos SET status=? WHERE payment_id=?',[ok===true?'delivered':ok==='manual_pending'?'manual_pending':'delivery_pending',paymentId]);
+         await dispatchEsim({payment_id:paymentId,gateway,revenda_id:revendaId,cliente_jid:jid},contextoEsim);
          return;
        }
       if (revendaId) {
@@ -11543,7 +11584,7 @@ async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagam
           // foi gerado por "Pagar este serviço". Depois o valor integral do pedido
           // é debitado na criação/entrega. Isso quita corretamente saldo negativo.
           novo = Number(rev.saldo || 0) + Number(valorPix || 0);
-          await run('UPDATE revendas SET saldo=?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [novo, revendaId]);
+          await run('UPDATE revendas SET saldo=COALESCE(saldo,0)+?, atualizado_em=CURRENT_TIMESTAMP WHERE id=?', [valorPix, revendaId]);
           await run('INSERT INTO pagamentos (revenda_id, revenda_nome, cliente_jid, cliente_numero, valor, origem) VALUES (?, ?, ?, ?, ?, ?)', [revendaId, rev.nome, jid, jidToNumber(jid), valorPix, pagamentoServico ? `${gateway}_servico` : gateway]);
         }
       } else {
@@ -11559,7 +11600,7 @@ async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagam
 
 🔄 Seu pedido foi liberado para processamento.`);
 
-        await criarPedidoPagoDireto(revendaId, jid, contextoJson,{paymentId,gateway});
+        if(await criarPedidoPagoDireto(revendaId, jid, contextoJson,{paymentId,gateway})===false)return;
 
         if (revendaId&&!pixCardUpdated) {
           const contaAtual = await get('SELECT saldo FROM revendas WHERE id=?', [revendaId]);
@@ -11592,6 +11633,7 @@ async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagam
         }
         if(!pixCardUpdated)await enviarTexto(jid, mensagemConfirmacao);
       }
+      await pixRecovery.done(paymentId);
     }
     if (status?.success && status.data?.status === 'expired') {
       clearInterval(interval);
@@ -11608,10 +11650,21 @@ async function verificarPagamento(paymentId, revendaId, jid, valorPix, tipoPagam
         if(!edited)await enviarTexto(jid, '⌛ PIX expirado. Digite pagar valor para gerar outro.');
       }
     }
-    if (tentativas >= 40) { clearInterval(interval); finalizarVerificacao(); } // Worker persistente DePix retoma cobranças após este período ou restart.
+    if (tentativas >= 80) { clearInterval(interval); finalizarVerificacao(); } // Worker persistente DePix retoma cobranças após este período ou restart.
   };
-  const interval = setInterval(()=>executarConsultaPagamento().catch(e=>console.log('PIX_POLLING_ERROR',JSON.stringify(checkoutDiagnostic(e,'PIX-'+paymentId)))),30000);
-  setTimeout(() => executarConsultaPagamento().catch(e => console.error('⚠️ PIX CONSULTA IMEDIATA:', e.message)), 500);
+  async function check(){
+    if(checking||stopped)return;
+    checking=true;
+    try { await executarConsultaPagamento(); }
+    catch(e){console.log('PIX_POLLING_ERROR',JSON.stringify(checkoutDiagnostic(e,'PIX-'+paymentId)));}
+    finally {
+      checking=false;
+      if(stopped||tentativas>=80)finalizarVerificacao();
+    }
+  }
+  pagamentosEmVerificacao.set(chaveVerificacao,check);
+  const interval=setInterval(check,15000);
+  setTimeout(check,500);
 
 }
 

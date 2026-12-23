@@ -53,10 +53,10 @@ function createPixCard(d){
   if(confirmed(p)||['expired','cancelled','refunded'].includes(p.status)){if(!await endProgress(phone,progress,statusText(p,amount)))await d.rawText(phone,statusText(p,amount));return true;}
   // Build the QR from the exact full copy code, never from a visual mockup.
   const buffer=await d.qrBuffer(code);if(!buffer?.length)throw Error('QR_EMPTY');
-  const body='💰 Valor: '+d.brl(amount)+'\n⏳ Aguardando pagamento'+(detail?'\n'+detail:'')+'\n\nEscaneie o QR Code para pagar ou copie o código Pix abaixo.\n\n'+code;
+  const body='💰 Valor: '+d.brl(amount)+'\n⏳ Aguardando pagamento'+(detail?'\n'+detail:'')+'\n\nEscaneie o QR Code ou copie o código. Para conferir, digite Já paguei.\n\n'+code;
   // iPhone can accept a protocol edit without displaying its new media type.
   // Always create the complete card as a new message; progress receives text only.
-  const sent=await d.sendNative(phone,body,code,buffer);if(!sent?.handled)return false;
+  const sent=await d.sendNative(phone,body,code,buffer,undefined,paymentId);if(!sent?.handled)return false;
   if(progress)await endProgress(phone,progress,'✅ Pix gerado. Confira abaixo.');
 
   try{await d.run('INSERT INTO whatsapp_pix_cards(gateway,payment_id,phone,reference,amount,created_ms) VALUES(?,?,?,?,?,?)',[gateway,String(paymentId),phone,JSON.stringify(sent.reference),Number(amount),now()]);}catch(_){log('REFERENCE_SAVE_FAILED');}
