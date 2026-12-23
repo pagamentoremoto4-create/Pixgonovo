@@ -11,6 +11,6 @@ python3 -m venv .python-env
 
 # Isolate OpenJarvis cloud inference from the Telegram bot runtime.
 python3 -m venv .oj-env
-.oj-env/bin/python -m pip install --no-cache-dir --no-deps openjarvis==1.0.4
+.oj-env/bin/python -m pip install --no-cache-dir --no-deps openjarvis==1.0.2
 .oj-env/bin/python -m pip install --no-cache-dir openai==2.54.0 tomlkit rich click croniter 'tomli; python_version < "3.11"'
 .oj-env/bin/python -I pixgo_oj.py --check
