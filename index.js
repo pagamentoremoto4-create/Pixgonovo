@@ -9204,12 +9204,13 @@ async function iniciarTelegram() {
     return;
   }
   const cuPrimary = new TelegramBot(TELEGRAM_BOT_TOKEN||'0:INTEGRATED_PLACEHOLDER',{polling:!!TELEGRAM_BOT_TOKEN});
+  require('./jarvis-eventos.cjs').telegram(cuPrimary)
   cuAlerts=await cuFX.install(cuPrimary,{getConfig,setConfig,admin:ADMIN_TELEGRAM_ID,auto:!!TELEGRAM_BOT_TOKEN});
   tgBot=integratedTelegram.wrap(cuPrimary);
   esim38Restock.config().then(c=>console.log('PUBLIC_ROUTES restock',c.enabled?'enabled':'disabled')).catch(()=>console.log('PUBLIC_ROUTES restock unavailable'));
   communityHub.checkPublic().catch(()=>console.log('PUBLIC_ROUTES unavailable'));
   tgBot.on('polling_error', (erro) => {
-    require('./jarvis-eventos.cjs').registrar('telegram')
+    require('./jarvis-eventos.cjs').conexao('telegram',cuPrimary,false)
     primaryPollingErrorAt=Date.now();
     console.log('❌ TELEGRAM POLLING:', erro?.message || erro);
   });
@@ -12190,10 +12191,10 @@ async function iniciarSessaoWhatsAppMulti(id, opcoes = {}) {
       } catch (e) { console.log(`⚠️ V151 SAVE CREDS ${sessao.nome}:`, e.message); }
     });
     socketAtual.ev.on('connection.update', async update => {
-      if(update?.connection==='close')require('./jarvis-eventos.cjs').registrar('whatsapp')
       const { connection, lastDisconnect, qr } = update || {};
       try {
         if (sessao.socketGeneration !== socketGeneration || (sessao.socket && sessao.socket !== socketAtual)) return;
+        if(connection==='close'||connection==='open')require('./jarvis-eventos.cjs').conexao('whatsapp',sessao,connection==='open')
         if (qr) {
           console.log(`📷 V151 ${sessao.nome}: QR atualizado no mesmo socket #${socketGeneration} (sem criar novo socket).`);
           const qrImage = await QRCode.toDataURL(qr, { width: 360, margin: 2, errorCorrectionLevel: 'M' });
@@ -12540,9 +12541,9 @@ async function iniciarWhatsAppExtra(key, opcoes = {}) {
     boasVindasOficiais.attach(socketAtual);
     socketAtual.ev.on('creds.update', async () => { if(sessao.socket!==socketAtual)return; try { await v237SalvarCredenciaisWA(sessao.sessionDir, saveCreds, sessao.label); } catch (e) { console.log(`⚠️ V150 SAVE CREDS ${sessao.label}:`, e.message); } });
     socketAtual.ev.on('connection.update', async update => {
-      if(update?.connection==='close')require('./jarvis-eventos.cjs').registrar('whatsapp')
       const { connection, lastDisconnect, qr } = update || {};
       if(sessao.socket!==socketAtual)return;
+        if(connection==='close'||connection==='open')require('./jarvis-eventos.cjs').conexao('whatsapp',sessao,connection==='open')
       if (qr) {
           const qrImage = await QRCode.toDataURL(qr, { width: 360, margin: 2, errorCorrectionLevel: 'M' });
           if(sessao.socket!==socketAtual||sessao.conectado)return;
@@ -12864,10 +12865,10 @@ async function iniciarWhatsAppQrCode(opcoes = {}) {
     boasVindasOficiais.attach(socketAtual);
     socketAtual.ev.on('creds.update', async () => { if(whatsappSocket!==socketAtual)return; try { await v237SalvarCredenciaisWA(WHATSAPP_SESSION_DIR, saveCreds, 'Bot de Serviços'); if (state?.creds?.registered) console.log('🔐 V150 Bot de Serviços: credenciais registradas e salvas.'); } catch (e) { console.log('⚠️ V150 SAVE CREDS BOT:', e.message); } });
     socketAtual.ev.on('connection.update', async update => {
-      if(update?.connection==='close')require('./jarvis-eventos.cjs').registrar('whatsapp')
       try {
         const { connection, lastDisconnect, qr } = update || {};
         if(whatsappSocket!==socketAtual)return;
+        if(connection==='close'||connection==='open')require('./jarvis-eventos.cjs').conexao('whatsapp','principal',connection==='open')
         if (qr) {
           const qrImage = await QRCode.toDataURL(qr, { width: 360, margin: 2, errorCorrectionLevel: 'M' });
           if(whatsappSocket!==socketAtual||conectado)return;

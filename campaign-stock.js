@@ -1,6 +1,9 @@
 'use strict';
 
-module.exports = function campaignStock({get,all,run,type,product,providers,getConfig}) {
+module.exports = function campaignStock({get:read,all:list,run:write,type,product,providers,getConfig}) {
+  const {tentar}=require('./jarvis-eventos.cjs');
+  const retry=fn=>(...args)=>tentar('sqlite',()=>fn(...args));
+  const get=retry(read), all=retry(list), run=retry(write);
   async function classify(c) {
     if (!c.premiumService && ['SERVICO','LEGACY_SERVICO'].includes(type(c))) {
       const id = Number(c.compra_ref || c.servico_id_compra);
@@ -31,10 +34,10 @@ module.exports = function campaignStock({get,all,run,type,product,providers,getC
     try {
       let item;
       if (catalogs) {
-        if (!catalogs.has(api)) catalogs.set(api,api.readCatalog().then(rows=>new Map(rows.map(r=>[r.slug,r]))));
+        if (!catalogs.has(api)) catalogs.set(api,tentar("estoque",()=>api.readCatalog()).then(rows=>new Map(rows.map(r=>[r.slug,r]))));
         item = (await catalogs.get(api)).get(p.slug);
       } else {
-        const data = await api.readProduct(p.slug);
+        const data = await tentar("estoque",()=>api.readProduct(p.slug));
         item = data?.product || data;
       }
       if (!item || (item.slug!=null && item.slug!==p.slug)) return unknown;
@@ -116,7 +119,7 @@ module.exports = function campaignStock({get,all,run,type,product,providers,getC
         if (why) blocked++;
         if (why===unknown) unconfirmed++;
       }
-      catch (error) { errors++; require('./jarvis-eventos.cjs').registrar(error.code==='SQLITE_BUSY'?'sqlite':'estoque'); console.error('AD_STOCK error',c.id,error.message); }
+      catch (error) { errors++; console.error('AD_STOCK error',c.id,error.message); }
     }
     if (first || errors) console.log('AD_STOCK audit',JSON.stringify({checked,premium,esim:checked-premium,blocked,unconfirmed,errors}));
     first = false;
